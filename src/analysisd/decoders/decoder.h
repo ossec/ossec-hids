@@ -66,6 +66,10 @@ void OS_CreateOSDecoderList(void);
 int OS_AddOSDecoder(OSDecoderInfo *pi);
 OSDecoderNode *OS_GetFirstOSDecoder(const char *pname);
 int getDecoderfromlist(const char *name);
+/* Captures of the last OSRegex_Execute(): in the thread match when DecodeEvent
+ * installed one (decode workers), in the OSRegex itself otherwise (logtest).
+ */
+char **decoder_regex_substrings(OSRegex *regex);
 char *GetGeoInfobyIP(char *ip_addr);
 void OS_GeoIP_Enrich(struct _Eventinfo *lf, int is_src);
 int SetDecodeXML(void);

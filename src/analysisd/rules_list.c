@@ -376,10 +376,14 @@ int OS_MarkID(RuleNode *r_node, RuleInfo *orig_rule)
                     ErrorExit("%s: ERROR: Unable to set free data pointer for sid list", ARGV0);
                 }
 
-                if (!OSList_SetMaxSize(r_node->ruleinfo->sid_prev_matched,
-                        getDefine_Int("analysisd", "sid_prev_matched_max", 16, 65536))) {
-                    ErrorExit("%s: ERROR: Unable to set sid_prev_matched max size", ARGV0);
-                }
+                /* No maximum size on purpose: the list is shared by every
+                 * agent, so a count cap lets one noisy source evict the
+                 * events of the others while they are still inside the
+                 * timeframe, and the frequency rule never fires for them.
+                 * Like the if_matched_group lists it is bounded by
+                 * memory_size: Free_Eventinfo unlinks each event when it
+                 * leaves the EventList shard.
+                 */
             }
 
             /* Assign the parent pointer to it */

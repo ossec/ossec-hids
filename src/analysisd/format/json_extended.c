@@ -93,6 +93,13 @@ void W_JSON_ParseRootcheck(cJSON* root, const Eventinfo* lf, int nested)
     else
         rule = cJSON_GetObjectItem(root, "rule");
 
+    if (!rule || !lf || !lf->full_log) {
+        for(i = 0; i < MAX_MATCHES; i++) {
+            free(results[i]);
+        }
+        return;
+    }
+
     // Getting full log string
     strncpy(fullog, lf->full_log, MAX_STRING - 1);
     fullog[MAX_STRING - 1] = '\0';
@@ -112,7 +119,18 @@ void W_JSON_ParseRootcheck(cJSON* root, const Eventinfo* lf, int nested)
                 continue;
 
             trim(token);
-            cJSON_AddItemToObject(rule, token, compliance = cJSON_CreateArray());
+            /* The tag comes from the log text (which quotes file names and
+             * other untrusted data): only accept the compliance fields the
+             * rootcheck benchmarks use, never an existing rule field such as
+             * level, comment or sidid. */
+            if(strcmp(token, "CIS") != 0 && strcmp(token, "PCI_DSS") != 0) {
+                continue;
+            }
+            /* Reuse the array if the rule groups or a previous tag created it */
+            compliance = cJSON_GetObjectItem(rule, token);
+            if(!compliance) {
+                cJSON_AddItemToObject(rule, token, compliance = cJSON_CreateArray());
+            }
             for(j = 0; token[j]; j++) {
                 token[j] = tolower(token[j]);
             }
