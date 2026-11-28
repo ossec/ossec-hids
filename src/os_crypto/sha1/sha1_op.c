@@ -56,3 +56,23 @@ int OS_SHA1_File(const char *fname, os_sha1 output, int mode)
 
     return (0);
 }
+
+int OS_SHA1_Str(const char *str, os_sha1 output)
+{
+    SHA_CTX c;
+    unsigned char md[SHA_DIGEST_LENGTH];
+    size_t n;
+
+    memset(output, 0, 65);
+
+    SHA1_Init(&c);
+    SHA1_Update(&c, (const unsigned char *)str, strlen(str));
+    SHA1_Final(&(md[0]), &c);
+
+    for (n = 0; n < SHA_DIGEST_LENGTH; n++) {
+        snprintf(output, 3, "%02x", md[n]);
+        output += 2;
+    }
+
+    return (0);
+}

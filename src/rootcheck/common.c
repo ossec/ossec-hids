@@ -15,6 +15,7 @@
 
 /* Prototypes */
 static int _is_str_in_array(char *const *ar, const char *str);
+static void _add_alert_msg(const char *msg);
 static int _rk_check_file(char *file, char *pattern, int is_list);
 static int _rk_check_dir(DIR *parent, const char *name, const char *dir,
                           const char *file, char *pattern);
@@ -30,6 +31,28 @@ static int _is_str_in_array(char *const *ar, const char *str)
         ar++;
     }
     return (0);
+}
+
+/* Store the alert message in rootcheck.alert_msg, unless already present.
+ * The array has 256 entries and its readers walk it until a NULL entry,
+ * so the last one is never used and always stays NULL.
+ */
+static void _add_alert_msg(const char *msg)
+{
+    int i = 0;
+
+    /* Already present */
+    if (_is_str_in_array(rootcheck.alert_msg, msg)) {
+        return;
+    }
+
+    while (rootcheck.alert_msg[i] && (i < 254)) {
+        i++;
+    }
+
+    if (!rootcheck.alert_msg[i]) {
+        os_strdup(msg, rootcheck.alert_msg[i]);
+    }
 }
 
 /* The owner of a directory we are reading can rename it, or put a symlink
@@ -242,25 +265,13 @@ static int _rk_check_file(char *file, char *pattern, int is_list)
         /* If we don't have a pattern, just check if the file/dir is there */
         if (pattern == NULL) {
             if (is_file(file)) {
-                int i = 0;
                 char _b_msg[OS_SIZE_1024 + 1];
 
                 _b_msg[OS_SIZE_1024] = '\0';
                 snprintf(_b_msg, OS_SIZE_1024, " File: %s.",
                          file);
 
-                /* Already present */
-                if (_is_str_in_array(rootcheck.alert_msg, _b_msg)) {
-                    return (1);
-                }
-
-                while (rootcheck.alert_msg[i] && (i < 255)) {
-                    i++;
-                }
-
-                if (!rootcheck.alert_msg[i]) {
-                    os_strdup(_b_msg, rootcheck.alert_msg[i]);
-                }
+                _add_alert_msg(_b_msg);
 
                 return (1);
             }
@@ -310,7 +321,6 @@ static int _rk_check_file(char *file, char *pattern, int is_list)
                     debug1("pt_result == %d and full_negate == %d", pt_result, full_negate);
                     if ((pt_result == 1 && full_negate == 0) ) {
                         debug1("alerting file %s on line %s", file, buf);
-                        int i = 0;
                         char _b_msg[OS_SIZE_1024 + 1];
 
                         /* Close the file before dealing with the alert */
@@ -321,18 +331,7 @@ static int _rk_check_file(char *file, char *pattern, int is_list)
                         snprintf(_b_msg, OS_SIZE_1024, " File: %s.",
                                  file);
 
-                        /* Already present */
-                        if (_is_str_in_array(rootcheck.alert_msg, _b_msg)) {
-                            return (1);
-                        }
-
-                        while (rootcheck.alert_msg[i] && (i < 255)) {
-                            i++;
-                        }
-
-                        if (!rootcheck.alert_msg[i]) {
-                            os_strdup(_b_msg, rootcheck.alert_msg[i]);
-                        }
+                        _add_alert_msg(_b_msg);
 
                         return (1);
                     } else if ((pt_result == 0 && full_negate == 1) ) {
@@ -351,7 +350,6 @@ static int _rk_check_file(char *file, char *pattern, int is_list)
 
                 if (full_negate == 1) {
                     debug1("full_negate alerting - file %s", file);
-                    int i = 0;
                     char _b_msg[OS_SIZE_1024 + 1];
 
                     /* Generate the alert itself */
@@ -359,18 +357,7 @@ static int _rk_check_file(char *file, char *pattern, int is_list)
                     snprintf(_b_msg, OS_SIZE_1024, " File: %s.",
                              file);
 
-                    /* Already present */
-                    if (_is_str_in_array(rootcheck.alert_msg, _b_msg)) {
-                        return (1);
-                    }
-
-                    while (rootcheck.alert_msg[i] && (i < 255)) {
-                        i++;
-                    }
-
-                    if (!rootcheck.alert_msg[i]) {
-                        os_strdup(_b_msg, rootcheck.alert_msg[i]);
-                    }
+                    _add_alert_msg(_b_msg);
 
                     return (1);
                 }
@@ -810,7 +797,6 @@ int is_process(char *value, OSList *p_list)
 
         /* Check if value matches */
         if (pt_matches(pinfo->p_path, value)) {
-            int i = 0;
             char _b_msg[OS_SIZE_1024 + 1];
 
             _b_msg[OS_SIZE_1024] = '\0';
@@ -818,18 +804,7 @@ int is_process(char *value, OSList *p_list)
             snprintf(_b_msg, OS_SIZE_1024, " Process: %s.",
                      pinfo->p_path);
 
-            /* Already present */
-            if (_is_str_in_array(rootcheck.alert_msg, _b_msg)) {
-                return (1);
-            }
-
-            while (rootcheck.alert_msg[i] && (i < 255)) {
-                i++;
-            }
-
-            if (!rootcheck.alert_msg[i]) {
-                os_strdup(_b_msg, rootcheck.alert_msg[i]);
-            }
+            _add_alert_msg(_b_msg);
 
             return (1);
         }

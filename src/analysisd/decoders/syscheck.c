@@ -1473,7 +1473,13 @@ int DecodeSyscheck(Eventinfo *lf)
         char **ff_ig = Config.syscheck_ignore;
 
         while (*ff_ig) {
-            if (strncasecmp(*ff_ig, f_name, strlen(*ff_ig)) == 0) {
+            size_t ig_len = strlen(*ff_ig);
+            while (ig_len > 1 && ((*ff_ig)[ig_len - 1] == '/' || (*ff_ig)[ig_len - 1] == '\\')) {
+                ig_len--;
+            }
+            if (ig_len > 0 && strncasecmp(*ff_ig, f_name, ig_len) == 0 &&
+                ((*ff_ig)[ig_len - 1] == '/' || (*ff_ig)[ig_len - 1] == '\\' ||
+                 f_name[ig_len] == '\0' || f_name[ig_len] == '/' || f_name[ig_len] == '\\')) {
                 lf->data = NULL;
                 return (0);
             }

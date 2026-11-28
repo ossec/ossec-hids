@@ -490,6 +490,30 @@ static int syscheck_opts_for_path(const char *path, int *matched)
     return (syscheck.opts[best]);
 }
 
+#ifndef WIN32
+/* A link that does not lead to a regular file has no content to hash, and
+ * st_size only tells how long its target is. Hash the path the link holds
+ * instead, so that retargeting it is seen.
+ */
+int c_read_link(const char *file_name, char *mf_sum, char *sf_sum, char *sha256_sum)
+{
+    char target[PATH_MAX + 1];
+    ssize_t len;
+
+    len = readlink(file_name, target, PATH_MAX);
+    if (len < 0) {
+        return (-1);
+    }
+    target[len] = '\0';
+
+    OS_MD5_Str(target, mf_sum);
+    OS_SHA1_Str(target, sf_sum);
+    OS_SHA256_Str(target, sha256_sum);
+
+    return (0);
+}
+#endif
+
 /* Read file information and return a pointer to the checksum.
  * Returns 0 on success, -1 if the file is missing (delete alert already
  * sent), -2 if metadata/checksum read failed (e.g. EACCES, EMFILE) so
@@ -675,6 +699,15 @@ int c_read_file(const char *file_name, const char *oldsum, char *newsum)
     /* If it is a link, check if the actual file is valid */
     else if (S_ISLNK(statbuf.st_mode)) {
         struct stat statbuf_lnk;
+
+        /* Hash of the target path; replaced by the file hashes below
+         * when the link leads to a regular file. */
+        if ((sha1sum || md5sum || sha256sum) &&
+                c_read_link(file_name, mf_sum, sf_sum, sha256_sum) < 0) {
+            c_read_warn("%s: WARN: Unable to read link '%s' for checksum: %s",
+                        ARGV0, file_name, strerror(errno));
+            checksum_failed = 1;
+        }
         if (stat(file_name, &statbuf_lnk) == 0) {
             if (S_ISREG(statbuf_lnk.st_mode)) {
                 if (sha1sum || md5sum || sha256sum) {
