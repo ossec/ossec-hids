@@ -22,12 +22,24 @@
 /* Regex for the web proxy messages */
 #define SONICWALL_PROXY "result=(\\d+) dstname=(\\S+) arg=(\\S+)$"
 
-/* Global variables -- not thread safe. If we ever multi thread
- * analysisd, these will need to be changed.
+/* Global variables -- compiled once at init and only read afterwards.
+ * The decode threads share them, so the captures of OSRegex_Execute()
+ * must be taken from decoder_regex_substrings() (the thread match),
+ * never from the OSRegex itself.
  */
 static OSRegex *__sonic_regex_prid = NULL;
 static OSRegex *__sonic_regex_sdip = NULL;
 static OSRegex *__sonic_regex_prox = NULL;
+
+/* Copies of the decoder entry, one per event type (see below) */
+typedef struct _sonic_decoder {
+    const OSDecoderInfo *origin;
+    OSDecoderInfo info;
+    struct _sonic_decoder *next;
+} sonic_decoder;
+
+static sonic_decoder *__sonic_decoders = NULL;
+static pthread_mutex_t __sonic_decoders_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 
 void *SonicWall_Decoder_Init()
@@ -71,6 +83,43 @@ void *SonicWall_Decoder_Init()
     return (NULL);
 }
 
+/* The event type (IDS, FIREWALL, SQUID or SYSLOG) is chosen per event, but
+ * lf->decoder_info points at the one decoder entry shared with every other
+ * event still in the pipeline, and the rule matching threads read its type
+ * later. Instead of writing to it, point the event at a copy of the entry
+ * that carries the given type. The copies are created on first use and
+ * live until exit, like the decoder entries themselves.
+ */
+static OSDecoderInfo *SonicWall_Decoder_Type(const OSDecoderInfo *origin, u_int8_t type)
+{
+    sonic_decoder *node;
+
+    if (!origin) {
+        return (NULL);
+    }
+
+    os_mutex_lock(&__sonic_decoders_mutex);
+
+    for (node = __sonic_decoders; node; node = node->next) {
+        if (node->origin == origin && node->info.type == type) {
+            break;
+        }
+    }
+
+    if (!node) {
+        os_calloc(1, sizeof(sonic_decoder), node);
+        node->origin = origin;
+        node->info = *origin;
+        node->info.type = type;
+        node->next = __sonic_decoders;
+        __sonic_decoders = node;
+    }
+
+    os_mutex_unlock(&__sonic_decoders_mutex);
+
+    return (&node->info);
+}
+
 /* SonicWall decoder
  * Will extract the id, severity, action, srcip, dstip, protocol,srcport,dstport
  * severity will be extracted as status.
@@ -83,37 +132,45 @@ void *SonicWall_Decoder_Exec(Eventinfo *lf)
     int i = 0;
     char category[8];
     const char *tmp_str = NULL;
+    char **sub_strings;
+    const OSDecoderInfo *decoder;
+
+    if (!lf || !lf->decoder_info) {
+        return (NULL);
+    }
+    decoder = lf->decoder_info;
 
     /* Zero category */
     category[0] = '\0';
-    lf->decoder_info->type = SYSLOG;
+    lf->decoder_info = SonicWall_Decoder_Type(decoder, SYSLOG);
 
     /* First run regex to extract the severity, cat and id */
     if (!(tmp_str = OSRegex_Execute(lf->log, __sonic_regex_prid))) {
         return (NULL);
     }
+    sub_strings = decoder_regex_substrings(__sonic_regex_prid);
 
     /* Get severity, id and category */
-    if (__sonic_regex_prid->sub_strings[0] &&
-            __sonic_regex_prid->sub_strings[1] &&
-            __sonic_regex_prid->sub_strings[2]) {
-        lf->status = __sonic_regex_prid->sub_strings[0];
-        lf->id = __sonic_regex_prid->sub_strings[2];
+    if (sub_strings[0] &&
+            sub_strings[1] &&
+            sub_strings[2]) {
+        lf->status = sub_strings[0];
+        lf->id = sub_strings[2];
 
         /* Get category */
-        strncpy(category, __sonic_regex_prid->sub_strings[1], 7);
+        strncpy(category, sub_strings[1], 7);
 
         /* Clear all substrings */
-        __sonic_regex_prid->sub_strings[0] = NULL;
-        __sonic_regex_prid->sub_strings[2] = NULL;
+        sub_strings[0] = NULL;
+        sub_strings[2] = NULL;
 
-        free(__sonic_regex_prid->sub_strings[1]);
-        __sonic_regex_prid->sub_strings[1] = NULL;
+        free(sub_strings[1]);
+        sub_strings[1] = NULL;
     } else {
         i = 0;
-        while (__sonic_regex_prid->sub_strings[i]) {
-            free(__sonic_regex_prid->sub_strings[i]);
-            __sonic_regex_prid->sub_strings[i] = NULL;
+        while (sub_strings[i]) {
+            free(sub_strings[i]);
+            sub_strings[i] = NULL;
             i++;
         }
 
@@ -124,21 +181,23 @@ void *SonicWall_Decoder_Exec(Eventinfo *lf)
     if (!(tmp_str = OSRegex_Execute(tmp_str, __sonic_regex_sdip))) {
         return (NULL);
     }
-    if (__sonic_regex_sdip->sub_strings[0] &&
-            __sonic_regex_sdip->sub_strings[1] &&
-            __sonic_regex_sdip->sub_strings[2] &&
-            __sonic_regex_sdip->sub_strings[3]) {
+    sub_strings = decoder_regex_substrings(__sonic_regex_sdip);
+
+    if (sub_strings[0] &&
+            sub_strings[1] &&
+            sub_strings[2] &&
+            sub_strings[3]) {
         /* Set all the values */
-        lf->srcip = __sonic_regex_sdip->sub_strings[0];
-        lf->srcport = __sonic_regex_sdip->sub_strings[1];
-        lf->dstip = __sonic_regex_sdip->sub_strings[2];
-        lf->dstport = __sonic_regex_sdip->sub_strings[3];
+        lf->srcip = sub_strings[0];
+        lf->srcport = sub_strings[1];
+        lf->dstip = sub_strings[2];
+        lf->dstport = sub_strings[3];
 
         /* Clear substrings */
-        __sonic_regex_sdip->sub_strings[0] = NULL;
-        __sonic_regex_sdip->sub_strings[1] = NULL;
-        __sonic_regex_sdip->sub_strings[2] = NULL;
-        __sonic_regex_sdip->sub_strings[3] = NULL;
+        sub_strings[0] = NULL;
+        sub_strings[1] = NULL;
+        sub_strings[2] = NULL;
+        sub_strings[3] = NULL;
 
         /* Look for protocol */
         tmp_str = strchr(tmp_str, ' ');
@@ -168,9 +227,9 @@ void *SonicWall_Decoder_Exec(Eventinfo *lf)
         }
     } else {
         i = 0;
-        while (__sonic_regex_sdip->sub_strings[i]) {
-            free(__sonic_regex_sdip->sub_strings[i]);
-            __sonic_regex_sdip->sub_strings[i] = 0;
+        while (sub_strings[i]) {
+            free(sub_strings[i]);
+            sub_strings[i] = 0;
             i++;
         }
 
@@ -181,14 +240,14 @@ void *SonicWall_Decoder_Exec(Eventinfo *lf)
 
     /* IDS event */
     if (strcmp(category, "32") == 0) {
-        lf->decoder_info->type = IDS;
+        lf->decoder_info = SonicWall_Decoder_Type(decoder, IDS);
     }
 
     /* Firewall connection opened */
     else if ((strcmp(lf->id, "98") == 0) ||
              (strcmp(lf->id, "597") == 0) ||
              (strcmp(lf->id, "598") == 0)) {
-        lf->decoder_info->type = FIREWALL;
+        lf->decoder_info = SonicWall_Decoder_Type(decoder, FIREWALL);
         os_strdup("pass", lf->action);
     }
 
@@ -198,19 +257,19 @@ void *SonicWall_Decoder_Exec(Eventinfo *lf)
              (strcmp(lf->id, "173") == 0) ||
              (strcmp(lf->id, "174") == 0) ||
              (strcmp(lf->id, "37") == 0)) {
-        lf->decoder_info->type = FIREWALL;
+        lf->decoder_info = SonicWall_Decoder_Type(decoder, FIREWALL);
         os_strdup("drop", lf->action);
     }
 
     /* Firewall connection closed */
     else if (strcmp(lf->id, "537") == 0) {
-        lf->decoder_info->type = FIREWALL;
+        lf->decoder_info = SonicWall_Decoder_Type(decoder, FIREWALL);
         os_strdup("close", lf->action);
     }
 
     /* Proxy msg */
     else if (strcmp(lf->id, "97") == 0) {
-        lf->decoder_info->type = SQUID;
+        lf->decoder_info = SonicWall_Decoder_Type(decoder, SQUID);
 
         /* Check if tmp_str is valid */
         if (!tmp_str) {
@@ -221,38 +280,48 @@ void *SonicWall_Decoder_Exec(Eventinfo *lf)
         if (!OSRegex_Execute(tmp_str, __sonic_regex_prox)) {
             return (NULL);
         }
+        sub_strings = decoder_regex_substrings(__sonic_regex_prox);
 
         /* Get HTTP responde code as id */
-        if (__sonic_regex_prox->sub_strings[0]) {
+        if (sub_strings[0]) {
             free(lf->id);
-            lf->id = __sonic_regex_prox->sub_strings[0];
-            __sonic_regex_prox->sub_strings[0] = NULL;
+            lf->id = sub_strings[0];
+            sub_strings[0] = NULL;
         } else {
             return (NULL);
         }
 
         /* Get HTTP page */
-        if (__sonic_regex_prox->sub_strings[1] &&
-                __sonic_regex_prox->sub_strings[2]) {
+        if (sub_strings[1] &&
+                sub_strings[2]) {
             char *final_url;
-            size_t url_size = strlen(__sonic_regex_prox->sub_strings[1]) +
-                           strlen(__sonic_regex_prox->sub_strings[2]) + 2;
+            size_t url_size = strlen(sub_strings[1]) +
+                           strlen(sub_strings[2]) + 2;
 
             os_calloc(url_size + 1, sizeof(char), final_url);
             snprintf(final_url, url_size, "%s%s",
-                     __sonic_regex_prox->sub_strings[1],
-                     __sonic_regex_prox->sub_strings[2]);
+                     sub_strings[1],
+                     sub_strings[2]);
 
 
             /* Clear memory */
-            free(__sonic_regex_prox->sub_strings[1]);
-            free(__sonic_regex_prox->sub_strings[2]);
-            __sonic_regex_prox->sub_strings[1] = NULL;
-            __sonic_regex_prox->sub_strings[2] = NULL;
+            free(sub_strings[1]);
+            free(sub_strings[2]);
+            sub_strings[1] = NULL;
+            sub_strings[2] = NULL;
 
             /* Set the URL */
+            free(lf->url);
             lf->url = final_url;
         } else {
+            if (sub_strings[1]) {
+                free(sub_strings[1]);
+                sub_strings[1] = NULL;
+            }
+            if (sub_strings[2]) {
+                free(sub_strings[2]);
+                sub_strings[2] = NULL;
+            }
             merror("%s: Error getting regex - SonicWall." , ARGV0);
         }
 

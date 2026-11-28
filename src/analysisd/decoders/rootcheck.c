@@ -95,8 +95,6 @@ static FILE *RK_File(const char *agent, int *agent_id)
 
     while (i < MAX_AGENTS && rk_agent_ips[i] != NULL) {
         if (strcmp(rk_agent_ips[i], agent) == 0) {
-            /* Pointing to the beginning of the file */
-            fseek(rk_agent_fps[i], 0, SEEK_SET);
             *agent_id = i;
             return (rk_agent_fps[i]);
         }
@@ -374,6 +372,12 @@ int DecodeRootcheck(Eventinfo *lf)
     os_mutex_lock(&rk_agent_mutex[agent_id]);
     os_mutex_unlock(&rk_table_mutex);
 #endif
+
+    /* Point to the beginning of the file. Must happen under the agent
+     * lock: another thread may still be reading/writing this FILE.
+     */
+    clearerr(fp);
+    fseek(fp, 0, SEEK_SET);
 
     result = DecodeRootcheck_with_fp(lf, fp);
 

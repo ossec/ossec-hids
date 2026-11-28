@@ -17,7 +17,7 @@
 
 
 /* Use the osdecoders to decode the received event */
-static char **decoder_regex_substrings(OSRegex *regex)
+char **decoder_regex_substrings(OSRegex *regex)
 {
     regex_matching *match = os_regex_get_thread_match();
 
@@ -25,7 +25,7 @@ static char **decoder_regex_substrings(OSRegex *regex)
         return match->sub_strings;
     }
 
-    return regex->sub_strings;
+    return regex ? regex->sub_strings : NULL;
 }
 
 static char **decoder_pcre2_substrings(OSPcre2 *pcre2)

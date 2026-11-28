@@ -143,7 +143,9 @@ REGRESSION_BINS = \
 	issue_czg2brko_maild_gran_split \
 	issue_rxknzj1n_smtp_dot_escape \
 	issue_739qmecr_readsecmsg_uncompress \
-	issue_2nlm3gpl_crypto_method_auth
+	issue_2nlm3gpl_crypto_method_auth \
+	sonicwall_thread_match \
+	issue_sid_list_noisy_agent
 
 .PHONY: all check clean
 
@@ -1139,6 +1141,21 @@ issue_2nlm3gpl_crypto_method_auth: \
 	$(CC) $(CFLAGS) -o $@ tests/regressions/issue_2nlm3gpl_crypto_method_auth.c \
 		os_crypto/shared/msgs-2nlm.o \
 		-lpthread
+
+# SonicWall plugin decoder run with a regex_matching installed as the thread
+# match, the way a decode worker calls it (decoder_regex_substrings lives in
+# decoder-live.o; decoders_list-live.o and analysisd/config.c satisfy its links).
+sonicwall_thread_match: tests/regressions/sonicwall_thread_match.c \
+		analysisd/decoders/plugins/sonicwall_decoder-live.o analysisd/decoders/decoder-live.o \
+		analysisd/decoders/decoders_list-live.o analysisd/config.c config.a shared.a
+	$(CC) $(CFLAGS) -I./analysisd -o $@ tests/regressions/sonicwall_thread_match.c \
+		analysisd/decoders/plugins/sonicwall_decoder-live.o analysisd/decoders/decoder-live.o \
+		analysisd/decoders/decoders_list-live.o analysisd/config.c \
+		-Wl,--start-group config.a shared.a os_regex.a os_net.a os_xml.a os_zlib.a libcJSON.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lcrypto -lz
+
+issue_sid_list_noisy_agent: tests/regressions/issue_sid_list_noisy_agent.c $(EVENTINFO_OBJS) analysisd/rules_list-live.o shared.a
+	$(CC) $(CFLAGS) -o $@ tests/regressions/issue_sid_list_noisy_agent.c $(EVENTINFO_OBJS) analysisd/rules_list-live.o $(BASIC_LIBS)
 
 
 win_network_path: tests/regressions/win_network_path.c shared/win_path.c

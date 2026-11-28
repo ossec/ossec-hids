@@ -61,6 +61,7 @@ static FILE *sk_agent_fps[MAX_AGENTS + 1];
 static OSHash *sk_agent_index[MAX_AGENTS + 1];
 /* Set when an entry could not be indexed, so an index miss proves nothing. */
 static int sk_agent_index_incomplete[MAX_AGENTS + 1];
+static off_t sk_agent_size[MAX_AGENTS + 1];
 
 /*
  * One decoder per syscheck event type. An event keeps pointing at its decoder
@@ -170,6 +171,7 @@ void SyscheckInit()
             sk_agent_fps[i] = NULL;
             sk_agent_index[i] = NULL;
             sk_agent_index_incomplete[i] = 0;
+            sk_agent_size[i] = 0;
             sk_agent_cp[i][0] = '0';
             sk_agent_maint[i][0] = '?';
             sk_agent_maint_checked[i] = 0;
@@ -186,6 +188,7 @@ void SyscheckInit()
         sk_agent_fps[i] = NULL;
         sk_agent_index[i] = NULL;
         sk_agent_index_incomplete[i] = 0;
+        sk_agent_size[i] = 0;
         sk_agent_cp[i][0] = '0';
         sk_agent_maint[i][0] = '?';
         sk_agent_maint_checked[i] = 0;
@@ -389,6 +392,97 @@ static void DB_SetCompleted(const Eventinfo *lf)
 }
 
 
+/* Open the integrity db of an agent for read/write, creating it if needed. */
+static FILE *DB_Open(const char *agent)
+{
+    FILE *fp;
+    char path[OS_FLSIZE + 1];
+
+    /* Get agent file */
+    snprintf(path, sizeof(path), "%s/%s", SYSCHECK_DIR, agent);
+
+    /* r+ to read and write. Do not truncate */
+    fp = fopen(path, "r+");
+    if (!fp) {
+        /* Try opening with a w flag, file probably does not exist */
+        fp = fopen(path, "w");
+        if (fp) {
+            fclose(fp);
+            fp = fopen(path, "r+");
+        }
+    }
+
+    if (!fp) {
+        merror("%s: Unable to open '%s'", ARGV0, path);
+    }
+
+    return (fp);
+}
+
+/* Drop the in-memory index of an agent (rebuilt by DB_BuildIndex). */
+static void DB_FreeIndex(int agent_id)
+{
+    unsigned int ti;
+    OSHashNode *curr;
+
+    if (!sk_agent_index[agent_id]) {
+        return;
+    }
+
+    /* Free payload before OSHash_Free (which frees keys/nodes only). */
+    for (ti = 0; ti <= sk_agent_index[agent_id]->rows; ti++) {
+        for (curr = sk_agent_index[agent_id]->table[ti]; curr; curr = curr->next) {
+            free(curr->data);
+            curr->data = NULL;
+        }
+    }
+
+    OSHash_Free(sk_agent_index[agent_id]);
+    sk_agent_index[agent_id] = NULL;
+    sk_agent_index_incomplete[agent_id] = 0;
+}
+
+/* Forget what is cached for an agent whose db was cleared or removed behind
+ * our back (syscheck_control -u, manage_agents -r). analysisd is the only
+ * writer and only ever grows the file, so a file that shrank since we last
+ * wrote it, or that has no link left, is a new database: drop the index,
+ * re-read the completed marker and reopen the path if it was unlinked.
+ * Called with sk_agent_mutex[agent_id] held.
+ */
+static void DB_CheckReplaced(int agent_id, const char *agent)
+{
+    struct stat st;
+    FILE *fp;
+
+    if (!sk_agent_fps[agent_id]) {
+        sk_agent_fps[agent_id] = DB_Open(agent);
+        return;
+    }
+
+    if (fstat(fileno(sk_agent_fps[agent_id]), &st) != 0 ||
+            (st.st_nlink > 0 && st.st_size >= sk_agent_size[agent_id])) {
+        return;
+    }
+
+    merror("%s: INFO: Integrity database of '%s' was %s, reloading it.",
+           ARGV0, agent, st.st_nlink > 0 ? "cleared" : "removed");
+
+    DB_FreeIndex(agent_id);
+    sk_agent_size[agent_id] = 0;
+    sk_agent_cp[agent_id][0] = __iscompleted(agent) ? '1' : '0';
+
+    if (st.st_nlink == 0) {
+        fp = DB_Open(agent);
+        if (fp) {
+            fclose(sk_agent_fps[agent_id]);
+            sk_agent_fps[agent_id] = fp;
+        }
+    } else {
+        clearerr(sk_agent_fps[agent_id]);
+    }
+}
+
+
 /* Return the file pointer to be used to verify the integrity.
  * On success (non-WIN32), the matching sk_agent_mutex[agent_id] is held;
  * caller must unlock it when finished with FILE I/O.
@@ -426,7 +520,17 @@ static FILE *DB_File(const char *agent, int *agent_id)
             os_mutex_lock(&sk_agent_mutex[i]);
             os_mutex_unlock(&sk_table_mutex);
 #endif
+            DB_CheckReplaced(i, agent);
+
+            if (!sk_agent_fps[i]) {
+#ifndef WIN32
+                os_mutex_unlock(&sk_agent_mutex[i]);
+#endif
+                return (NULL);
+            }
+
             /* Point to the beginning of the file */
+            clearerr(sk_agent_fps[i]);
             fseek(sk_agent_fps[i], 0, SEEK_SET);
             *agent_id = i;
             return (sk_agent_fps[i]);
@@ -446,24 +550,8 @@ static FILE *DB_File(const char *agent, int *agent_id)
 
     os_strdup(agent, sk_agent_ips[i]);
 
-    /* Get agent file */
-    snprintf(sdb.buf, OS_FLSIZE , "%s/%s", SYSCHECK_DIR, agent);
-
-    /* r+ to read and write. Do not truncate */
-    sk_agent_fps[i] = fopen(sdb.buf, "r+");
+    sk_agent_fps[i] = DB_Open(agent);
     if (!sk_agent_fps[i]) {
-        /* Try opening with a w flag, file probably does not exist */
-        sk_agent_fps[i] = fopen(sdb.buf, "w");
-        if (sk_agent_fps[i]) {
-            fclose(sk_agent_fps[i]);
-            sk_agent_fps[i] = fopen(sdb.buf, "r+");
-        }
-    }
-
-    /* Check again */
-    if (!sk_agent_fps[i]) {
-        merror("%s: Unable to open '%s'", ARGV0, sdb.buf);
-
         free(sk_agent_ips[i]);
         sk_agent_ips[i] = NULL;
 #ifndef WIN32
@@ -1310,6 +1398,14 @@ static int DB_Search(const char *f_name, const char *c_sum, Eventinfo *lf)
     result = 0;
 
 out:
+    {
+        struct stat st;
+
+        /* Remember how far the db has grown (see DB_CheckReplaced) */
+        if (fstat(fileno(fp), &st) == 0 && st.st_size > sk_agent_size[agent_id]) {
+            sk_agent_size[agent_id] = st.st_size;
+        }
+    }
 #ifndef WIN32
     os_mutex_unlock(&sk_agent_mutex[agent_id]);
 #endif

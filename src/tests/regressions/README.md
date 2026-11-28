@@ -22,6 +22,7 @@
 #   - issue_correlation_agent_shard    location EventList isolation +
 #                                      if_matched_sid cross-location
 #   - issue_1748_sid_list_crash        sid_prev_matched overflow + free callback
+#   - issue_sid_list_noisy_agent       if_matched_sid history not capped by a count shared by all agents
 #   - issue_prev_matched_race          if_matched_sid list lock across match threads
 #   - issue_1274_auth_ipv6_key         auth IPv6 key handling
 #   - issue_2065_sender_counter        sender_counter isolated from agent 0 rids
@@ -34,6 +35,8 @@
 #                                      accumulator scoped per agent (ZQN8MYKG)
 #   - issue_1668_ossecalert_hostname   OSSECAlert decoder vs owned hostname (double free)
 #   - jsonout_default                  jsonout_output on when the XML tag is omitted
+#   - sonicwall_thread_match           SonicWall plugin decoder regex captures in
+#                                      a decode worker's thread match; per-event type
 #   - issue_1814_control_chars         strip controls, keep UTF-8
 #   - issue_cleanevent_date_oob        umlaut/Suricata date-probe bounds
 #   - issue_1953_xml_recursion         OS_ReadXML recursion limit

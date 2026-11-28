@@ -188,10 +188,15 @@ int OSStore_Sort(OSStore *list, void *(sort_data_function)(void *d1, void *d2))
 int OSStore_GetPosition(OSStore *list, const char *key)
 {
     int chk_rc, pos = 1;
-    list->cur_node = list->first_node;
+    OSStoreNode *node;
 
-    while (list->cur_node) {
-        if ((chk_rc = strcmp(list->cur_node->key, key)) >= 0) {
+    if (!list || !key) {
+        return (0);
+    }
+    node = list->first_node;
+
+    while (node) {
+        if ((chk_rc = strcmp(node->key, key)) >= 0) {
             /* Found */
             if (chk_rc == 0) {
                 return (pos);
@@ -201,7 +206,7 @@ int OSStore_GetPosition(OSStore *list, const char *key)
             return (0);
         }
 
-        list->cur_node = list->cur_node->next;
+        node = node->next;
         pos++;
     }
     return (0);
@@ -212,6 +217,9 @@ int OSStore_GetPosition(OSStore *list, const char *key)
  */
 OSStoreNode *OSStore_GetFirstNode(OSStore *list)
 {
+    if (!list) {
+        return (NULL);
+    }
     return (list->first_node);
 }
 
@@ -221,20 +229,27 @@ OSStoreNode *OSStore_GetFirstNode(OSStore *list)
 void *OSStore_Get(OSStore *list, const char *key)
 {
     int chk_rc;
-    list->cur_node = list->first_node;
+    OSStoreNode *node;
 
-    while (list->cur_node) {
-        if ((chk_rc = strcmp(list->cur_node->key, key)) >= 0) {
-            /* Found */
+    if (!list || !key) {
+        return (NULL);
+    }
+    node = list->first_node;
+
+    while (node) {
+        if ((chk_rc = strcmp(node->key, key)) >= 0) {
+            /* Found (cur_node is left on the hit for single-threaded
+             * callers that update the node in place) */
             if (chk_rc == 0) {
-                return (list->cur_node->data);
+                list->cur_node = node;
+                return (node->data);
             }
 
             /* Not found */
             return (NULL);
         }
 
-        list->cur_node = list->cur_node->next;
+        node = node->next;
     }
     return (NULL);
 }
@@ -245,10 +260,15 @@ void *OSStore_Get(OSStore *list, const char *key)
 int OSStore_Check(OSStore *list, const char *key)
 {
     int chk_rc;
-    list->cur_node = list->first_node;
+    OSStoreNode *node;
 
-    while (list->cur_node) {
-        if ((chk_rc = strcmp(list->cur_node->key, key)) >= 0) {
+    if (!list || !key) {
+        return (0);
+    }
+    node = list->first_node;
+
+    while (node) {
+        if ((chk_rc = strcmp(node->key, key)) >= 0) {
             /* Found */
             if (chk_rc == 0) {
                 return (1);
@@ -258,7 +278,7 @@ int OSStore_Check(OSStore *list, const char *key)
             return (0);
         }
 
-        list->cur_node = list->cur_node->next;
+        node = node->next;
     }
     return (0);
 }
@@ -269,11 +289,15 @@ int OSStore_Check(OSStore *list, const char *key)
 int OSStore_NCheck(OSStore *list, const char *key)
 {
     int chk_rc;
-    list->cur_node = list->first_node;
+    OSStoreNode *node;
 
-    while (list->cur_node) {
-        if ((chk_rc = strncmp(list->cur_node->key, key,
-                              list->cur_node->key_size)) >= 0) {
+    if (!list || !key) {
+        return (0);
+    }
+    node = list->first_node;
+
+    while (node) {
+        if ((chk_rc = strncmp(node->key, key, node->key_size)) >= 0) {
             /* Found */
             if (chk_rc == 0) {
                 return (1);
@@ -283,7 +307,7 @@ int OSStore_NCheck(OSStore *list, const char *key)
             return (0);
         }
 
-        list->cur_node = list->cur_node->next;
+        node = node->next;
     }
     return (0);
 }
@@ -294,15 +318,19 @@ int OSStore_NCheck(OSStore *list, const char *key)
 int OSStore_NCaseCheck(OSStore *list, const char *key)
 {
     int chk_rc;
-    list->cur_node = list->first_node;
+    OSStoreNode *node;
 
-    while (list->cur_node) {
-        if ((chk_rc = strncasecmp(list->cur_node->key, key,
-                                  list->cur_node->key_size)) == 0) {
+    if (!list || !key) {
+        return (0);
+    }
+    node = list->first_node;
+
+    while (node) {
+        if ((chk_rc = strncasecmp(node->key, key, node->key_size)) == 0) {
             return (1);
         }
 
-        list->cur_node = list->cur_node->next;
+        node = node->next;
     }
     return (0);
 }
