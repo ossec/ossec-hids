@@ -58,6 +58,9 @@ int read_dir_complete(const char *dir_name, int opts, OSMatch *restriction);
 /* Scan a single path (file, or directory via read_dir). */
 int read_file(const char *file_name, int opts, OSMatch *restriction);
 
+/* Return 1 if path is the configured entry (ignore, nodiff) or lies below it. */
+int syscheck_path_under(const char *path, const char *entry);
+
 
 /* Check the registry for changes */
 void os_winreg_check(void);
@@ -117,6 +120,13 @@ void seechanges_delfile(const char *filename) __attribute__((nonnull));
  * (caller should skip without alerting).
  */
 int c_read_file(const char *file_name, const char *oldsum, char *newsum) __attribute__((nonnull));
+
+#ifndef WIN32
+/* Checksums of the path a symbolic link holds.
+ * Returns 0 on success, -1 if the link cannot be read.
+ */
+int c_read_link(const char *file_name, char *mf_sum, char *sf_sum, char *sha256_sum) __attribute__((nonnull));
+#endif
 
 #include "os_crypto/md5_sha1/md5_sha1_op.h"
 /* 0 hashed, 1 over syscheck.file_max_size (sums are xxx), -1 unreadable. */

@@ -738,7 +738,9 @@ int Read_Syscheck(XML_NODE node, void *configp, __attribute__((unused)) void *ma
                         mt_pt = (OSMatch *)syscheck->ignore_regex[ign_size];
                         merror(REGEX_COMPILE, __local_name, node[i]->content,
                                mt_pt->error);
-                        return (0);
+                        free(syscheck->ignore_regex[ign_size]);
+                        syscheck->ignore_regex[ign_size] = NULL;
+                        return (OS_INVALID);
                     }
                 } else {
                     if (node[i]->attributes[0] != NULL) {
@@ -805,7 +807,9 @@ int Read_Syscheck(XML_NODE node, void *configp, __attribute__((unused)) void *ma
                                 syscheck->registry_ignore_regex[ign_size];
                         merror(REGEX_COMPILE, __local_name, node[i]->content,
                                mt_pt->error);
-                        return (0);
+                        free(syscheck->registry_ignore_regex[ign_size]);
+                        syscheck->registry_ignore_regex[ign_size] = NULL;
+                        return (OS_INVALID);
                     }
                 } else {
                     merror(SK_INV_ATTR, __local_name, node[i]->attributes[0]);
@@ -879,7 +883,9 @@ int Read_Syscheck(XML_NODE node, void *configp, __attribute__((unused)) void *ma
                         mt_pt = (OSMatch *)syscheck->nodiff_regex[nodiff_size];
                         merror(REGEX_COMPILE, __local_name, node[i]->content,
                                mt_pt->error);
-                        return (0);
+                        free(syscheck->nodiff_regex[nodiff_size]);
+                        syscheck->nodiff_regex[nodiff_size] = NULL;
+                        return (OS_INVALID);
                     }
                     if (node[i]->content != NULL) {
                         debug1("Found nodiff regex node %s OK?", node[i]->content);
@@ -939,7 +945,7 @@ int Read_Syscheck(XML_NODE node, void *configp, __attribute__((unused)) void *ma
  * in a provided string buffer
  */
 char *syscheck_opts2str(char *buf, int buflen, int opts) {
-    int left = buflen;
+    size_t used;
     int i;
     int check_bits[] = {
         CHECK_PERM,
@@ -975,14 +981,16 @@ char *syscheck_opts2str(char *buf, int buflen, int opts) {
     buf[0] = '\0';
     for ( i = 0; check_bits[ i ]; i++ ) {
 	if ( opts & check_bits[ i ] ) {
-	    if ( left < buflen )  {
-		strncat( buf, " | ", left );
-		left -= 3;
-		}
-	    strncat( buf, check_strings[ i ], left );
-	    left = buflen - strlen( buf );
+	    /* append at the current end, bounded by the room that is left
+	     * (snprintf always leaves space for the terminating NUL)
+	     */
+	    used = strlen( buf );
+	    if (used < (size_t)buflen) {
+	        snprintf( buf + used, buflen - used, "%s%s",
+		    used ? " | " : "", check_strings[ i ] );
 	    }
 	}
+    }
 
     return buf;
     }

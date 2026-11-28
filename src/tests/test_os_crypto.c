@@ -75,6 +75,18 @@ START_TEST(test_md5file_fail)
 }
 END_TEST
 
+START_TEST(test_sha1string)
+{
+    const char *string = "teststring";
+    const char *string_sha1 = "b8473b86d4c2072ca9b08bd28e373e8253e865c4";
+    os_sha1 buffer;
+
+    OS_SHA1_Str(string, buffer);
+
+    ck_assert_str_eq(buffer, string_sha1);
+}
+END_TEST
+
 START_TEST(test_sha1file)
 {
     const char *string = "teststring";
@@ -99,6 +111,18 @@ START_TEST(test_sha1file_fail)
 {
     os_sha1 buffer;
     ck_assert_int_eq(OS_SHA1_File("not_existing_file", buffer, OS_TEXT), -1);
+}
+END_TEST
+
+START_TEST(test_sha256string)
+{
+    const char *string = "teststring";
+    const char *string_sha256 = "3c8727e019a42b444667a587b6001251becadabbb36bfed8087a92c18882d111";
+    os_sha256 buffer;
+
+    OS_SHA256_Str(string, buffer);
+
+    ck_assert_str_eq(buffer, string_sha256);
 }
 END_TEST
 
@@ -177,10 +201,12 @@ Suite *test_suite(void)
     tcase_add_test(tc_md5, test_md5file_fail);
 
     TCase *tc_sha1 = tcase_create("sha1");
+    tcase_add_test(tc_sha1, test_sha1string);
     tcase_add_test(tc_sha1, test_sha1file);
     tcase_add_test(tc_sha1, test_sha1file_fail);
 
     TCase *tc_sha256 = tcase_create("sha256");
+    tcase_add_test(tc_sha256, test_sha256string);
     tcase_add_test(tc_sha256, test_sha256file);
     tcase_add_test(tc_sha256, test_sha256file_fail);
 

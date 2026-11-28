@@ -43,6 +43,25 @@ static int OS_SHA256_File_fp(FILE *fp, os_sha256 output, size_t max_size)
     return (0);
 }
 
+int OS_SHA256_Str(const char *str, os_sha256 output)
+{
+    SHA256_CTX c;
+    unsigned char md[32];
+    size_t n;
+
+    memset(output, 0, 65);
+
+    os_SHA256_Init(&c);
+    os_SHA256_Update(&c, (const unsigned char *)str, strlen(str));
+    os_SHA256_Final(md, &c);
+
+    for (n = 0; n < 32; n++) {
+        snprintf(output + (n * 2), 3, "%02x", md[n]);
+    }
+
+    return (0);
+}
+
 int OS_SHA256_File_max(const char *fname, os_sha256 output, int mode,
                        size_t max_size)
 {
