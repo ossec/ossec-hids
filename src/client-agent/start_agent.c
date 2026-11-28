@@ -94,6 +94,7 @@ void start_agent(int is_startup)
 {
     ssize_t recv_b = 0;
     unsigned int attempts = 0, g_attempts = 1;
+    unsigned int rejected = 0;
 
     char *tmp_msg;
     char msg[OS_MAXSTR + 2];
@@ -117,13 +118,14 @@ void start_agent(int is_startup)
         /* Send start up message */
         send_msg(0, msg);
         attempts = 0;
+        rejected = 0;
 
         /* Read until our reply comes back */
         while (((recv_b = recv(agt->sock, buffer, OS_MAXSTR,
                                MSG_DONTWAIT)) >= 0) || (attempts <= 5)) {
-            if (recv_b <= 0) {
-                /* No reply yet. Bound the wait so empty datagrams still
-                 * reach server failover (#1944).
+            if (recv_b < 0) {
+                /* No reply yet. Bound the wait so we still reach server
+                 * failover (#1944).
                  */
                 attempts++;
                 if (attempts > 5) {
@@ -141,19 +143,27 @@ void start_agent(int is_startup)
 
             /* Id of zero -- only one key allowed */
             size_t final_size = 0;
-            tmp_msg = ReadSecMSG(&keys, buffer, sizeof(buffer), cleartext, 0, recv_b - 1, &final_size, agt->rip[agt->rip_id]);
+            tmp_msg = NULL;
+            if (recv_b > 0) {
+                tmp_msg = ReadSecMSG(&keys, buffer, sizeof(buffer), cleartext, 0, recv_b - 1, &final_size, agt->rip[agt->rip_id]);
+            }
             if (tmp_msg == NULL) {
                 merror(MSG_ERROR, ARGV0, agt->rip[agt->rip_id]);
-                /* Back off on undecryptable replies (bad/missing key, noise).
-                 * A bare continue with MSG_DONTWAIT can peg a core (#1944).
-                 * Share the empty-recv budget so a stream of bad replies
-                 * still reaches server failover.
+                /* Empty or undecryptable reply (bad/missing key, noise).
+                 * Anyone can send these without the key, so they must not
+                 * use up the reply attempts: the ack may be queued right
+                 * behind them and is lost once the socket is closed. Drain
+                 * a queued burst, then one delay, as receive_msg() does; a
+                 * bare continue with MSG_DONTWAIT can peg a core (#1944).
+                 * A continuous flood still ends the round and fails over.
                  */
-                attempts++;
-                if (attempts > 5) {
+                rejected++;
+                if (rejected >= 1024) {
                     break;
                 }
-                sleep(attempts);
+                if ((rejected % 32) == 0) {
+                    sleep(1);
+                }
                 continue;
             }
 

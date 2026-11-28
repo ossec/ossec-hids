@@ -505,11 +505,11 @@ int OS_Connect(char *_port, unsigned int protocol, const char *_ip)
         if (connect(ossock, rp->ai_addr, rp->ai_addrlen) != -1) {
             break;                  /* Success */
         }
+
+        /* connect(2) failed: close this socket before trying the next address */
+        OS_CloseSocket(ossock);
     }
     if (rp == NULL) {               /* No address succeeded */
-        if (ossock > 0) {
-            OS_CloseSocket(ossock);
-        }
         if(result) {
             freeaddrinfo(result);
         }
