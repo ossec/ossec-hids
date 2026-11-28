@@ -67,8 +67,10 @@ int ExecdTimeoutReapDelete(OSList *timeout_list, pid_t pid);
 /* Returns 1 if request is incomplete or already on the timeout list.
  * childcount, when not NULL, is decremented if this call waits out a
  * "delete" that was still running for the same command and address.
+ * Updates timeout to retain strictest policy (permanent wins, longer wins).
  */
 int ExecdTimeoutDupCheck(OSList *timeout_list, char **timeout_args,
+                         int timeout_value,
                          time_t curr_time, OSHash *repeated_hash,
                          int *childcount);
 

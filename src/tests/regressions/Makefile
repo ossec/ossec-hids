@@ -46,6 +46,7 @@ REGRESSION_BINS = \
 	issue_1814_control_chars \
 	issue_cleanevent_date_oob \
 	issue_1953_xml_recursion \
+	xml_attributes_recursion \
 	issue_2100_authd_ssl \
 	getalert_empty_filename \
 	issue_1o4bcxpr_createpid \
@@ -133,6 +134,7 @@ REGRESSION_BINS = \
 	issue_sint56ko_dbd_alertid_sqli \
 	issue_snxgrhga_execd_null_deref \
 	issue_2lgojr12_execd_user_dup \
+	issue_nnt5qozk_execd_permanent_timeout \
 	issue_u9risggm_fopen_regular \
 	issue_kzajsoet_syscheck_fifo \
 	issue_1hue1bmj_ossecalert_drain \
@@ -382,6 +384,11 @@ issue_cleanevent_date_oob: tests/regressions/issue_cleanevent_date_oob.c analysi
 
 issue_1953_xml_recursion: tests/regressions/issue_1953_xml_recursion.c os_xml.a shared.a
 	$(CC) $(CFLAGS) -I./os_xml -o $@ tests/regressions/issue_1953_xml_recursion.c \
+		-Wl,--start-group os_xml.a shared.a os_regex.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
+
+xml_attributes_recursion: tests/regressions/xml_attributes_recursion.c os_xml.a shared.a
+	$(CC) $(CFLAGS) -I./os_xml -o $@ tests/regressions/xml_attributes_recursion.c \
 		-Wl,--start-group os_xml.a shared.a os_regex.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
@@ -911,6 +918,19 @@ issue_2lgojr12_execd_user_dup: \
 		tests/regressions/issue_2lgojr12_execd_user_dup.c \
 		os_execd/timeout_dup-2lg.o \
 		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
+
+# ANT-2026-NNT5QOZK: AR timeout check must maintain permanent blocks and longest timeout.
+issue_nnt5qozk_execd_permanent_timeout: \
+		tests/regressions/issue_nnt5qozk_execd_permanent_timeout.c \
+		os_execd/execd.c os_execd/timeout_dup.c shared.a
+	$(CC) $(CFLAGS) -Dmain=execd_main -c os_execd/execd.c -o os_execd/execd-nnt.o
+	$(CC) $(CFLAGS) -o $@ \
+		tests/regressions/issue_nnt5qozk_execd_permanent_timeout.c \
+		os_execd/execd-nnt.o \
+		os_execd/exec.c os_execd/config.c os_execd/timeout_dup.c \
+		shared/string_op.c \
+		-Wl,--start-group shared.a os_regex.a os_net.a os_xml.a os_crypto.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
 # ANT-2026-U9RISGGM: fopen_regular must refuse FIFO/device without hanging.

@@ -60,6 +60,14 @@ static void execd_shutdown(int sig)
 
         list_entry = (timeout_data *)timeout_node->data;
 
+        /* Skip permanent entries */
+        if (list_entry->time_to_block <= 0) {
+            OSList_DeleteCurrentlyNode(timeout_list);
+            timeout_node = OSList_GetCurrentlyNode(timeout_list);
+            FreeTimeoutEntry(list_entry);
+            continue;
+        }
+
         /* Timed out entries may have their "delete" running already */
         if (list_entry->delete_pid > 0) {
             while (waitpid(list_entry->delete_pid, &status, 0) < 0 &&
@@ -73,6 +81,7 @@ static void execd_shutdown(int sig)
         /* Delete current node - already sets the pointer to next */
         OSList_DeleteCurrentlyNode(timeout_list);
         timeout_node = OSList_GetCurrentlyNode(timeout_list);
+        FreeTimeoutEntry(list_entry);
     }
 
     HandleSIG(sig);
@@ -240,7 +249,7 @@ int ExecdTimeoutLaunchDeletes(OSList *timeout_list, time_t now,
         timeout_data *entry;
 
         entry = (timeout_data *)node->data;
-        if (entry && entry->delete_pid <= 0 &&
+        if (entry && entry->delete_pid <= 0 && entry->time_to_block > 0 &&
                 (now - entry->time_of_addition) > entry->time_to_block) {
             entry->delete_pid = ExecCmd(entry->command);
             if (entry->delete_pid > 0 && childcount) {
@@ -440,6 +449,7 @@ static void ExecdStart(int q)
 
         /* Check if this command was already executed (or incomplete). */
         added_before = ExecdTimeoutDupCheck(timeout_list, timeout_args,
+                                            timeout_value,
                                             curr_time, repeated_hash,
                                             &childcount);
 
@@ -448,7 +458,6 @@ static void ExecdStart(int q)
             /* Execute command */
             ExecCmd(cmd_args);
 
-            /* We don't need to add to the list if the timeout_value == 0 */
             if (timeout_value) {
                 char *ntimes;
                 char rkey[256];
@@ -482,29 +491,18 @@ static void ExecdStart(int q)
                                    rkey, strdup("0"));
                     }
                 }
-
-                /* Create the timeout entry */
-                os_calloc(1, sizeof(timeout_data), timeout_entry);
-                timeout_entry->command = timeout_args;
-                timeout_entry->time_of_addition = curr_time;
-                timeout_entry->time_to_block = timeout_value;
-
-                /* Add command to the timeout list */
-                if (!OSList_AddData(timeout_list, timeout_entry)) {
-                    merror(LIST_ADD_ERROR, ARGV0);
-                    FreeTimeoutEntry(timeout_entry);
-                }
             }
 
-            /* If no timeout, we still need to free it in here */
-            else {
-                char **ss_ta = timeout_args;
-                while (*timeout_args) {
-                    os_free(*timeout_args);
-                    *timeout_args = NULL;
-                    timeout_args++;
-                }
-                os_free(ss_ta);
+            /* Create the timeout entry (0 denotes permanent block) */
+            os_calloc(1, sizeof(timeout_data), timeout_entry);
+            timeout_entry->command = timeout_args;
+            timeout_entry->time_of_addition = curr_time;
+            timeout_entry->time_to_block = timeout_value;
+
+            /* Add command to the timeout list */
+            if (!OSList_AddData(timeout_list, timeout_entry)) {
+                merror(LIST_ADD_ERROR, ARGV0);
+                FreeTimeoutEntry(timeout_entry);
             }
 
             childcount++;

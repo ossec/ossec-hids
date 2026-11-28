@@ -69,6 +69,12 @@ void WinTimeoutRun(int curr_time)
 
         list_entry = (timeout_data *)timeout_node->data;
 
+        /* Permanent entries never time out */
+        if (list_entry->time_to_block <= 0) {
+            timeout_node = OSList_GetNextNode(timeout_list);
+            continue;
+        }
+
         /* Timed out */
         if ((curr_time - list_entry->time_of_addition) >
                 list_entry->time_to_block) {
@@ -206,6 +212,12 @@ void WinExecdRun(char *exec_msg)
 
             /* Update the timeout */
             list_entry->time_of_addition = curr_time;
+
+            if (timeout_value == 0) {
+                list_entry->time_to_block = 0;
+            } else if (list_entry->time_to_block > 0 && timeout_value > list_entry->time_to_block) {
+                list_entry->time_to_block = timeout_value;
+            }
             break;
         }
 
@@ -220,30 +232,16 @@ void WinExecdRun(char *exec_msg)
         /* Execute command */
         ExecCmd_Win32(buffer);
 
-        /* We don't need to add to the list if the timeout_value == 0 */
-        if (timeout_value) {
-            /* Create the timeout entry */
-            os_calloc(1, sizeof(timeout_data), timeout_entry);
-            timeout_entry->command = timeout_args;
-            timeout_entry->time_of_addition = curr_time;
-            timeout_entry->time_to_block = timeout_value;
+        /* Create the timeout entry */
+        os_calloc(1, sizeof(timeout_data), timeout_entry);
+        timeout_entry->command = timeout_args;
+        timeout_entry->time_of_addition = curr_time;
+        timeout_entry->time_to_block = timeout_value;
 
-            /* Add command to the timeout list */
-            if (!OSList_AddData(timeout_list, timeout_entry)) {
-                merror(LIST_ADD_ERROR, ARGV0);
-                FreeTimeoutEntry(timeout_entry);
-            }
-        }
-
-        /* If no timeout, we still need to free it in here */
-        else {
-            char **ss_ta = timeout_args;
-            while (*timeout_args) {
-                os_free(*timeout_args);
-                *timeout_args = NULL;
-                timeout_args++;
-            }
-            os_free(ss_ta);
+        /* Add command to the timeout list */
+        if (!OSList_AddData(timeout_list, timeout_entry)) {
+            merror(LIST_ADD_ERROR, ARGV0);
+            FreeTimeoutEntry(timeout_entry);
         }
     }
 
