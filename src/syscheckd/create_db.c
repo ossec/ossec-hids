@@ -38,41 +38,6 @@ static int read_file_at(DIR *parent, const char *entry_name,
 static int read_dir_on(DIR *dp, const char *dir_name, int opts,
                        OSMatch *restriction);
 
-/* Return 1 if path is the configured entry itself or lies below it.
- * A bare prefix match would also cover siblings that only start with the
- * same characters ("/var/log/cache" must not match "/var/log/cache.php"
- * or "/var/log/cache2/"). Case is folded on Windows only, as in
- * syscheck_opts_for_path(); entries and paths are already '/' separated
- * there (os_normalize_path()).
- */
-int syscheck_path_under(const char *path, const char *entry)
-{
-    size_t len;
-
-    if (path == NULL || entry == NULL) {
-        return (0);
-    }
-
-    len = strlen(entry);
-    /* Normalize trailing separators, but keep a lone "/" */
-    while (len > 1 && entry[len - 1] == '/') {
-        len--;
-    }
-    if (len == 0) {
-        return (0);
-    }
-#ifdef WIN32
-    if (strncasecmp(path, entry, len) != 0) {
-        return (0);
-    }
-#else
-    if (strncmp(path, entry, len) != 0) {
-        return (0);
-    }
-#endif
-    return (entry[len - 1] == '/' || path[len] == '\0' || path[len] == '/');
-}
-
 int read_file(const char *file_name, int opts, OSMatch *restriction)
 {
     return (read_file_at(NULL, NULL, file_name, opts, restriction));

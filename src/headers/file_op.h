@@ -132,5 +132,8 @@ void remove_control_characters_ex(char *str, int preserve_nl);
  * last "->" in an agent location ("(name) ip->syscheck"). */
 int OS_IsSyscheckLocation(const char *location);
 
+/* Return 1 if path is the configured entry (ignore, nodiff) or lies below it. */
+int syscheck_path_under(const char *path, const char *entry);
+
 bool is_control_character(char c);
 #endif /* __FILE_H */
