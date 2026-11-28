@@ -26,7 +26,13 @@ void *EventForward()
     msg[0] = '\0';
     msg[OS_MAXSTR] = '\0';
 
-    while ((recv_b = recv(agt->m_queue, msg, OS_MAXSTR, MSG_DONTWAIT)) > 0) {
+    /* Local senders queue up to OS_MAXSTR bytes, but CreateSecMSG() only
+     * takes OS_MAXSTR - OS_HEADER_SIZE: read that much and let recv() cut
+     * the tail of a larger datagram, as SendMSG() already does at OS_MAXSTR,
+     * instead of losing the whole event.
+     */
+    while ((recv_b = recv(agt->m_queue, msg, OS_MAXSTR - OS_HEADER_SIZE,
+                          MSG_DONTWAIT)) > 0) {
         msg[recv_b] = '\0';
 
         send_msg(0, msg);

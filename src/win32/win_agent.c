@@ -424,7 +424,8 @@ int SendMSG(__attribute__((unused)) int queue, const char *message, const char *
 
     debug2("%s: DEBUG: Sending message to server: '%s'", ARGV0, message);
 
-    snprintf(tmpstr, OS_MAXSTR, "%c:%s:%s", loc, pl, message);
+    /* CreateSecMSG() takes at most OS_MAXSTR - OS_HEADER_SIZE bytes */
+    snprintf(tmpstr, OS_MAXSTR - OS_HEADER_SIZE + 1, "%c:%s:%s", loc, pl, message);
     _ssize = CreateSecMSG(&keys, tmpstr, strlen(tmpstr), crypt_msg, 0);
 
     /* Returns NULL if can't create encrypted message */

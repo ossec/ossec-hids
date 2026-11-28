@@ -50,6 +50,8 @@ int check_keyupdate()
     key_lock_write();
 
     if (OS_UpdateKeys(&keys)) {
+        /* Slots may have been renumbered: drop what manager.c cached per slot */
+        manager_reset_agents();
         key_unlock();
         return (1);
     }

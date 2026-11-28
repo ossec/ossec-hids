@@ -575,6 +575,41 @@ void *wait_for_msgs(__attribute__((unused)) void *none)
     return (NULL);
 }
 
+/* Forget everything cached per key slot. OS_UpdateKeys() renumbers the
+ * slots when an agent was removed, so after a reload a slot may belong
+ * to another agent. Caller must hold key_lock_write().
+ */
+void manager_reset_agents(void)
+{
+    int i;
+
+    /* Lock mutex */
+    if (pthread_mutex_lock(&lastmsg_mutex) != 0) {
+        merror(MUTEX_ERROR, ARGV0);
+        return;
+    }
+
+    for (i = 0; i < MAX_AGENTS + 1; i++) {
+        if (_keep_alive[i]) {
+            free(_keep_alive[i]);
+            _keep_alive[i] = NULL;
+        }
+        if (_msg[i]) {
+            free(_msg[i]);
+            _msg[i] = NULL;
+        }
+        _changed[i] = 0;
+    }
+    modified_agentid = -1;
+
+    /* Unlock mutex */
+    if (pthread_mutex_unlock(&lastmsg_mutex) != 0) {
+        merror(MUTEX_ERROR, ARGV0);
+    }
+
+    return;
+}
+
 /* Should be called before anything here */
 void manager_init(int isUpdate)
 {

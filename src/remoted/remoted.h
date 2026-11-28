@@ -59,6 +59,9 @@ void manager_init(int isUpdate);
 /* Wait for messages from the agent to analyze */
 void *wait_for_msgs(void *none);
 
+/* Drop the per-slot agent state after a key reload (key write lock held) */
+void manager_reset_agents(void);
+
 /* Save control messages */
 void save_controlmsg(unsigned int agentid, char *msg);
 
