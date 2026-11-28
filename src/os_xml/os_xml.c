@@ -594,7 +594,15 @@ static int _getattributes(FILE *fp, unsigned int parent, OS_XML *_lxml)
             }
             c = _xml_fgetc(fp);
             if (isspace(c)) {
-                return (_getattributes(fp, parent, _lxml));
+                /* Next attribute: start over in this frame instead of
+                 * recursing (one frame per attribute exhausted the stack)
+                 */
+                location = 0;
+                count = 0;
+                c_to_match = 0;
+                memset(attr, '\0', XML_MAXSIZE + 1);
+                memset(value, '\0', XML_MAXSIZE + 1);
+                continue;
             } else if (c == _R_CONFE) {
                 return (0);
             } else if (c == '/') {

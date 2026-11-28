@@ -40,6 +40,7 @@
 #   - issue_1814_control_chars         strip controls, keep UTF-8
 #   - issue_cleanevent_date_oob        umlaut/Suricata date-probe bounds
 #   - issue_1953_xml_recursion         OS_ReadXML recursion limit
+#   - xml_attributes_recursion         OS_ReadXML iterative attributes (stack exhaustion)
 #   - issue_2100_authd_ssl             authd SSL context flags
 #   - getalert_empty_filename          GetAlertData empty syscheck path
 #   - checksum_short_message           CheckSum rejects sub-digest lengths
@@ -67,6 +68,7 @@
 #   - issue_fim_registry_delete               registry FIM emits -1 for deleted keys
 #   - issue_fim_registry_empty_key            empty registry keys are baselined
 #   - issue_fim_wow64_sysnative               WoW64 System32 remaps to Sysnative
+#   - issue_nnt5qozk_execd_permanent_timeout  AR timeout check maintains permanent blocks and max timeout
 #   - issue_authd_name_traversal              OS_IsValidName rejects .. / .hidden
 #
 # Also invoked from `make regression` (own Makefiles):

@@ -503,6 +503,7 @@ static void OS_Run(MailConfig *mail)
     int sms_defer_logged_hour = -1;
     struct tm tm_buf;
     time_t shutdown_start = 0;
+    time_t group_start = 0;
 
     file_queue *fileq;
 
@@ -652,6 +653,18 @@ static void OS_Run(MailConfig *mail)
             }
         }
 
+        /* Every new message restarts the wait for the next one. Stop
+         * grouping once the list is full or the first message of the
+         * group has waited long enough, so that a steady stream of
+         * alerts cannot hold the e-mail back indefinitely.
+         */
+        if ((mail_timeout == NEXTMAIL_TIMEOUT) &&
+            ((OS_MailListPending() >= MAIL_LIST_SIZE) ||
+             ((tm - group_start) >= MAX_GROUP_WAIT))) {
+            mailtosend++;
+            mail_timeout = DEFAULT_TIMEOUT;
+        }
+
         /* If mail_timeout == NEXTMAIL_TIMEOUT, we will try to get
          * more messages, before sending anything
          */
@@ -776,6 +789,10 @@ snd_check_hour:
                     }
                 } else {
                     /* 5 seconds only */
+                    if (mail_timeout != NEXTMAIL_TIMEOUT) {
+                        /* First message of a new group */
+                        group_start = time(NULL);
+                    }
                     mail_timeout = NEXTMAIL_TIMEOUT;
                 }
             } else {

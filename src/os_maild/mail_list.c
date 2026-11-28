@@ -21,6 +21,7 @@ static MailNode *lastnode;
 
 static int _memoryused = 0;
 static int _memorymaxsize = 0;
+static int _drop_logged = 0;
 static pthread_mutex_t mail_list_mu;
 static int mail_list_mu_ready = 0;
 
@@ -87,6 +88,18 @@ MailNode *OS_PopLastMail()
     return (oldlast);
 }
 
+/* Free an unsent mail to make room. Logged once until the list is drained. */
+static void drop_mail(MailNode *ml)
+{
+    if (!_drop_logged) {
+        merror("%s: WARN: Mail list full (%d alerts). Dropping the oldest "
+               "alerts without sending them.", ARGV0, _memorymaxsize);
+        _drop_logged = 1;
+    }
+
+    FreeMail(ml);
+}
+
 static MailNode *drain_list_oldest_first(void)
 {
     MailNode *head = NULL;
@@ -107,6 +120,7 @@ static MailNode *drain_list_oldest_first(void)
         }
     }
     n_node = NULL;
+    _drop_logged = 0;
 
     return (head);
 }
@@ -201,7 +215,7 @@ void OS_RequeueMailBatch(MailNode *batch)
                 n_node->prev = NULL;
             }
         }
-        FreeMail(oldlast);
+        drop_mail(oldlast);
         _memoryused--;
     }
 }
@@ -337,7 +351,7 @@ void OS_AddMailtoList(MailMsg *ml)
             }
 
             /* Free last node */
-            FreeMail(oldlast);
+            drop_mail(oldlast);
 
             _memoryused--;
         }

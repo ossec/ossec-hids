@@ -168,7 +168,7 @@ static void check_expired_stays_until_delete_exits(void)
         other[3] = "198.51.100.9";
         other[4] = NULL;
         started = time(NULL);
-        added = ExecdTimeoutDupCheck(list, other, time(NULL), NULL, &childcount);
+        added = ExecdTimeoutDupCheck(list, other, 600, time(NULL), NULL, &childcount);
         expect(added == 0 && (time(NULL) - started) < 2,
                "a different address does not wait for this delete");
         expect(find_ip(list, "203.0.113.7") != NULL,
@@ -180,7 +180,7 @@ static void check_expired_stays_until_delete_exits(void)
         same[3] = "203.0.113.7";
         same[4] = NULL;
         alarm(10);
-        added = ExecdTimeoutDupCheck(list, same, time(NULL), NULL, &childcount);
+        added = ExecdTimeoutDupCheck(list, same, 600, time(NULL), NULL, &childcount);
         alarm(0);
         expect(added == 0,
                "a request whose delete is still running is a new block");

@@ -19,6 +19,7 @@
 /* Each timeout is x * 5 */
 #define NEXTMAIL_TIMEOUT    2    /* Time to check for next msg - 5 */
 #define DEFAULT_TIMEOUT     18   /* socket read timeout - 18 (*5)*/
+#define MAX_GROUP_WAIT      60   /* Max seconds an alert waits to be grouped */
 #define SUBJECT_SIZE        128  /* Maximum subject size */
 
 /* Maximum body size */

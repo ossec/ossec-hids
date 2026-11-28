@@ -43,6 +43,7 @@ void FreeTimeoutEntry(timeout_data *timeout_entry)
  * other accounts (ANT-2026-2LGOJR12).
  */
 int ExecdTimeoutDupCheck(OSList *timeout_list, char **timeout_args,
+                         int timeout_value,
                          time_t curr_time, OSHash *repeated_hash,
                          int *childcount)
 {
@@ -133,8 +134,19 @@ int ExecdTimeoutDupCheck(OSList *timeout_list, char **timeout_args,
                         snprintf(ntimes, 16, "%d", ntimes_int);
                         OSHash_Update(repeated_hash, rkey, ntimes);
                     }
-                    list_entry->time_to_block = new_timeout;
+                    if (list_entry->time_to_block > 0) {
+                        list_entry->time_to_block = new_timeout;
+                    }
                 }
+            }
+
+            /* Maintain the strictest block: permanent (0) cannot be relaxed,
+             * and a longer timeout overrides a shorter pending one.
+             */
+            if (timeout_value == 0) {
+                list_entry->time_to_block = 0;
+            } else if (list_entry->time_to_block > 0 && timeout_value > list_entry->time_to_block) {
+                list_entry->time_to_block = timeout_value;
             }
             break;
         }
