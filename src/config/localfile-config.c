@@ -50,9 +50,6 @@ int Read_Localfile(XML_NODE node, void *d1, __attribute__((unused)) void *d2)
     unsigned int pl = 0;
     unsigned int i = 0;
     unsigned int glob_set = 0;
-#ifndef WIN32
-    int glob_offset = 0;
-#endif
 
     /* XML Definitions */
     const char *xml_localfile_location = "location";
@@ -264,6 +261,10 @@ int Read_Localfile(XML_NODE node, void *d1, __attribute__((unused)) void *d2)
                     strchr(node[i]->content, '?') ||
                     strchr(node[i]->content, '[')) {
                 glob_t g;
+                /* Index into this location's glob() result: every
+                 * <location> gets its own gl_pathv, so start from 0.
+                 */
+                int glob_offset = 0;
 
                 if (glob(node[i]->content, 0, NULL, &g) != 0) {
                     /* Soft-fail: keep the literal pattern. Do not set
@@ -280,15 +281,11 @@ int Read_Localfile(XML_NODE node, void *d1, __attribute__((unused)) void *d2)
                     glob_set = pl + 1;
                 }
 
-                /* Check for the last entry */
-                if ((g.gl_pathv[glob_offset]) == NULL) {
-                    /* Check when nothing is found */
-                    if (glob_offset == 0) {
-                        merror(GLOB_NFOUND, __local_name, node[i]->content);
-                        return (OS_INVALID);
-                    }
-                    i++;
-                    continue;
+                /* Check when nothing is found */
+                if (g.gl_pathv[glob_offset] == NULL) {
+                    merror(GLOB_NFOUND, __local_name, node[i]->content);
+                    globfree(&g);
+                    return (OS_INVALID);
                 }
 
 
@@ -313,6 +310,7 @@ int Read_Localfile(XML_NODE node, void *d1, __attribute__((unused)) void *d2)
                         ret = strftime(lfile, OS_FLSIZE, g.gl_pathv[glob_offset], p);
                         if (ret == 0) {
                             merror(PARSE_ERROR, __local_name, g.gl_pathv[glob_offset]);
+                            globfree(&g);
                             return (OS_INVALID);
                         }
 

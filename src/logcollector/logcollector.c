@@ -19,6 +19,15 @@ int update_fname(int i);
 static void clear_logreader_entry(int idx);
 static void logcollector_queue_send(const char *msg, const char *locmsg);
 
+#ifdef WIN32
+/* GetFileInformationByHandle() returns the 64-bit file size and file
+ * index (the Windows "inode") as two 32-bit halves each: combine them,
+ * do not add them (the sum wraps once a log grows past 4 GiB).
+ */
+#define WIN_FILE_SIZE(info)  ((off_t)(((uint64_t)(info).nFileSizeHigh << 32) | (info).nFileSizeLow))
+#define WIN_FILE_INDEX(info) (((uint64_t)(info).nFileIndexHigh << 32) | (info).nFileIndexLow)
+#endif
+
 /* Global variables */
 int loop_timeout;
 int logr_queue;
@@ -258,7 +267,7 @@ void LogCollectorStart()
                 logff[i].read = read_snortfull;
             }
 #ifndef WIN32
-            if (strcmp("ossecalert", logff[i].logformat) == 0) {
+            else if (strcmp("ossecalert", logff[i].logformat) == 0) {
                 logff[i].read = read_ossecalert;
             }
 #endif
@@ -367,6 +376,11 @@ void LogCollectorStart()
 #endif
                     }
                     logff[i].fp = NULL;
+
+                    /* A new name is a new file: the errors of the
+                     * previous one do not count against it.
+                     */
+                    logff[i].ign = 0;
                     handle_file(i, 0, 1);
                 } else if (!logff[i].fp && logff[i].ign < 999) {
                     /* The file is not open yet. Read from the start so the
@@ -561,7 +575,7 @@ void LogCollectorStart()
 #endif
 
 #ifdef WIN32
-                else if (logff[i].fd != (lpFileInformation.nFileIndexLow + lpFileInformation.nFileIndexHigh))
+                else if (logff[i].fd != WIN_FILE_INDEX(lpFileInformation))
 #else
                 else if (logff[i].fd != tmp_stat.st_ino)
 #endif
@@ -585,12 +599,13 @@ void LogCollectorStart()
                     CloseHandle(h1);
 #endif
 
+                    /* File rotated: read from start */
                     logff[i].fp = NULL;
                     handle_file(i, 0, 1);
                     continue;
                 }
 #ifdef WIN32
-                else if (logff[i].size > (lpFileInformation.nFileSizeHigh + lpFileInformation.nFileSizeLow))
+                else if (logff[i].size > WIN_FILE_SIZE(lpFileInformation))
 #else
                 else if (logff[i].size > tmp_stat.st_size)
 #endif
@@ -616,6 +631,13 @@ void LogCollectorStart()
 #endif
 
                     logff[i].fp = NULL;
+
+                    /* The file was truncated in place (logrotate
+                     * copytruncate). Everything in it now was written
+                     * after the truncation and is unread, so read it from
+                     * the start like a rotated file above: seeking to the
+                     * end would drop those lines.
+                     */
                     handle_file(i, 0, 1);
                     continue;
                 }
@@ -626,6 +648,13 @@ void LogCollectorStart()
 #endif
             }
 
+            /* A date-based file that does not exist yet is not an error:
+             * its first event creates it, and every poll (above) tries
+             * to open it.
+             */
+            if (logff[i].ffile && !logff[i].fp) {
+                continue;
+            }
 
             /* Too many errors for the file */
             if (logff[i].ign > open_file_attempts) {
@@ -670,7 +699,7 @@ void LogCollectorStart()
 
             /* Update file size */
 #ifdef WIN32
-            logff[i].size = lpFileInformation.nFileSizeHigh + lpFileInformation.nFileSizeLow;
+            logff[i].size = WIN_FILE_SIZE(lpFileInformation);
 #else
             logff[i].size = tmp_stat.st_size;
 #endif
@@ -818,8 +847,8 @@ void logcollector_raise_nofile(int nfiles)
 int handle_file(int i, int do_fseek, int do_log)
 {
     int fd;
-    struct stat stat_fd;
 #ifndef WIN32
+    struct stat stat_fd;
     /* Only a syslog-pipe entry may wait for the writer of a FIFO. */
     int is_pipe = (strcmp(logff[i].logformat, "syslog-pipe") == 0);
 #endif
@@ -919,23 +948,22 @@ int handle_file(int i, int do_fseek, int do_log)
         return (-1);
     }
 
-    logff[i].fd = (lpFileInformation.nFileIndexLow + lpFileInformation.nFileIndexHigh);
-    logff[i].size = (lpFileInformation.nFileSizeHigh + lpFileInformation.nFileSizeLow);
+    logff[i].fd = WIN_FILE_INDEX(lpFileInformation);
+    logff[i].size = WIN_FILE_SIZE(lpFileInformation);
 
 #endif
 
-    /* Only seek the end of the file if set to */
-    if (do_fseek == 1 && S_ISREG(stat_fd.st_mode)) {
-        /* Windows and fseek causes some weird issues */
+    /* Only seek the end of the file if set to (Windows and fseek causes some weird issues) */
 #ifndef WIN32
+    if (do_fseek == 1 && S_ISREG(stat_fd.st_mode)) {
         if (fseek(logff[i].fp, 0, SEEK_END) < 0) {
             merror(FSEEK_ERROR, ARGV0, logff[i].file, errno, strerror(errno));
             fclose(logff[i].fp);
             logff[i].fp = NULL;
             return (-1);
         }
-#endif
     }
+#endif
 
     /* Set ignore to zero; drop mid-line skip state — it applies only to the
      * previous open of this path (ANT-2026-RNCE3SO7). */

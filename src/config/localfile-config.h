@@ -15,8 +15,9 @@
 #define VCHECK_FILES    64
 #define DATE_MODIFIED   1
 
-/* For ino_t */
+/* For ino_t and uint64_t */
 #include <sys/types.h>
+#include <stdint.h>
 
 /* Logreader config */
 typedef struct _logreader {
@@ -25,7 +26,7 @@ typedef struct _logreader {
 
 #ifdef WIN32
     HANDLE h;
-    DWORD fd;
+    uint64_t fd;
 #else
     ino_t fd;
 #endif
