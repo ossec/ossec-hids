@@ -24,6 +24,7 @@ static char *__get_port(char *str, char *proto, char *port, size_t msize);
 static char *__get_port(char *str, char *proto, char *port, size_t msize)
 {
     int filtered = 0;
+    int i;
     char *p, *q;
 
     /* Remov whitespace */
@@ -81,12 +82,21 @@ static char *__get_port(char *str, char *proto, char *port, size_t msize)
     if (*p == '/') {
         p++;
         q = p;
-        p = strchr(p, ',');
-        if (p) {
-            return (p);
+
+        /* Skip the service, rpc info and version fields by their closing
+         * slashes. Nmap rewrites a '/' inside them as '|' but leaves a ','
+         * alone (the version comes from the scanned service's banner), so
+         * only what follows the last field can be the entry separator.
+         */
+        for (i = 0; i < 3; i++) {
+            p = strchr(p, '/');
+            if (!p) {
+                return (q);
+            }
+            p++;
         }
 
-        return (q);
+        return (p);
     }
 
     return (NULL);

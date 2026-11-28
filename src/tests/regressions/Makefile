@@ -64,6 +64,8 @@ REGRESSION_BINS = \
 	issue_nceh7rb6_json_rotate_flag \
 	issue_ygx1kkkt_dated_log_tail \
 	issue_9knxmd94_wildcard_cap \
+	issue_localfile_multi_wildcard \
+	issue_nmapg_version_comma \
 	issue_ajjellsq_db_symlink \
 	issue_5z4ox04e_agent_info_symlink \
 	issue_c82ab02v_location_id \
@@ -1286,6 +1288,24 @@ issue_9knxmd94_wildcard_cap: \
 	$(CC) $(CFLAGS) -I./config -o $@ \
 		tests/regressions/issue_9knxmd94_wildcard_cap.c \
 		config/localfile-config.c \
+		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
+
+# ANT-2026-AIQ4HKMV: multiple wildcard locations in a localfile block.
+issue_localfile_multi_wildcard: \
+		tests/regressions/issue_localfile_multi_wildcard.c \
+		config/localfile-config.c shared.a
+	$(CC) $(CFLAGS) -I./config -o $@ \
+		tests/regressions/issue_localfile_multi_wildcard.c \
+		config/localfile-config.c \
+		-Wl,--start-group shared.a os_regex.a os_xml.a os_net.a os_crypto.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto -lz
+
+# ANT-2026-19CUFHNS: comma in nmap service version does not drop subsequent ports.
+issue_nmapg_version_comma: \
+		tests/regressions/issue_nmapg_version_comma.c shared.a
+	$(CC) $(CFLAGS) -I./logcollector -o $@ \
+		tests/regressions/issue_nmapg_version_comma.c \
 		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 

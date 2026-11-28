@@ -11,10 +11,17 @@
 #include "logcollector.h"
 
 
+static inline void snort_append(char *dst, const char *src, size_t dst_max)
+{
+    size_t len = strlen(dst);
+    if (len < dst_max) {
+        snprintf(dst + len, dst_max + 1 - len, "%s", src);
+    }
+}
+
 /* Read snort_full files */
 void *read_snortfull(int pos, int *rc, int drop_it)
 {
-    int f_msg_size = OS_MAXSTR;
     const char *one = "one";
     const char *two = "two";
     const char *p = NULL;
@@ -51,20 +58,18 @@ void *read_snortfull(int pos, int *rc, int drop_it)
                 alert_start = line_start;
                 have_alert_start = 1;
                 strncpy(f_msg, str, OS_MAXSTR);
-                f_msg_size -= strlen(str) + 1;
+                f_msg[OS_MAXSTR] = '\0';
                 p = one;
             }
         } else {
             if (p == one) {
                 /* Second line has the [Classification: */
                 if (strncmp(str, "[Classification: ", 16) == 0) {
-                    strncat(f_msg, str, f_msg_size);
-                    f_msg_size -= strlen(str) + 1;
+                    snort_append(f_msg, str, OS_MAXSTR);
                     p = two;
                 } else if (strncmp(str, "[Priority: ", 10) == 0) {
-                    strncat(f_msg, "[Classification: Preprocessor] "
-                            "[Priority: 3] ", f_msg_size);
-                    f_msg_size -= strlen(str) + 1;
+                    snort_append(f_msg, "[Classification: Preprocessor] "
+                            "[Priority: 3] ", OS_MAXSTR);
                     p = two;
                 }
 
@@ -72,9 +77,9 @@ void *read_snortfull(int pos, int *rc, int drop_it)
                  * the classification.
                  */
                 else if ((str[2] == '/') && (str[5] == '-') && (q = strchr(str, ' '))) {
-                    strncat(f_msg, "[Classification: Preprocessor] "
-                            "[Priority: 3] ", f_msg_size);
-                    strncat(f_msg, ++q, f_msg_size - 40);
+                    snort_append(f_msg, "[Classification: Preprocessor] "
+                            "[Priority: 3] ", OS_MAXSTR);
+                    snort_append(f_msg, ++q, OS_MAXSTR);
 
                     /* Clean for next event */
                     p = NULL;
@@ -92,7 +97,6 @@ void *read_snortfull(int pos, int *rc, int drop_it)
                     }
 
                     f_msg[0] = '\0';
-                    f_msg_size = OS_MAXSTR;
                     str[0] = '\0';
                 } else {
                     goto file_error;
@@ -100,8 +104,7 @@ void *read_snortfull(int pos, int *rc, int drop_it)
             } else if (p == two) {
                 /* Third line has the 01/13-15 (date) */
                 if ((str[2] == '/') && (str[5] == '-') && (q = strchr(str, ' '))) {
-                    strncat(f_msg, ++q, f_msg_size);
-                    f_msg_size -= strlen(q) + 1;
+                    snort_append(f_msg, ++q, OS_MAXSTR);
                     p = NULL;
                     have_alert_start = 0;
 
@@ -117,7 +120,6 @@ void *read_snortfull(int pos, int *rc, int drop_it)
                     }
 
                     f_msg[0] = '\0';
-                    f_msg_size = OS_MAXSTR;
                     str[0] = '\0';
                 } else {
                     goto file_error;
