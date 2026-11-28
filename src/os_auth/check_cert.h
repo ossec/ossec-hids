@@ -44,7 +44,7 @@ typedef struct label {
 label;
 
 int check_x509_cert(const SSL *ssl, const char *manager);
-int check_subject_alt_names(X509 *cert, const char *manager);
+int check_subject_alt_names(X509 *cert, const char *manager, int *has_dns_name);
 int check_subject_cn(X509 *cert, const char *manager);
 int check_hostname(ASN1_STRING *cert_astr, const char *manager);
 int check_ipaddr(const ASN1_STRING *cert_astr, const char *manager);

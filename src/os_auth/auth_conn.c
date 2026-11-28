@@ -11,6 +11,7 @@
 #include "auth_conn.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 
@@ -39,22 +40,36 @@ void auth_keys_unlock(void)
     os_mutex_unlock(&auth_keys_mutex);
 }
 
-static int ssl_error_timed(const SSL *ssl, int ret, time_t deadline)
+/* Must be called with the socket in non-blocking mode: a partial record
+ * then comes back here as WANT_READ/WANT_WRITE instead of keeping the
+ * worker inside OpenSSL, so the deadline is checked however slowly the
+ * peer sends. We wait for the socket, but never past the deadline.
+ */
+static int ssl_error_timed(const SSL *ssl, int sock, int ret, time_t deadline)
 {
+    struct pollfd pfd;
+    time_t now;
+    int err;
+
     if (ret > 0) {
         return (0);
     }
 
-    if (time(NULL) >= deadline) {
+    now = time(NULL);
+    if (now >= deadline) {
         merror("%s: ERROR: SSL I/O timed out after %d seconds.", ARGV0,
                AUTHD_CONN_IO_TIMEOUT_SEC);
         return (1);
     }
 
-    switch (SSL_get_error(ssl, ret)) {
+    err = SSL_get_error(ssl, ret);
+    switch (err) {
         case SSL_ERROR_WANT_READ:
         case SSL_ERROR_WANT_WRITE:
-            usleep(100 * 1000);
+            pfd.fd = sock;
+            pfd.events = (err == SSL_ERROR_WANT_WRITE) ? POLLOUT : POLLIN;
+            pfd.revents = 0;
+            (void)poll(&pfd, 1, (int)(deadline - now) * 1000);
             return (0);
         default:
             merror("%s: ERROR: SSL Error (%d)", ARGV0, ret);
@@ -76,16 +91,20 @@ static void auth_close_connection(SSL *ssl, int sock)
 static void auth_set_socket_timeouts(int sock)
 {
     struct timeval tv;
-    int flags;
 
     tv.tv_sec = AUTHD_CONN_IO_TIMEOUT_SEC;
     tv.tv_usec = 0;
     (void)setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     (void)setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+}
+
+static void auth_set_socket_nonblock(int sock, int nonblock)
+{
+    int flags;
 
     flags = fcntl(sock, F_GETFL, 0);
     if (flags >= 0) {
-        (void)fcntl(sock, F_SETFL, flags & ~O_NONBLOCK);
+        (void)fcntl(sock, F_SETFL, nonblock ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK));
     }
 }
 
@@ -113,6 +132,7 @@ void *auth_connection_worker(void *arg)
     free(conn);
 
     auth_set_socket_timeouts(client_sock);
+    auth_set_socket_nonblock(client_sock, 1);
     io_deadline = time(NULL) + AUTHD_CONN_IO_TIMEOUT_SEC;
 
     ssl = SSL_new(ctx);
@@ -125,7 +145,7 @@ void *auth_connection_worker(void *arg)
     do {
         ret = SSL_accept(ssl);
 
-        if (ssl_error_timed(ssl, ret, io_deadline)) {
+        if (ssl_error_timed(ssl, client_sock, ret, io_deadline)) {
             auth_close_connection(ssl, client_sock);
             return NULL;
         }
@@ -138,12 +158,15 @@ void *auth_connection_worker(void *arg)
     do {
         ret = SSL_read(ssl, buf, sizeof(buf));
 
-        if (ssl_error_timed(ssl, ret, io_deadline)) {
+        if (ssl_error_timed(ssl, client_sock, ret, io_deadline)) {
             auth_close_connection(ssl, client_sock);
             return NULL;
         }
 
     } while (ret <= 0);
+
+    /* Replies go out in blocking mode, bounded by SO_SNDTIMEO */
+    auth_set_socket_nonblock(client_sock, 0);
 
     if (ret > 0 && (size_t)ret < sizeof(buf)) {
         buf[ret] = '\0';

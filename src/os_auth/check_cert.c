@@ -42,20 +42,25 @@ int check_x509_cert(const SSL *ssl, const char *manager)
 {
     X509 *cert = NULL;
     int verified = VERIFY_FALSE;
+    int has_dns_name = 0;
 
     if (!(cert = SSL_get_peer_certificate(ssl))) {
         goto CERT_CHECK_ERROR;
     }
 
-    /* Check for a matching subject alt name entry in the extensions first and
-     * if no match is found there then check the subject CN.
+    /* Check for a matching subject alt name entry in the extensions first.
+     * The subject CN is only consulted if the certificate has no DNS
+     * subject alt name at all (RFC 6125 section 6.4.4). A certificate that
+     * names other hosts in its subject alt names must not be accepted on
+     * the strength of its CN: OpenSSL does not apply a CA's name
+     * constraints to the CN in that case either.
      */
     debug1("%s: DEBUG: Checking certificate's subject alternative names.", ARGV0);
-    if ((verified = check_subject_alt_names(cert, manager)) == VERIFY_ERROR) {
+    if ((verified = check_subject_alt_names(cert, manager, &has_dns_name)) == VERIFY_ERROR) {
         goto CERT_CHECK_ERROR;
     }
 
-    if (verified == VERIFY_FALSE) {
+    if (verified == VERIFY_FALSE && !has_dns_name) {
         debug1("%s: DEBUG: No matching subject alternative names found. Checking common name.", ARGV0);
         if ((verified = check_subject_cn(cert, manager)) == VERIFY_ERROR) {
             goto CERT_CHECK_ERROR;
@@ -76,9 +81,10 @@ CERT_CHECK_ERROR:
 
 /* Loop through all the subject_alt_name entries until we find a match or
  * an error occurs. Only entries containing a normal domain name or IP
- * address are considered.
+ * address are considered. *has_dns_name is set if at least one domain
+ * name entry was seen, whether or not it matched.
  */
-int check_subject_alt_names(X509 *cert, const char *manager)
+int check_subject_alt_names(X509 *cert, const char *manager, int *has_dns_name)
 {
     GENERAL_NAMES *names = NULL;
     int result = VERIFY_FALSE;
@@ -89,6 +95,7 @@ int check_subject_alt_names(X509 *cert, const char *manager)
             GENERAL_NAME *name = sk_GENERAL_NAME_value(names, i);
 
             if (name->type == GEN_DNS) {
+                *has_dns_name = 1;
                 result = check_hostname(name->d.dNSName, manager);
             } else if (name->type == GEN_IPADD) {
                 result = check_ipaddr(name->d.iPAddress, manager);
