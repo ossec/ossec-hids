@@ -419,7 +419,7 @@ int OS_getsocketsize(int ossock)
 int OS_Connect(char *_port, unsigned int protocol, const char *_ip)
 {
     int ossock = 0, s;
-    struct addrinfo hints, *result, *rp, *local_ai = NULL;
+    struct addrinfo hints, *result = NULL, *rp, *local_ai = NULL;
     char tempaddr[INET6_ADDRSTRLEN];
 
     if ((_ip == NULL)||(_ip[0] == '\0')) {
@@ -473,11 +473,9 @@ int OS_Connect(char *_port, unsigned int protocol, const char *_ip)
         s = getaddrinfo(_ip, _port, &hints, &result);
     }
 
+    /* getaddrinfo() does not set result when it fails: nothing to free */
     if (s != 0) {
         verbose("getaddrinfo: %s", gai_strerror(s));
-        if(result) {
-            freeaddrinfo(result);
-        }
         return(OS_INVALID);
     }
 

@@ -39,6 +39,7 @@ REGRESSION_BINS = \
 	issue_fznf7ml7_diff_hash_leak \
 	issue_1611_local_ip_bind \
 	issue_addrconfig_wildcard_bind \
+	issue_cokwp8l0_connect_dns \
 	issue_1668_agent_hostname \
 	issue_1668_ossecalert_hostname \
 	unmerge_path_traversal \
@@ -62,6 +63,7 @@ REGRESSION_BINS = \
 	issue_r3zy7cwm_field_null_decoder \
 	issue_q0uytpgc_udp_newline \
 	issue_9q8lr4ny_syslog_placeholder \
+	issue_id0hqx1v_field_add_int \
 	issue_nceh7rb6_json_rotate_flag \
 	issue_ygx1kkkt_dated_log_tail \
 	issue_9knxmd94_wildcard_cap \
@@ -322,6 +324,12 @@ issue_1611_local_ip_bind: tests/regressions/issue_1611_local_ip_bind.c os_net.a 
 
 issue_addrconfig_wildcard_bind: tests/regressions/issue_addrconfig_wildcard_bind.c os_net.a shared.a
 	$(CC) $(CFLAGS) -o $@ tests/regressions/issue_addrconfig_wildcard_bind.c \
+		-Wl,--start-group shared.a os_regex.a os_net.a os_xml.a os_zlib.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lz -lssl -lcrypto
+
+# ANT-2026-COKWP8L0: OS_Connect frees uninitialized pointer on DNS failure
+issue_cokwp8l0_connect_dns: tests/regressions/issue_cokwp8l0_connect_dns.c os_net.a shared.a
+	$(CC) $(CFLAGS) -o $@ tests/regressions/issue_cokwp8l0_connect_dns.c \
 		-Wl,--start-group shared.a os_regex.a os_net.a os_xml.a os_zlib.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lz -lssl -lcrypto
 
@@ -605,6 +613,19 @@ issue_9q8lr4ny_syslog_placeholder: \
 	$(CC) $(CFLAGS) -I./os_csyslogd -I./external/cJSON -o $@ \
 		tests/regressions/issue_9q8lr4ny_syslog_placeholder.c \
 		os_csyslogd/csyslogd-9q8.o \
+		-Wl,--gc-sections \
+		-Wl,--start-group shared.a os_regex.a os_net.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
+
+# ANT-2026-ID0HQX1V: csyslogd field_add_int off-by-one NUL terminator
+issue_id0hqx1v_field_add_int: \
+		tests/regressions/issue_id0hqx1v_field_add_int.c \
+		os_csyslogd/csyslogd.c shared.a
+	$(CC) $(CFLAGS) -ffunction-sections -fdata-sections -I./os_csyslogd -I./external/cJSON \
+		-c os_csyslogd/csyslogd.c -o os_csyslogd/csyslogd-id0.o
+	$(CC) $(CFLAGS) -I./os_csyslogd -I./external/cJSON -o $@ \
+		tests/regressions/issue_id0hqx1v_field_add_int.c \
+		os_csyslogd/csyslogd-id0.o \
 		-Wl,--gc-sections \
 		-Wl,--start-group shared.a os_regex.a os_net.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
@@ -1509,6 +1530,7 @@ clean:
 		analysisd/analysisd-r3z.o \
 		os_csyslogd/csyslog_send-q0u.o \
 		os_csyslogd/csyslogd-9q8.o \
+		os_csyslogd/csyslogd-id0.o \
 		os_csyslogd/json-queue-nceh.o \
 		logcollector/logcollector-ygx.o \
 		logcollector/logr_fgets-ygx.o \

@@ -165,6 +165,10 @@ jobs:
           ./src/issue_mbh20u16_dirfd_walk
           make -C src -f tests/regressions/Makefile issue_4t9f7xiq_diff_store
           ./src/issue_4t9f7xiq_diff_store
+          make -C src -f tests/regressions/Makefile issue_cokwp8l0_connect_dns
+          ./src/issue_cokwp8l0_connect_dns
+          make -C src -f tests/regressions/Makefile issue_id0hqx1v_field_add_int
+          ./src/issue_id0hqx1v_field_add_int
 
   build-windows-agent:
     name: Windows agent (cross-compile)

@@ -314,16 +314,28 @@ int field_add_int(char *dest, size_t size, const char *format, const int value )
 {
     char buffer[255];
     int len = 0;
-    int dest_sz = size - strlen(dest);
+    size_t dest_len;
+    size_t dest_sz;
 
-    /* Not enough room in the buffer? */
-    if (dest_sz <= 0 ) {
+    if (!dest || size == 0) {
+        return -1;
+    }
+
+    dest_len = strlen(dest);
+    if (dest_len >= size) {
+        return -1;
+    }
+
+    /* Not enough room in the buffer? strncat() appends a terminator
+     * after the copied bytes, so leave one byte for it. */
+    dest_sz = size - dest_len;
+    if (dest_sz <= 1) {
         return -1;
     }
 
     if ( value > 0 ) {
         len = snprintf(buffer, sizeof(buffer), format, value);
-        strncat(dest, buffer, dest_sz);
+        strncat(dest, buffer, dest_sz - 1);
     }
 
     return len;
