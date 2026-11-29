@@ -144,18 +144,21 @@ void OS_LogOutput(Eventinfo *lf)
 
     /* Print the last events if present */
     {
-        char **lasts = lf->alert_last_events ? lf->alert_last_events :
-                       (lf->generated_rule ? lf->generated_rule->last_events : NULL);
+        char **lasts;
+
+        /* logtest has no async snapshot step: claim any leftover rule
+         * context onto the event under rule->mutex before printing. */
+        if (!lf->alert_last_events && lf->generated_rule) {
+            os_mutex_lock(&lf->generated_rule->mutex);
+            OS_MoveRuleLastEvents(lf->generated_rule, lf);
+            os_mutex_unlock(&lf->generated_rule->mutex);
+        }
+        lasts = lf->alert_last_events;
 
         if (lasts) {
             while (*lasts) {
                 printf("%s\n", ((*lasts)[0]) ? *lasts : " ");
                 lasts++;
-            }
-            if (!lf->alert_last_events && lf->generated_rule) {
-                os_mutex_lock(&lf->generated_rule->mutex);
-                OS_FreeRuleLastEvents(lf->generated_rule);
-                os_mutex_unlock(&lf->generated_rule->mutex);
             }
         }
     }
@@ -172,9 +175,12 @@ void OS_Log(Eventinfo *lf)
     /* Writing to the alert log file */
     {
         long alert_id = lf->alert_id ? lf->alert_id : __crt_ftell;
-        char **lasts = lf->alert_last_events ? lf->alert_last_events :
-                       (lf->generated_rule ? lf->generated_rule->last_events : NULL);
-        int clear_shared_last_events = 0;
+        /* Print only the event-owned snapshot. rule->last_events is shared
+         * with the matching threads, which free and refill it under
+         * rule->mutex; whatever belongs to this alert was already moved
+         * onto lf->alert_last_events by the Search functions, doDiff()
+         * or analysisd_snapshot_rule_last_events(). */
+        char **lasts = lf->alert_last_events;
 
         analysisd_log_io_lock();
         fprintf(_aflog,
@@ -241,21 +247,11 @@ void OS_Log(Eventinfo *lf)
                         ((*lasts)[0]) ? *lasts : " ");
                 lasts++;
             }
-            if (!lf->alert_last_events && lf->generated_rule) {
-                clear_shared_last_events = 1;
-            }
         }
 
         fprintf(_aflog, "\n");
         fflush(_aflog);
         analysisd_log_io_unlock();
-
-        /* Free shared rule buffers only after releasing log_io (lock order). */
-        if (clear_shared_last_events) {
-            os_mutex_lock(&lf->generated_rule->mutex);
-            OS_FreeRuleLastEvents(lf->generated_rule);
-            os_mutex_unlock(&lf->generated_rule->mutex);
-        }
     }
 
     return;

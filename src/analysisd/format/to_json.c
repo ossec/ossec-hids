@@ -157,8 +157,9 @@ char *Eventinfo_to_jsonstr(const Eventinfo *lf)
         cJSON_AddStringToObject(root, "full_log", lf->full_log);
     }
     {
-        char **lasts = lf->alert_last_events ? lf->alert_last_events :
-                       (lf->generated_rule ? lf->generated_rule->last_events : NULL);
+        /* Event-owned snapshot only: rule->last_events is shared with the
+         * matching threads and only valid under rule->mutex. */
+        char **lasts = lf->alert_last_events;
 
         if (lasts && lasts[1] && lasts[1][0]) {
             cJSON_AddStringToObject(root, "previous_output", lasts[1]);
