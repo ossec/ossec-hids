@@ -58,6 +58,7 @@ REGRESSION_BINS = \
 	issue_7odkfi8f_alert_day_read \
 	issue_dxpirjgm_realtime_dir_replace \
 	issue_16qlz097_realtime_rename \
+	issue_uiz5i46o_realtime_path_len \
 	issue_zno1mxtc_eventlog_dll_cache \
 	issue_5bg289fd_bmpstring_cn \
 	issue_r3zy7cwm_field_null_decoder \
@@ -68,7 +69,9 @@ REGRESSION_BINS = \
 	issue_ygx1kkkt_dated_log_tail \
 	issue_9knxmd94_wildcard_cap \
 	issue_localfile_multi_wildcard \
+	issue_xgbemx7h_glob_percent \
 	issue_nmapg_version_comma \
+	issue_zetcrc9n_modsec_overflow \
 	issue_ajjellsq_db_symlink \
 	issue_5z4ox04e_agent_info_symlink \
 	issue_c82ab02v_location_id \
@@ -534,6 +537,19 @@ issue_16qlz097_realtime_rename: \
 	$(CC) $(CFLAGS) -DINOTIFY_ENABLED -I./syscheckd -o $@ \
 		tests/regressions/issue_16qlz097_realtime_rename.c \
 		syscheckd/run_realtime-16q.o \
+		-Wl,--gc-sections \
+		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
+
+# ANT-2026-UIZ5I46O: drop realtime paths >= PATH_MAX at enqueue time.
+issue_uiz5i46o_realtime_path_len: \
+		tests/regressions/issue_uiz5i46o_realtime_path_len.c \
+		syscheckd/run_realtime.c shared.a
+	$(CC) $(CFLAGS) -ffunction-sections -fdata-sections -DINOTIFY_ENABLED -I./syscheckd \
+		-c syscheckd/run_realtime.c -o syscheckd/run_realtime-uiz.o
+	$(CC) $(CFLAGS) -DINOTIFY_ENABLED -I./syscheckd -o $@ \
+		tests/regressions/issue_uiz5i46o_realtime_path_len.c \
+		syscheckd/run_realtime-uiz.o \
 		-Wl,--gc-sections \
 		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
@@ -1359,11 +1375,29 @@ issue_localfile_multi_wildcard: \
 		-Wl,--start-group shared.a os_regex.a os_xml.a os_net.a os_crypto.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto -lz
 
+# ANT-2026-XGBEMX7H: keep file names matched by a wildcard literal on Unix.
+issue_xgbemx7h_glob_percent: \
+		tests/regressions/issue_xgbemx7h_glob_percent.c \
+		config/localfile-config.c shared.a
+	$(CC) $(CFLAGS) -I./config -o $@ \
+		tests/regressions/issue_xgbemx7h_glob_percent.c \
+		config/localfile-config.c \
+		-Wl,--start-group shared.a os_regex.a os_xml.a os_net.a os_crypto.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto -lz
+
 # ANT-2026-19CUFHNS: comma in nmap service version does not drop subsequent ports.
 issue_nmapg_version_comma: \
 		tests/regressions/issue_nmapg_version_comma.c shared.a
 	$(CC) $(CFLAGS) -I./logcollector -o $@ \
 		tests/regressions/issue_nmapg_version_comma.c \
+		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
+
+# ANT-2026-ZETCRC9N: keep modsec-audit transaction id bound across cache overflow.
+issue_zetcrc9n_modsec_overflow: \
+		tests/regressions/issue_zetcrc9n_modsec_overflow.c shared.a
+	$(CC) $(CFLAGS) -I./logcollector -o $@ \
+		tests/regressions/issue_zetcrc9n_modsec_overflow.c \
 		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
@@ -1525,6 +1559,7 @@ clean:
 		syscheckd/run_realtime-dxp.o \
 		shared/fim_sum_op-dxp.o \
 		syscheckd/run_realtime-16q.o \
+		syscheckd/run_realtime-uiz.o \
 		logcollector/read_win_el-zno.o \
 		os_auth/check_cert-5bg.o \
 		analysisd/analysisd-r3z.o \
