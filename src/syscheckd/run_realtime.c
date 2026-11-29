@@ -388,6 +388,13 @@ void realtime_enqueue(const char *file_name)
         return;
     }
 
+    /* No system call takes such a path, now or on a retry. */
+    if (strlen(file_name) >= PATH_MAX) {
+        debug1("%s: DEBUG: Path too long for real time monitoring: '%s'.",
+               ARGV0, file_name);
+        return;
+    }
+
     if (rt_pend_hash == NULL) {
         rt_pend_hash = OSHash_Create();
         if (rt_pend_hash == NULL) {

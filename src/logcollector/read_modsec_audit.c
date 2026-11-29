@@ -153,6 +153,7 @@ void *read_modsec_audit(int pos, int *rc, int drop_it)
     char *p;
     long offset;
     long txn_start = -1;
+    int discarding = 0;
     modsec_txn_t txn;
     char bid[MODSEC_ID_MAX];
     size_t bid_len = 0;
@@ -212,6 +213,32 @@ void *read_modsec_audit(int pos, int *rc, int drop_it)
             continue;
         }
 
+        /* Oversized transaction: drop what was cached, but stay bound to its
+         * id and skip up to its own -Z-- trailer. The file position is still
+         * inside the entry, so returning to the "between transactions" state
+         * here would let the rest of a request/response body be parsed as
+         * top-level input, where a crafted "--evil-A--" line can open (and
+         * complete) a forged audit event. */
+        if (txn.id_len > 0 && icache >= MODSEC_MAX_CACHE) {
+            merror("%s: WARN: ModSecurity audit entry exceeded %d lines; "
+                   "discarding event from '%s'",
+                   ARGV0, MODSEC_MAX_CACHE, logff[pos].file);
+            modsec_free_cache(cache, icache);
+            icache = 0;
+            discarding = 1;
+        }
+
+        if (discarding) {
+            if (parse_modsec_boundary(buffer, bid, sizeof(bid), &bid_len, &section) &&
+                    section == 'Z' && txn_id_eq(&txn, bid, bid_len)) {
+                discarding = 0;
+                txn_clear(&txn);
+                txn_start = -1;
+            }
+            offset = ftell(logff[pos].fp);
+            continue;
+        }
+
         if (parse_modsec_boundary(buffer, bid, sizeof(bid), &bid_len, &section)) {
             if (section == 'A' && icache == 0) {
                 /* Start of a new transaction (only when not already inside one). */
@@ -221,20 +248,10 @@ void *read_modsec_audit(int pos, int *rc, int drop_it)
                 icache = 1;
             } else if (txn.id_len > 0 && txn_id_eq(&txn, bid, bid_len)) {
                 /* Same-id section marker (-B--, -H--, -Z--, ...). */
-                if (icache >= MODSEC_MAX_CACHE) {
-                    merror("%s: WARN: ModSecurity audit entry exceeded %d "
-                           "lines; discarding event from '%s'",
-                           ARGV0, MODSEC_MAX_CACHE, logff[pos].file);
-                    modsec_free_cache(cache, icache);
-                    icache = 0;
-                    txn_clear(&txn);
-                    txn_start = -1;
-                } else {
-                    os_strdup(buffer, cache[icache]);
-                    icache++;
-                }
+                os_strdup(buffer, cache[icache]);
+                icache++;
 
-                if (section == 'Z' && icache > 0 && txn.id_len > 0) {
+                if (section == 'Z') {
                     modsec_send_msg(cache, icache, logff[pos].file, drop_it);
                     icache = 0;
                     txn_clear(&txn);
@@ -243,34 +260,14 @@ void *read_modsec_audit(int pos, int *rc, int drop_it)
             } else if (icache > 0) {
                 /* Lookalike marker inside request/response body: keep as data,
                  * do not retarget the open transaction. */
-                if (icache >= MODSEC_MAX_CACHE) {
-                    merror("%s: WARN: ModSecurity audit entry exceeded %d "
-                           "lines; discarding event from '%s'",
-                           ARGV0, MODSEC_MAX_CACHE, logff[pos].file);
-                    modsec_free_cache(cache, icache);
-                    icache = 0;
-                    txn_clear(&txn);
-                    txn_start = -1;
-                } else {
-                    os_strdup(buffer, cache[icache]);
-                    icache++;
-                }
+                os_strdup(buffer, cache[icache]);
+                icache++;
             }
             /* else: marker noise outside a transaction — ignore */
         } else if (txn.id_len > 0) {
             /* Body / header line inside an open transaction. */
-            if (icache >= MODSEC_MAX_CACHE) {
-                merror("%s: WARN: ModSecurity audit entry exceeded %d lines; "
-                       "discarding event from '%s'",
-                       ARGV0, MODSEC_MAX_CACHE, logff[pos].file);
-                modsec_free_cache(cache, icache);
-                icache = 0;
-                txn_clear(&txn);
-                txn_start = -1;
-            } else {
-                os_strdup(buffer, cache[icache]);
-                icache++;
-            }
+            os_strdup(buffer, cache[icache]);
+            icache++;
         }
         /* else: noise outside a transaction — ignore */
 
@@ -281,8 +278,10 @@ void *read_modsec_audit(int pos, int *rc, int drop_it)
         }
     }
 
-    /* Incomplete transaction — rewind to its start for the next read cycle */
-    if (icache > 0) {
+    /* Incomplete transaction (cached or still being discarded) — rewind to
+     * its start for the next read cycle, so it is re-read with its id bound
+     * rather than resumed mid-entry as top-level input. */
+    if (icache > 0 || discarding) {
         modsec_free_cache(cache, icache);
         if (txn_start >= 0 && fseek(logff[pos].fp, txn_start, SEEK_SET) < 0) {
             merror(FSEEK_ERROR, ARGV0, logff[pos].file, errno, strerror(errno));

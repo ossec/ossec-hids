@@ -108,8 +108,12 @@ stat_failed:
 		/* Common under realtime CREATE for short-lived files (#1792). */
 		debug1("%s: DEBUG: File '%s' disappeared before scan.", ARGV0, file_name);
 		return (0);
-	}else{
+	} else if (errno == ENAMETOOLONG || errno == ELOOP) {
+		/* Fails the same way every time, so the realtime queue must not retry it. */
 		merror("%s: Error accessing '%s'.", ARGV0, file_name);
+		return (0);
+	}else{
+		c_read_warn("%s: Error accessing '%s'.", ARGV0, file_name);
 		return (-1);
 	}
     }
@@ -123,7 +127,8 @@ stat_failed:
         /* Directory links are not supported */
         if (GetFileAttributes(file_name) & FILE_ATTRIBUTE_REPARSE_POINT) {
             merror("%s: WARN: Links are not supported: '%s'", ARGV0, file_name);
-            return (-1);
+            /* Skipped for good, not a failure the realtime queue can retry */
+            return (0);
         }
 #endif
 #ifndef WIN32

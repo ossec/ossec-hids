@@ -297,28 +297,12 @@ int Read_Localfile(XML_NODE node, void *d1, __attribute__((unused)) void *d2)
                         break;
                     }
 
-                    /* Check for strftime on globs too */
-                    if (strchr(g.gl_pathv[glob_offset], '%')) {
-                        struct tm *p;
-                        time_t l_time = time(0);
-                        char lfile[OS_FLSIZE + 1];
-                        size_t ret;
-
-                        p = localtime(&l_time);
-
-                        lfile[OS_FLSIZE] = '\0';
-                        ret = strftime(lfile, OS_FLSIZE, g.gl_pathv[glob_offset], p);
-                        if (ret == 0) {
-                            merror(PARSE_ERROR, __local_name, g.gl_pathv[glob_offset]);
-                            globfree(&g);
-                            return (OS_INVALID);
-                        }
-
-                        os_strdup(g.gl_pathv[glob_offset], logf[pl].ffile);
-                        os_strdup(g.gl_pathv[glob_offset], logf[pl].file);
-                    } else {
-                        os_strdup(g.gl_pathv[glob_offset], logf[pl].file);
-                    }
+                    /* Expanded names are real files. A '%' in the filename
+                     * is literal (for example 100%done.log), not a strftime
+                     * template: the template lives on the configured
+                     * location, and glob() was run on it unexpanded.
+                     */
+                    os_strdup(g.gl_pathv[glob_offset], logf[pl].file);
 
                     glob_offset++;
 
