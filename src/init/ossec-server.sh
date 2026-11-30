@@ -34,10 +34,19 @@ LOCK_PID="${LOCK}/pid"
 # to 10 attempts (or 10 seconds) to execute.
 MAX_ITERATION="10"
 
+# var/run is writable by the ossec group, so the content of the files in
+# it is not trusted (and not read): the PID of a daemon is the number in
+# the name CreatePID() gave its file, <daemon>-<pid>.pid. Prints those
+# numbers for the daemon $1; any other name in the directory is ignored.
+getpids()
+{
+    ls "${DIR}/var/run" 2>/dev/null | sed -n "s/^$1-\([1-9][0-9]*\)\.pid\$/\1/p"
+}
+
 checkpid()
 {
     for i in ${DAEMONS}; do
-        for j in `cat ${DIR}/var/run/${i}*.pid 2>/dev/null`; do
+        for j in `getpids ${i}`; do
             ps -p $j |grep ossec >/dev/null 2>&1
             if [ ! $? = 0 ]; then
                 echo "Deleting PID file '${DIR}/var/run/${i}-${j}.pid' not used..."
@@ -255,7 +264,7 @@ pstatus()
 
     ls ${DIR}/var/run/${pfile}*.pid > /dev/null 2>&1
     if [ $? = 0 ]; then
-        for j in `cat ${DIR}/var/run/${pfile}*.pid 2>/dev/null`; do
+        for j in `getpids ${pfile}`; do
             ps -p $j |grep ossec >/dev/null 2>&1
             if [ ! $? = 0 ]; then
                 echo "${pfile}: Process $j not used by ossec, removing .."
@@ -323,9 +332,13 @@ stopa()
         pstatus ${i};
         if [ $? = 1 ]; then
             echo "Killing ${i} .. ";
-            for j in `cat ${DIR}/var/run/${i}*.pid 2>/dev/null`; do
-                kill ${j} >/dev/null 2>&1
-                WAIT_PIDS="${WAIT_PIDS} ${j}"
+            for j in `getpids ${i}`; do
+                # Only signal what is (still) an ossec process.
+                ps -p $j |grep ossec >/dev/null 2>&1
+                if [ $? = 0 ]; then
+                    kill ${j} >/dev/null 2>&1
+                    WAIT_PIDS="${WAIT_PIDS} ${j}"
+                fi
             done
         else
             echo "${i} not running ..";

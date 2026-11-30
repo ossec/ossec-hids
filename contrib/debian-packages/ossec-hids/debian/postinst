@@ -95,9 +95,15 @@ case "$1" in
 	# For the logging user
 	chown -R ${USER}:${GROUP} ${DIR}/logs
 	chmod -R 750 ${DIR}/logs
+	# ${USER} owns logs/ and can put a link at ossec.log: the directory is
+	# root's while the file is set up, and a link there is replaced, not
+	# followed.
+	chown root ${DIR}/logs
+	[ ! -h ${DIR}/logs/ossec.log ] || rm -f ${DIR}/logs/ossec.log
 	touch ${DIR}/logs/ossec.log
 	chown ${USER}:${GROUP} ${DIR}/logs/ossec.log
 	chmod 664 ${DIR}/logs/ossec.log
+	chown ${USER} ${DIR}/logs
 
 	# Backup previous rules
 	if [ -d ${DIR}/rules/ ]; then
