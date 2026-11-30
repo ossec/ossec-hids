@@ -742,8 +742,8 @@ static void backup_link(const char *src, int dirfd, const char *name)
 /* Backup agent-info / syscheck / rootcheck before removing an agent. */
 void OS_BackupAgentInfo(const char *id)
 {
-    char path_backup[OS_SIZE_1024];
-    char path_src[OS_SIZE_1024];
+    char path_backup[OS_SIZE_2048];
+    char path_src[OS_SIZE_2048];
     char base[OS_SIZE_1024];
     char timestamp[32];
     char *full_name;

@@ -43,8 +43,9 @@ case "$1" in
 	chmod -R 775 ${DIR}/queue/rids
 	# ${USER} owns logs/ and can put a link at ossec.log: the directory is
 	# root's while the file is set up, and a link there is replaced, not
-	# followed.
+	# followed. Reset mode to 0750 to prevent group-writable races.
 	chown root ${DIR}/logs
+	chmod 750 ${DIR}/logs
 	[ ! -h ${DIR}/logs/ossec.log ] || rm -f ${DIR}/logs/ossec.log
 	touch ${DIR}/logs/ossec.log
 	chown ${USER}:${GROUP} ${DIR}/logs/ossec.log
