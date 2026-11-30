@@ -78,6 +78,55 @@ unlock()
     rm -rf ${LOCK}
 }
 
+# Writes the lines of the file $2 other than $1 to the temporary file.
+# Fails if that file could not be created or is incomplete (no inode or
+# no space left, ...): it must not replace anything then.
+filter()
+{
+    # mktemp may have failed, and "mv" takes the file away
+    touch ${TMP_FILE} || return 1
+    grep -v -F -x -e "$1" "$2" > ${TMP_FILE}
+    # 1: no line left. More: not all of the lines were read and written
+    if [ $? -gt 1 ]; then
+        return 1
+    fi
+    return 0
+}
+
+
+# Replaces the file $1 with the content of ${TMP_FILE} and removes the
+# latter. By a rename, so that the file is never seen empty or half written:
+# tcp wrappers read it for every connection and grant access when no rule
+# matches.
+replace_file()
+{
+    FILE="$1"
+    # Replacing the file a symbolic link points to, not the link
+    if [ -h "${FILE}" ]; then
+        FILE=`readlink -f "${FILE}" 2>/dev/null`
+    fi
+    NEW_FILE=""
+    if [ "X${FILE}" != "X" ]; then
+        NEW_FILE=`mktemp "${FILE}.XXXXXXXXXX" 2>/dev/null`
+    fi
+    if [ "X${NEW_FILE}" != "X" ]; then
+        # cp -p first: keeping the owner and the mode of the file
+        if cp -p "${FILE}" "${NEW_FILE}" && cat ${TMP_FILE} > "${NEW_FILE}"; then
+            # Keeping the selinux context
+            chcon --reference="${FILE}" "${NEW_FILE}" > /dev/null 2>&1
+            if mv -f "${NEW_FILE}" "${FILE}"; then
+                rm -f ${TMP_FILE}
+                return 0
+            fi
+        fi
+        rm -f "${NEW_FILE}"
+    fi
+    # No new file next to it, or it can not be renamed: writing in place
+    cat ${TMP_FILE} > "$1"
+    rm -f ${TMP_FILE}
+    return 0
+}
+
 
 # Logging the call (ossec-execd sends our stdout/stderr to logs/active-responses.log)
 echo "`date` $0 $1 $2 $3 $4 $5"
@@ -107,6 +156,14 @@ esac
 
 # Adding the ip to hosts.deny
 if [ "x${ACTION}" = "xadd" ]; then
+    # One host per entry: hosts_access(5) reads "192.168." as a whole network
+    # and ".example.com" as a whole domain
+    case "${IP}" in
+        .*|*.)
+            echo "`date` Invalid ip/hostname entry."
+            exit 1
+            ;;
+    esac
     # Remember the raw address for the add/delete record (before IPv6 brackets)
     RAW_IP="${IP}"
     # IPv6 entries are written in brackets
@@ -153,20 +210,34 @@ elif [ "x${ACTION}" = "xdelete" ]; then
         # Cheap fake tmpfile, but should be harder then no random data
         TMP_FILE="${PWD}/ossec-hosts.`cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w 32 | head -1 `"
     fi
-    grep -v -F -x -e "${IP} ${ALERTID}" ${ADDED} > ${TMP_FILE}
-    cat ${TMP_FILE} > ${ADDED}
+    RAW_IP="${IP}"
     echo "${IP}" | grep "\:" > /dev/null 2>&1
     if [ $? = 0 ]; then
         IP="[${IP}]"
     fi
+    # Only replacing the hosts file by a complete copy of its other lines
+    RES=1
     if [ "X$UNAME" = "XFreeBSD" ]; then
-        cat ${HOSTS_ALLOW} | grep -F -x -v "ALL : ${IP} : deny"> ${TMP_FILE}
-        mv ${TMP_FILE} ${HOSTS_ALLOW}
+        if filter "ALL : ${IP} : deny" ${HOSTS_ALLOW}; then
+            replace_file ${HOSTS_ALLOW}
+            RES=0
+        fi
     else
-        cat ${HOSTS_DENY} | grep -F -x -v "ALL:${IP}"> ${TMP_FILE}
-        cat ${TMP_FILE} > ${HOSTS_DENY}
-        rm ${TMP_FILE}
+        if filter "ALL:${IP}" ${HOSTS_DENY}; then
+            replace_file ${HOSTS_DENY}
+            RES=0
+        fi
     fi
+    if [ ! $RES = 0 ]; then
+        # The entry stays in the hosts file and on record
+        echo "`date` Unable to rewrite the hosts file, leaving ${IP}..."
+        rm -f ${TMP_FILE}
+        unlock;
+        exit 1;
+    fi
+    # The entry is gone: forgetting it
+    filter "${RAW_IP} ${ALERTID}" ${ADDED} && cat ${TMP_FILE} > ${ADDED}
+    rm -f ${TMP_FILE}
     unlock;
     exit 0;
 

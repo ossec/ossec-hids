@@ -73,6 +73,23 @@ int ar_safe_argument(const char *value)
     return 1;
 }
 
+int ar_safe_hostname(const char *value)
+{
+    const char *label;
+
+    if (!ar_safe_argument(value) || strchr(value, ':') || strchr(value, '@')) {
+        return 0;
+    }
+    if (value[0] == '.' || value[strlen(value) - 1] == '.' || strstr(value, "..")) {
+        return 0;
+    }
+
+    /* A last label that starts with a digit is an address, or part of one */
+    label = strrchr(value, '.');
+    label = label ? label + 1 : value;
+    return isalpha((unsigned char)*label) ? 1 : 0;
+}
+
 int ar_parse_expect(const char *expect_str)
 {
     int expect = 0;

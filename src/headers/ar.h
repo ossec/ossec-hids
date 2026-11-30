@@ -60,6 +60,15 @@ const char *ar_pick_username(const char *dstuser, const char *srcuser);
 int ar_safe_argument(const char *value);
 
 /**
+ * A host name for an active response: passes ar_safe_argument(), has no
+ * ":" or "@", no empty label (so no leading or trailing "."), and its last
+ * label starts with a letter. "192.168." and ".example.com" are not host
+ * names; tools such as TCP wrappers read them as a whole network or domain.
+ * Returns 1 if so, else 0.
+ */
+int ar_safe_hostname(const char *value);
+
+/**
  * Build the remoted active-response header that precedes the command.
  * Layout: "<source> <FFF> " where FFF are ALL/REMOTE/SPECIFIC flags.
  *

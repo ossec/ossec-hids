@@ -57,6 +57,17 @@ void OS_Exec(int execq, int arq, const Eventinfo *lf, const active_response *ar)
             return;
         }
 
+        /* The allow list below can only look up a literal address, and
+         * treats anything else as not listed. Text that is neither an
+         * address nor a host name ("192.168.", "192.168.2.012") may still
+         * mean a whole network to the tool behind a script: refuse it.
+         */
+        if (OS_IsValidIP(ip, NULL) != 1 && !ar_safe_hostname(ip)) {
+            merror("%s: Active response '%s' not executed: srcip is not an address or a host name.",
+                   ARGV0, ar->name);
+            return;
+        }
+
         /* Check if IP is to be ignored */
         if (Config.allow_list) {
             if (OS_IPFoundList(ip, Config.allow_list)) {

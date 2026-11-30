@@ -24,6 +24,15 @@ if [ "x${IP}" = "x" ]; then
    exit 1;
 fi
 
+# Address or host name characters only: the value becomes a file name
+# under /ipblock and must not be a path to anywhere else.
+case "${IP}" in
+    -*|.|..|*[!A-Za-z0-9.:_@-]*)
+        echo "`date` Invalid ip/hostname entry."
+        exit 1
+        ;;
+esac
+
 
 # Custom block (touching a file inside /ipblock/IP)
 if [ "x${ACTION}" = "xadd" ]; then
