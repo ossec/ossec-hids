@@ -13,6 +13,7 @@ CHUSER="/usr/bin/chuser"
 ACTION=$1
 USER=$2
 IP=$3
+ALERTID=$4
 
 LOCAL=`dirname $0`;
 cd $LOCAL
@@ -87,8 +88,46 @@ else
 fi
 
 
-# Execute the command
-"${CMD}" "${ARGS}" "${USER}"
+# ossec-execd runs "delete" at the timeout even if "add" found the account
+# locked already (by the administrator, or by another response). "add" leaves
+# such an account alone and "delete" only unlocks what the "add" of the same
+# alert locked: the file holds the id of that alert.
+LOCKED="${PWD}/disable-account-${USER}"
+
+if [ "x${ACTION}" = "xadd" ]; then
+   # Second field: "L"/"LK" from passwd, "account_locked=true" from lsuser
+   if [ "X${UNAME}" = "XAIX" ]; then
+      STATUS=`lsuser -a account_locked "${USER}" 2>/dev/null | awk '{ print $2 }'`
+   elif [ "X${UNAME}" = "XSunOS" ]; then
+      STATUS=`"${PASSWD}" -s "${USER}" 2>/dev/null | awk '{ print $2 }'`
+   else
+      STATUS=`"${PASSWD}" -S "${USER}" 2>/dev/null | awk '{ print $2 }'`
+   fi
+   case "${STATUS}" in
+       L|LK|account_locked=true)
+           echo "$0: ${USER} is already locked, leaving it."
+           exit 0
+           ;;
+   esac
+
+   # Remembering the lock first: without the record it is never taken back
+   printf '%s\n' "${ALERTID}" > "${LOCKED}" || exit 1
+
+   # Execute the command
+   "${CMD}" "${ARGS}" "${USER}" || rm -f "${LOCKED}"
+else
+   RECORDED=`cat "${LOCKED}" 2>/dev/null`
+   if [ ! -f "${LOCKED}" ] || [ "x${RECORDED}" != "x${ALERTID}" ]; then
+      echo "$0: ${USER} was not locked by this alert, leaving it."
+      exit 0
+   fi
+
+   # Forgetting the record first: an "add" right after the unlock writes its own
+   rm -f "${LOCKED}"
+
+   # Execute the command
+   "${CMD}" "${ARGS}" "${USER}"
+fi
 
 exit 1;
 

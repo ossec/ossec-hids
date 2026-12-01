@@ -24,7 +24,9 @@ cd $LOCAL
 cd ../
 PWD=`pwd`
 # Logging the call (ossec-execd sends our stdout/stderr to logs/active-responses.log)
-echo "`date` $0 $1 $2 $3 $4 $5 $6 $7 $8"
+# The location and file name ($6-$8) come from the event. printf, not echo: the
+# echo of some shells (dash) expands backslash escapes, so \0012 would start a new line.
+printf '%s\n' "`date` $0 $1 $2 $3 $4 $5 $6 $7 $8"
 
 # Checking for an alert id: anything in the execd queue can ask for this script,
 # so accept "<time>.<offset>" only (no grep/awk options, patterns or escapes).
@@ -34,7 +36,7 @@ case "${ALERTID}" in
         ALERTFULL=""
         ;;
     ""|*[!0-9.]* )
-        echo "`date` Unable to run active response (invalid alert id: '${ALERTID}')."
+        printf '%s\n' "`date` Unable to run active response (invalid alert id: '${ALERTID}')."
         exit 1
         ;;
     *)

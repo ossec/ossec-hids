@@ -106,6 +106,24 @@ int main(void)
     expect_eq("safe quote", ar_safe_argument("192.0.2.1'x"), 0);
     expect_eq("safe slash", ar_safe_argument("DOMAIN\\alice"), 0);
 
+    /* ar_safe_hostname: one host, never a hosts_access(5) network or domain. */
+    expect_eq("host null", ar_safe_hostname(NULL), 0);
+    expect_eq("host empty", ar_safe_hostname(""), 0);
+    expect_eq("host fqdn", ar_safe_hostname("host.example.com"), 1);
+    expect_eq("host single label", ar_safe_hostname("gateway"), 1);
+    expect_eq("host digits first", ar_safe_hostname("3rd-floor.example.com"), 1);
+    expect_eq("host net prefix", ar_safe_hostname("192.168."), 0);
+    expect_eq("host domain suffix", ar_safe_hostname(".example.com"), 0);
+    expect_eq("host trailing dot", ar_safe_hostname("host.example.com."), 0);
+    expect_eq("host empty label", ar_safe_hostname("host..example.com"), 0);
+    expect_eq("host short ipv4", ar_safe_hostname("192.168"), 0);
+    expect_eq("host octal ipv4", ar_safe_hostname("192.168.2.012"), 0);
+    expect_eq("host ipv4", ar_safe_hostname("192.0.2.1"), 0);
+    expect_eq("host ipv6", ar_safe_hostname("2001:db8::1"), 0);
+    expect_eq("host port", ar_safe_hostname("host.example.com:22"), 0);
+    expect_eq("host netgroup", ar_safe_hostname("@admins"), 0);
+    expect_eq("host semi", ar_safe_hostname("host.example.com;x"), 0);
+
     if (failures) {
         fprintf(stderr, "FAIL: ar_expect_test (%d)\n", failures);
         return 1;

@@ -7,11 +7,11 @@ FOR /F "TOKENS=1-3 DELIMS=:" %%A IN ("%TIME%") DO SET TIM=%%A:%%B:%%C
 
 :: Block IP Address
 SET ACTION=%~1
-SET SRCIP=%~3
+SET "SRCIP=%~3"
 
 :: Check for required arguments
 IF /I "%ACTION%"=="" GOTO ERROR
-IF /I "%2"=="" GOTO ERROR
+IF /I "%~2"=="" GOTO ERROR
 IF /I "%SRCIP%"=="" GOTO ERROR
 
 
@@ -29,7 +29,7 @@ EXIT /B 1
 
 :ADD
 ECHO Adding
-netsh advfirewall firewall add rule name="OSSEC-%SRCIP%" dir=in interface=any action=block remoteip=%SRCIP%  
+netsh advfirewall firewall add rule name="OSSEC-%SRCIP%" dir=in interface=any action=block remoteip="%SRCIP%"
 ECHO %DAT%%TIM% "%~f0" %1 %2 %3 >> "%OSSECPATH%active-response\active-responses.log"
 GOTO EXIT
 
