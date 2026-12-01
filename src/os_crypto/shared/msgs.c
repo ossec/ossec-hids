@@ -35,6 +35,17 @@ static unsigned int global_count = 0;
 static unsigned int local_count  = 0;
 static pthread_mutex_t sender_counter_mutex = PTHREAD_MUTEX_INITIALIZER;
 
+/* Manager and agent share one key and one message format, and nothing in a
+ * message says which side made it: without more, a datagram sent back to its
+ * maker decrypts, passes the checksum and is only held to the counter check.
+ * The counters tell the directions apart. The manager numbers what it sends
+ * from this base, which no agent's counter reaches (about 10^13 messages),
+ * and refuses a message numbered from it as one of its own. An agent that
+ * has accepted a manager message refuses its own, lower, counters as old.
+ * Fits the ten digit field and the atoi() in ReadSecMSG().
+ */
+#define MANAGER_COUNTER_BASE    1000000000U
+
 /* Average compression rates */
 static unsigned int evt_count = 0;
 static unsigned int rcv_count = 0;
@@ -535,6 +546,16 @@ char *ReadSecMSG(keystore *keys, char *buffer, size_t buffer_max, char *cleartex
         f_msg += 5;
         *final_size -= (f_msg - buffer);
 
+#ifndef CLIENT
+        /* One of our own messages, sent back to us. Refused whatever
+         * verify_msg_id says, and before any state of the agent changes.
+         */
+        if (msg_global >= MANAGER_COUNTER_BASE) {
+            SECMSG_MERROR(ENCMGR_ERROR, __local_name, keys->keyentries[id]->name);
+            return (NULL);
+        }
+#endif
+
         /* Return the message if we don't need to verify the counter */
         if (!_s_verify_counter) {
             /* Update current counts */
@@ -731,6 +752,13 @@ size_t CreateSecMSG(const keystore *keys, const char *msg, size_t msg_length, ch
 
     os_mutex_lock(&sender_counter_mutex);
     ReloadSenderCounter((keystore *)keys);
+
+#ifndef CLIENT
+    /* Also moves a counter stored before the manager had a base */
+    if (global_count < MANAGER_COUNTER_BASE) {
+        global_count += MANAGER_COUNTER_BASE;
+    }
+#endif
 
     /* Increase local and global counters */
     if (local_count >= 9997) {

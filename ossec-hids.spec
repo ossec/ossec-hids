@@ -478,9 +478,16 @@ ln -sf %{_localstatedir}/ossec/bin/client-logcollector  %{_localstatedir}/ossec/
 ln -sf %{_localstatedir}/ossec/bin/client-syscheckd  %{_localstatedir}/ossec/bin/ossec-syscheckd 
 ln -sf %{_localstatedir}/ossec/bin/client-execd  %{_localstatedir}/ossec/bin/ossec-execd 
 
+# ossec owns logs/ and can put a link at ossec.log: the directory is root's
+# while the file is set up, and a link there is replaced, not followed.
+# Reset mode to 0750 to prevent group-writable races.
+chown root %{_localstatedir}/ossec/logs
+chmod 0750 %{_localstatedir}/ossec/logs
+[ ! -h %{_localstatedir}/ossec/logs/ossec.log ] || rm -f %{_localstatedir}/ossec/logs/ossec.log
 touch %{_localstatedir}/ossec/logs/ossec.log
 chown ossec:ossec %{_localstatedir}/ossec/logs/ossec.log
 chmod 0664 %{_localstatedir}/ossec/logs/ossec.log
+chown ossec %{_localstatedir}/ossec/logs
 
 # Simple SELinux policy
 if command -v semanage >/dev/null 2>&1; then
@@ -519,8 +526,16 @@ fi
 
 ln -sf /var/ossec/bin/ossec-server.sh %{_localstatedir}/ossec/bin/ossec-control
 
+# ossec owns logs/ and can put a link at ossec.log: the directory is root's
+# while the file is set up, and a link there is replaced, not followed.
+# Reset mode to 0750 to prevent group-writable races.
+chown root %{_localstatedir}/ossec/logs
+chmod 0750 %{_localstatedir}/ossec/logs
+[ ! -h %{_localstatedir}/ossec/logs/ossec.log ] || rm -f %{_localstatedir}/ossec/logs/ossec.log
 touch %{_localstatedir}/ossec/logs/ossec.log
 chown ossec:ossec %{_localstatedir}/ossec/logs/ossec.log
+chmod 0664 %{_localstatedir}/ossec/logs/ossec.log
+chown ossec %{_localstatedir}/ossec/logs
 
 if [ ! -s %{sslkey} ] ; then
 	/usr/bin/openssl genrsa -rand /proc/cpuinfo:/proc/dma:/proc/filesystems:/proc/interrupts:/proc/ioports:/proc/uptime 2048 > %{sslkey} 2> /dev/null || :

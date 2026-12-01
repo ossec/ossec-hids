@@ -730,20 +730,20 @@ static void ossec_relpath(char *out, size_t outlen, const char *rel, const char 
     }
 }
 
-static void backup_link(const char *src, const char *dst)
+/* Link src as 'name' inside the backup directory held open as dirfd. */
+static void backup_link(const char *src, int dirfd, const char *name)
 {
-    if (link(src, dst) < 0) {
+    if (linkat(AT_FDCWD, src, dirfd, name, 0) < 0) {
         debug1("%s: DEBUG: Unable to backup '%s' -> '%s': %s",
-               ARGV0, src, dst, strerror(errno));
+               ARGV0, src, name, strerror(errno));
     }
 }
 
 /* Backup agent-info / syscheck / rootcheck before removing an agent. */
 void OS_BackupAgentInfo(const char *id)
 {
-    char path_backup[OS_SIZE_1024];
-    char path_src[OS_SIZE_1024];
-    char path_dst[OS_SIZE_1024];
+    char path_backup[OS_SIZE_2048];
+    char path_src[OS_SIZE_2048];
     char base[OS_SIZE_1024];
     char timestamp[32];
     char *full_name;
@@ -753,6 +753,8 @@ void OS_BackupAgentInfo(const char *id)
     const char *rootcheck_dir;
     time_t timer = time(NULL);
     struct tm *tm_info;
+    struct stat st;
+    int backup_fd;
 
     full_name = getFullnameById(id);
     if (!full_name) {
@@ -796,38 +798,49 @@ void OS_BackupAgentInfo(const char *id)
         return;
     }
 
+    /* backup/agents is writable by the ossec user, so by now the name may
+     * be a symlink or another directory. Hold the directory made above and
+     * link into it, never through its name again.
+     */
+    backup_fd = open(path_backup, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    if (backup_fd < 0 || fstat(backup_fd, &st) < 0 || st.st_uid != geteuid()) {
+        merror("%s: ERROR: Couldn't open backup directory '%s'.",
+               ARGV0, path_backup);
+        if (backup_fd >= 0) {
+            close(backup_fd);
+        }
+        free(name_copy);
+        free(full_name);
+        return;
+    }
+
     syscheck_dir = isChroot() ? SYSCHECK_DIR : DEFAULTDIR SYSCHECK_DIR;
     rootcheck_dir = isChroot() ? ROOTCHECK_DIR : DEFAULTDIR ROOTCHECK_DIR;
 
     ossec_relpath(path_src, sizeof(path_src), AGENTINFO_DIR, full_name);
-    snprintf(path_dst, sizeof(path_dst), "%s/agent-info", path_backup);
-    backup_link(path_src, path_dst);
+    backup_link(path_src, backup_fd, "agent-info");
 
     snprintf(path_src, sizeof(path_src), "%s/(%s) %s->syscheck",
              syscheck_dir, name_copy, ip);
-    snprintf(path_dst, sizeof(path_dst), "%s/syscheck", path_backup);
-    backup_link(path_src, path_dst);
+    backup_link(path_src, backup_fd, "syscheck");
 
     snprintf(path_src, sizeof(path_src), "%s/.(%s) %s->syscheck.cpt",
              syscheck_dir, name_copy, ip);
-    snprintf(path_dst, sizeof(path_dst), "%s/syscheck.cpt", path_backup);
-    backup_link(path_src, path_dst);
+    backup_link(path_src, backup_fd, "syscheck.cpt");
 
     snprintf(path_src, sizeof(path_src), "%s/(%s) %s->syscheck-registry",
              syscheck_dir, name_copy, ip);
-    snprintf(path_dst, sizeof(path_dst), "%s/syscheck-registry", path_backup);
-    backup_link(path_src, path_dst);
+    backup_link(path_src, backup_fd, "syscheck-registry");
 
     snprintf(path_src, sizeof(path_src), "%s/.(%s) %s->syscheck-registry.cpt",
              syscheck_dir, name_copy, ip);
-    snprintf(path_dst, sizeof(path_dst), "%s/syscheck-registry.cpt", path_backup);
-    backup_link(path_src, path_dst);
+    backup_link(path_src, backup_fd, "syscheck-registry.cpt");
 
     snprintf(path_src, sizeof(path_src), "%s/(%s) %s->rootcheck",
              rootcheck_dir, name_copy, ip);
-    snprintf(path_dst, sizeof(path_dst), "%s/rootcheck", path_backup);
-    backup_link(path_src, path_dst);
+    backup_link(path_src, backup_fd, "rootcheck");
 
+    close(backup_fd);
     free(name_copy);
     free(full_name);
 }

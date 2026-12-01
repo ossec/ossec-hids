@@ -506,8 +506,14 @@ install-server: install-server-generic
 install-common: build
 	./init/adduser.sh ${OSSEC_USER} ${OSSEC_USER_MAIL} ${OSSEC_USER_REM} ${OSSEC_GROUP} ${PREFIX}
 	$(call INSTALL_CMD,0550,root,${OSSEC_GROUP}) -d ${PREFIX}/
-	$(call INSTALL_CMD,0750,${OSSEC_USER},${OSSEC_GROUP}) -d ${PREFIX}/logs
+# ${OSSEC_USER} owns logs/ and can put a link at any name in it, which install
+# would follow on an upgrade. So logs/ belongs to root while root works in it,
+# the log files are replaced instead of written through, and a directory that
+# is a link is left alone.
+	$(call INSTALL_CMD,0750,root,${OSSEC_GROUP}) -d ${PREFIX}/logs
+	rm -rf ${PREFIX}/logs/ossec.log
 	$(call INSTALL_CMD,0660,${OSSEC_USER},${OSSEC_GROUP}) /dev/null ${PREFIX}/logs/ossec.log
+	$(call INSTALL_CMD,0750,${OSSEC_USER},${OSSEC_GROUP}) -d ${PREFIX}/logs
 
 	$(call INSTALL_CMD,0550,root,0) -d ${PREFIX}/bin
 	$(call INSTALL_CMD,0550,root,0) ossec-logcollector ${PREFIX}/bin
@@ -532,7 +538,7 @@ endif
 	$(call INSTALL_CMD,1770,root,${OSSEC_GROUP}) -d ${PREFIX}/queue/diff
 	$(call INSTALL_CMD,0750,root,0) -d ${PREFIX}/queue/diff/local
 	$(call INSTALL_CMD,0550,root,${OSSEC_GROUP}) -d ${PREFIX}/backup
-	$(call INSTALL_CMD,0750,${OSSEC_USER},${OSSEC_GROUP}) -d ${PREFIX}/backup/agents
+	$(call INSTALL_CMD,0750,root,${OSSEC_GROUP}) -d ${PREFIX}/backup/agents
 
 	$(call INSTALL_CMD,0550,root,${OSSEC_GROUP}) -d ${PREFIX}/etc
 ifeq (${INSTALL_LOCALTIME},yes)
@@ -594,10 +600,14 @@ endif
 
 
 install-server-generic: install-common
+# logs/ belongs to root for these lines, as for ossec.log in install-common
+	$(call INSTALL_CMD,0750,root,${OSSEC_GROUP}) -d ${PREFIX}/logs
+	rm -rf ${PREFIX}/logs/active-responses.log
 	$(call INSTALL_CMD,0660,${OSSEC_USER},${OSSEC_GROUP}) /dev/null ${PREFIX}/logs/active-responses.log
-	$(call INSTALL_CMD,0750,${OSSEC_USER},${OSSEC_GROUP}) -d ${PREFIX}/logs/archives
-	$(call INSTALL_CMD,0750,${OSSEC_USER},${OSSEC_GROUP}) -d ${PREFIX}/logs/alerts
-	$(call INSTALL_CMD,0750,${OSSEC_USER},${OSSEC_GROUP}) -d ${PREFIX}/logs/firewall
+	[ -h ${PREFIX}/logs/archives ] || $(call INSTALL_CMD,0750,${OSSEC_USER},${OSSEC_GROUP}) -d ${PREFIX}/logs/archives
+	[ -h ${PREFIX}/logs/alerts ] || $(call INSTALL_CMD,0750,${OSSEC_USER},${OSSEC_GROUP}) -d ${PREFIX}/logs/alerts
+	[ -h ${PREFIX}/logs/firewall ] || $(call INSTALL_CMD,0750,${OSSEC_USER},${OSSEC_GROUP}) -d ${PREFIX}/logs/firewall
+	$(call INSTALL_CMD,0750,${OSSEC_USER},${OSSEC_GROUP}) -d ${PREFIX}/logs
 
 	$(call INSTALL_CMD,0550,root,0) ossec-agentlessd ${PREFIX}/bin
 	$(call INSTALL_CMD,0550,root,0) ossec-analysisd ${PREFIX}/bin

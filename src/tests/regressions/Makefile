@@ -92,6 +92,7 @@ REGRESSION_BINS = \
 	issue_win_parent_folder \
 	issue_syscheck_prefix_sum_size \
 	issue_bind_unix_chmod_race \
+	issue_backup_agent_dir_swap \
 	issue_read_dir_path_overflow \
 	issue_ossecalert_field_injection \
 	issue_rootcheck_json_empty_name \
@@ -153,6 +154,7 @@ REGRESSION_BINS = \
 	issue_rxknzj1n_smtp_dot_escape \
 	issue_739qmecr_readsecmsg_uncompress \
 	issue_2nlm3gpl_crypto_method_auth \
+	issue_reflected_manager_msg \
 	sonicwall_thread_match \
 	issue_sid_list_noisy_agent
 
@@ -1201,6 +1203,14 @@ issue_2nlm3gpl_crypto_method_auth: \
 		os_crypto/shared/msgs-2nlm.o \
 		-lpthread
 
+# The manager refuses its own message sent back to it as an agent's.
+# The test includes msgs.c as the manager builds it and stubs BF/AES/zlib.
+issue_reflected_manager_msg: \
+		tests/regressions/issue_reflected_manager_msg.c \
+		os_crypto/shared/msgs.c
+	$(CC) $(CFLAGS) -o $@ tests/regressions/issue_reflected_manager_msg.c \
+		-lpthread
+
 # SonicWall plugin decoder run with a regex_matching installed as the thread
 # match, the way a decode worker calls it (decoder_regex_substrings lives in
 # decoder-live.o; decoders_list-live.o and analysisd/config.c satisfy its links).
@@ -1251,6 +1261,19 @@ issue_bind_unix_chmod_race: tests/regressions/issue_bind_unix_chmod_race.c os_ne
 		-Wl,--wrap=bind \
 		-Wl,--start-group shared.a os_regex.a os_net.a os_xml.a os_zlib.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lz -lssl -lcrypto
+
+# OS_BackupAgentInfo must link into the directory it made, not through a
+# symlink swapped into backup/agents. DEFAULTDIR="." so the harness can chdir.
+issue_backup_agent_dir_swap: \
+		tests/regressions/issue_backup_agent_dir_swap.c \
+		addagent/validate.c shared.a os_crypto.a
+	$(CC) $(CFLAGS) -DDEFAULTDIR=\".\" -DAUTH_FILE=\"client.keys\" \
+		-c addagent/validate.c -o addagent/validate-bkswap.o
+	$(CC) $(CFLAGS) -o $@ tests/regressions/issue_backup_agent_dir_swap.c \
+		addagent/validate-bkswap.o \
+		-Wl,--wrap=mkdir \
+		-Wl,--start-group shared.a os_regex.a os_crypto.a os_net.a os_xml.a os_zlib.a libcJSON.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto -lz
 
 issue_read_dir_path_overflow: tests/regressions/issue_read_dir_path_overflow.c \
 		syscheckd/syscheck_path.c
@@ -1570,6 +1593,7 @@ clean:
 		logcollector/logcollector-ygx.o \
 		logcollector/logr_fgets-ygx.o \
 		addagent/validate-m5jt0jcl.o \
+		addagent/validate-bkswap.o \
 		os_execd/exec-mon246f3.o \
 		os_execd/exec-mon246f3.c \
 		logcollector/read_audit-ud31vlyl.o \
