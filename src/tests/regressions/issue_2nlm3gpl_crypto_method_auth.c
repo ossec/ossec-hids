@@ -88,12 +88,12 @@ int OS_AES_Str(const char *input, char *output, const char *charkey,
         output[0] = ':';
         memset(output + 1, 'A', 40);
         output[41] = '\0';
-        return 1;
+        return 41;
     }
     output[0] = '!';
     output[1] = 'Z';
     output[2] = '\0';
-    return 1;
+    return 2;
 }
 
 unsigned long int os_zlib_uncompress(const char *src, char *dst,

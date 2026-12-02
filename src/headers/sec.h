@@ -53,6 +53,9 @@ typedef struct _keystore {
     /* Key file stat */
     time_t file_change;
 
+    /* When the key file was read */
+    time_t file_read;
+
     /*
      * Outbound (sender) counter file. Must not live at
      * keyentries[keysize]: that index becomes 0 during reload and used

@@ -189,6 +189,29 @@ int remoted_bind_listener(int position)
         }
     }
 
+    /* Put secure sockets in nonblocking mode so send_msg() cannot block
+     * under sendmsg_mutex even on platforms where MSG_DONTWAIT is 0 (HP-UX),
+     * and so a spurious select() wakeup in HandleSecure() cannot park
+     * recvfrom().
+     */
+    if (logr.conn[position] == SECURE_CONN) {
+        int j;
+
+        for (j = 0; j < listener->netinfo->fdcnt; j++) {
+            int fd = listener->netinfo->fds[j];
+            int flags;
+
+            if (fd < 0) {
+                continue;
+            }
+            flags = fcntl(fd, F_GETFL, 0);
+            if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+                ErrorExit("%s: ERROR: Unable to set secure socket nonblocking: %s",
+                          ARGV0, strerror(errno));
+            }
+        }
+    }
+
     return (0);
 }
 

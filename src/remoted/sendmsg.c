@@ -130,13 +130,24 @@ int send_msg(remoted_listener *listener, unsigned int agentid, const char *msg)
     * we have identified the working interface in secure.c. (dgs - 2/26/18)
     */
 
+    /* Never wait for room in the socket send buffer (MSG_DONTWAIT, backed by
+     * O_NONBLOCK set in remoted_bind_listener() for platforms such as HP-UX
+     * where MSG_DONTWAIT is 0): we hold sendmsg_mutex, which the receive loop
+     * in secure.c takes for every datagram, and datagrams queued for a peer
+     * that does not answer ARP keep the buffer full for seconds. A message
+     * that does not fit is dropped, like any other lost UDP datagram.
+     */
+
     if (listener->sock == 0) {
-        int i, ok = 0;
+        int i, ok = 0, saw_eagain = 0;
 
         /* socket not established - try current sockets */
         for (i = 0; i < listener->netinfo->fdcnt; i++) {
-            if (sendto(listener->netinfo->fds[i], crypt_msg, msg_size, 0,
-                       dest_sa, sa_size) < 0) {
+            if (sendto(listener->netinfo->fds[i], crypt_msg, msg_size,
+                       MSG_DONTWAIT, dest_sa, sa_size) < 0) {
+                if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                    saw_eagain = 1;
+                }
                 continue;
             }
 
@@ -144,13 +155,15 @@ int send_msg(remoted_listener *listener, unsigned int agentid, const char *msg)
             break;
         }
 
-        /* if we tried all the sockets and noe of them worked, send an error */
-        if (ok == 0) {       
+        /* if we tried all the sockets and none of them worked, send an error */
+        if (ok == 0 && !saw_eagain) {
             merror(SEND_ERROR, ARGV0, keys.keyentries[agentid]->id);
         }
     } else {
         /* working socket identified in secure.c */
-        if (sendto(listener->sock, crypt_msg, msg_size, 0, dest_sa, sa_size) < 0) {
+        if (sendto(listener->sock, crypt_msg, msg_size, MSG_DONTWAIT,
+                   dest_sa, sa_size) < 0 &&
+                errno != EAGAIN && errno != EWOULDBLOCK) {
             merror(SEND_ERROR, ARGV0, keys.keyentries[agentid]->id);
         }
     }

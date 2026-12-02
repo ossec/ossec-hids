@@ -149,6 +149,16 @@ jobs:
           ./src/issue_2nlm3gpl_crypto_method_auth
           make -C src -f tests/regressions/Makefile issue_reflected_manager_msg
           ./src/issue_reflected_manager_msg
+          make -C src -f tests/regressions/Makefile issue_bf_partial_block
+          ./src/issue_bf_partial_block
+          make -C src -f tests/regressions/Makefile issue_aes_stale_cleartext
+          ./src/issue_aes_stale_cleartext
+          make -C src -f tests/regressions/Makefile issue_agent_recv_counter_store
+          ./src/issue_agent_recv_counter_store
+          make -C src -f tests/regressions/Makefile issue_remoted_nofile_agents
+          ./src/issue_remoted_nofile_agents
+          make -C src -f tests/regressions/Makefile issue_keys_same_second
+          ./src/issue_keys_same_second
           make -C src -f tests/regressions/Makefile issue_kzajsoet_syscheck_fifo
           ./src/issue_kzajsoet_syscheck_fifo
           make -C src -f tests/regressions/Makefile issue_1hue1bmj_ossecalert_drain

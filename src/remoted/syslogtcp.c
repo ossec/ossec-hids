@@ -132,6 +132,7 @@ static void *syslog_client_worker(void *arg)
     char srcip[IPSIZE + 1];
     size_t sb_used = 0;
     int r_sz = 0;
+    int skip_to_nl = 0;
     syslog_send_ctx send_ctx;
 
     char storage_buffer[OS_MAXSTR + 2];
@@ -153,11 +154,19 @@ static void *syslog_client_worker(void *arg)
             return NULL;
         }
 
-        /* A line that fills the whole buffer without a newline is dropped */
+        /* A line that fills the whole buffer without a newline is cut here:
+         * what is buffered goes out as one event (same as read_syslog) and
+         * the rest of the line, which has not been read yet, is skipped */
         if (sb_used >= OS_MAXSTR - 2) {
             merror("%s: Full buffer receiving from: '%s'", ARGV0, srcip);
-            sb_used = 0;
-            storage_buffer[0] = '\0';
+            storage_buffer[sb_used++] = '\n';
+            storage_buffer[sb_used] = '\0';
+            if (syslog_tcp_drain_complete_lines(storage_buffer, &sb_used,
+                                                syslog_worker_send, &send_ctx) < 0) {
+                close(client_socket);
+                return NULL;
+            }
+            skip_to_nl = 1;
         }
 
         /* Append behind the incomplete line kept from the previous recv() */
@@ -202,6 +211,9 @@ static void *syslog_client_worker(void *arg)
         }
         sb_used += (size_t)r_sz;
 
+        /* Still inside an over-long line: its rest is not an event */
+        syslog_tcp_skip_to_newline(storage_buffer, &sb_used, &skip_to_nl);
+
         if (syslog_tcp_drain_complete_lines(storage_buffer, &sb_used,
                                             syslog_worker_send, &send_ctx) < 0) {
             close(client_socket);
@@ -230,8 +242,12 @@ void HandleSyslogTCP()
     int tcp_read_timeout;
 
     {
-        int worker_pool = getDefine_Int("remoted", "syslog_tcp_worker_pool", 1, 64);
-        int max_tasks = getDefine_Int("remoted", "syslog_tcp_max_tasks", 1, 1024);
+        int worker_pool = getDefine_Int("remoted", "syslog_tcp_worker_pool",
+                                        REMOTED_SYSLOG_TCP_WORKERS_MIN,
+                                        REMOTED_SYSLOG_TCP_WORKERS_MAX);
+        int max_tasks = getDefine_Int("remoted", "syslog_tcp_max_tasks",
+                                      REMOTED_SYSLOG_TCP_TASKS_MIN,
+                                      REMOTED_SYSLOG_TCP_TASKS_MAX);
 
         remoted_self->syslog_tcp_pool =
             thread_pool_create_limited(worker_pool, max_tasks);

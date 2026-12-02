@@ -203,6 +203,179 @@ static void test_crlf_and_split(void)
           "split line reassembled as one event");
 }
 
+/* A CR inside a line is not a line end: the text behind it must still be
+ * forwarded, with or without a CRLF at the end of the line. */
+static void test_cr_inside_line(void)
+{
+    char storage[OS_MAXSTR + 2];
+    size_t sb_used = 0;
+    send_capture cap;
+
+    memset(storage, 0, sizeof(storage));
+    memset(&cap, 0, sizeof(cap));
+
+    append_segment(storage, &sb_used,
+                   "<13>Oct 11 10:00:00 fw1 sshd[1]: line A\rtail A\n"
+                   "<13>Oct 11 10:00:00 fw1 sshd[1]: line B\rtail B\r\n"
+                   "\r\n");
+    CHECK(syslog_tcp_drain_complete_lines(storage, &sb_used,
+                                          capture_send, &cap) == 0,
+          "drain succeeds for lines with a CR inside");
+    CHECK(cap.count == 3,
+          "lines with a CR inside yield one event each");
+    CHECK(cap.count >= 1 &&
+          strcmp(cap.msgs[0],
+                 "Oct 11 10:00:00 fw1 sshd[1]: line A\rtail A") == 0,
+          "text behind a CR inside an LF line is kept");
+    CHECK(cap.count >= 2 &&
+          strcmp(cap.msgs[1],
+                 "Oct 11 10:00:00 fw1 sshd[1]: line B\rtail B") == 0,
+          "only the CR of the CRLF line end is stripped");
+    CHECK(cap.count >= 3 && cap.msgs[2][0] == '\0',
+          "a bare CRLF is an empty line");
+    CHECK(sb_used == 0 && storage[0] == '\0',
+          "no incomplete remainder after lines with a CR inside");
+
+    /* CRLF split across two segments: the CR is still the line end */
+    memset(&cap, 0, sizeof(cap));
+    append_segment(storage, &sb_used,
+                   "<13>Oct 11 10:00:00 fw1 sshd[1]: line C\rtail C\r");
+    CHECK(syslog_tcp_drain_complete_lines(storage, &sb_used,
+                                          capture_send, &cap) == 0 &&
+          cap.count == 0,
+          "no event for a line that ends in CR without LF yet");
+    append_segment(storage, &sb_used, "\n");
+    CHECK(syslog_tcp_drain_complete_lines(storage, &sb_used,
+                                          capture_send, &cap) == 0,
+          "split CRLF completes on second segment");
+    CHECK(cap.count == 1 &&
+          strcmp(cap.msgs[0],
+                 "Oct 11 10:00:00 fw1 sshd[1]: line C\rtail C") == 0,
+          "split CRLF strips only the final CR");
+}
+
+/* One syslog_client_worker() iteration per recv() of at most seg bytes */
+static void feed_stream(char *storage, size_t *sb_used, int *skip_to_nl,
+                        const char *data, size_t len, size_t seg,
+                        send_capture *cap)
+{
+    while (len > 0) {
+        size_t n;
+
+        if (*sb_used >= OS_MAXSTR - 2) {
+            storage[(*sb_used)++] = '\n';
+            storage[*sb_used] = '\0';
+            if (syslog_tcp_drain_complete_lines(storage, sb_used,
+                                                capture_send, cap) < 0) {
+                failures++;
+            }
+            *skip_to_nl = 1;
+        }
+
+        n = OS_MAXSTR - *sb_used - 1;
+        if (n > seg) {
+            n = seg;
+        }
+        if (n > len) {
+            n = len;
+        }
+        memcpy(storage + *sb_used, data, n);
+        storage[*sb_used + n] = '\0';
+        *sb_used += n;
+        data += n;
+        len -= n;
+
+        syslog_tcp_skip_to_newline(storage, sb_used, skip_to_nl);
+        if (syslog_tcp_drain_complete_lines(storage, sb_used,
+                                            capture_send, cap) < 0) {
+            failures++;
+        }
+    }
+}
+
+static void test_overlong_line_cut_once(void)
+{
+    static const size_t line_len[] = { OS_MAXSTR - 1, OS_MAXSTR + 91,
+                                       2 * OS_MAXSTR, 20000 };
+    static const size_t seg_len[] = { 1, 1448, OS_MAXSTR - 2, OS_MAXSTR };
+    const char *before = "<13>Oct 11 10:00:00 fw1 sshd[1]: line A\n";
+    const char *forged = "Oct 11 10:00:01 fw1 sshd[2]: Accepted password for root";
+    const char *after = "<13>Oct 11 10:00:02 fw1 sshd[1]: line B\n";
+    static char stream[20000 + 256];
+    char storage[OS_MAXSTR + 2];
+    size_t i, j;
+    int bad = 0;
+
+    for (i = 0; i < sizeof(line_len) / sizeof(line_len[0]); i++) {
+        for (j = 0; j < sizeof(seg_len) / sizeof(seg_len[0]); j++) {
+            size_t sb_used = 0;
+            size_t pad = line_len[i] - strlen(forged);
+            size_t len = 0;
+            int skip_to_nl = 0;
+            send_capture cap;
+
+            memset(storage, 0, sizeof(storage));
+            memset(&cap, 0, sizeof(cap));
+
+            /* line A, then one line of line_len[i] bytes before its newline
+             * whose tail looks like an event, then line B */
+            memcpy(stream, before, strlen(before));
+            len += strlen(before);
+            memset(stream + len, 'A', pad);
+            len += pad;
+            memcpy(stream + len, forged, strlen(forged));
+            len += strlen(forged);
+            stream[len++] = '\n';
+            memcpy(stream + len, after, strlen(after));
+            len += strlen(after);
+
+            feed_stream(storage, &sb_used, &skip_to_nl, stream, len,
+                        seg_len[j], &cap);
+
+            if (cap.count != 3 ||
+                strcmp(cap.msgs[0], "Oct 11 10:00:00 fw1 sshd[1]: line A") != 0 ||
+                strncmp(cap.msgs[1], "AAAAAAAA", 8) != 0 ||
+                strcmp(cap.msgs[2], "Oct 11 10:00:02 fw1 sshd[1]: line B") != 0 ||
+                sb_used != 0 || skip_to_nl != 0) {
+                printf("  line of %d bytes in reads of %d: %d event(s)\n",
+                       (int)line_len[i], (int)seg_len[j], cap.count);
+                bad++;
+            }
+        }
+    }
+    CHECK(bad == 0,
+          "over-long line yields its start only and the lines around it stay intact");
+}
+
+static void test_skip_to_newline(void)
+{
+    char storage[OS_MAXSTR + 2];
+    size_t sb_used = 0;
+    int skip_to_nl = 0;
+
+    memset(storage, 0, sizeof(storage));
+
+    append_segment(storage, &sb_used, "line A\nlin");
+    syslog_tcp_skip_to_newline(storage, &sb_used, &skip_to_nl);
+    CHECK(sb_used == 10 && strcmp(storage, "line A\nlin") == 0,
+          "buffer untouched while no line is being skipped");
+
+    skip_to_nl = 1;
+    syslog_tcp_skip_to_newline(storage, &sb_used, &skip_to_nl);
+    CHECK(skip_to_nl == 0 && sb_used == 3 && strcmp(storage, "lin") == 0,
+          "skip ends at the first newline and keeps what follows");
+
+    skip_to_nl = 1;
+    syslog_tcp_skip_to_newline(storage, &sb_used, &skip_to_nl);
+    CHECK(skip_to_nl == 1 && sb_used == 0 && storage[0] == '\0',
+          "segment without newline is discarded and the skip goes on");
+
+    append_segment(storage, &sb_used, "rest\n");
+    syslog_tcp_skip_to_newline(storage, &sb_used, &skip_to_nl);
+    CHECK(skip_to_nl == 0 && sb_used == 0 && storage[0] == '\0',
+          "newline at the end of a segment ends the skip");
+}
+
 int main(void)
 {
     printf("ANT-2026-2BEPXI8W syslog TCP framing regression\n");
@@ -210,6 +383,9 @@ int main(void)
     test_second_segment_after_park();
     test_embedded_nul_in_segment();
     test_crlf_and_split();
+    test_cr_inside_line();
+    test_overlong_line_cut_once();
+    test_skip_to_newline();
 
     if (failures) {
         printf("%d failure(s)\n", failures);

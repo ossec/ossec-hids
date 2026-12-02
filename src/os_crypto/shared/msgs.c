@@ -58,6 +58,23 @@ static unsigned int _s_recv_flush = 0;
 
 static int _s_verify_counter = 1;
 
+/* Whether ReadSecMSG() writes the counter it just accepted to the rids file.
+ * Remoted does so every recv_counter_flush messages and stores the rest on
+ * key reload and shutdown (OS_StoreAgentCounters). An agent is sent few
+ * messages and exits from its signal handler, so what it has not written
+ * is lost on a restart and recorded manager messages would pass the replay
+ * check again. It stores every counter, as CreateSecMSG() does for the
+ * sender counter.
+ */
+static int recv_counter_store_due(void)
+{
+#ifdef CLIENT
+    return (1);
+#else
+    return (rcv_count >= _s_recv_flush);
+#endif
+}
+
 /* Remoted installs remoted_log_reject here, and the agent agent_log_reject,
  * so decrypt/format failures cannot flood ossec.log (ANT-2026-JA2NXEW1).
  * NULL = always log (tools). */
@@ -429,6 +446,7 @@ char *ReadSecMSG(keystore *keys, char *buffer, size_t buffer_max, char *cleartex
      * the cipher CreateSecMSG() uses toward the agent (ANT-2026-2NLM3GPL).
      */
     crypt_method crypto_method = keys->keyentries[id]->crypto_method;
+    int aes_len;
 
     /* The message is inflated back into buffer, so the room left in it
      * (buffer_max) shrinks with every prefix byte stepped over here.
@@ -478,6 +496,15 @@ char *ReadSecMSG(keystore *keys, char *buffer, size_t buffer_max, char *cleartex
     /* Decrypt message */
     switch (crypto_method) {
         case W_METH_BLOWFISH:
+            /* CreateSecMSG() pads to whole 8-byte blocks. BF_cbc_encrypt()
+             * would complete a partial last block with the bytes behind the
+             * datagram: an earlier message (from any agent) still in the
+             * receive buffer, or the stack after it.
+             */
+            if (buffer_size % 8 != 0) {
+                SECMSG_MERROR(ENCSIZE_ERROR, __local_name, keys->keyentries[id]->id);
+                return (NULL);
+            }
             if (!OS_BF_Str(buffer, cleartext, keys->keyentries[id]->key,
                         buffer_size, OS_DECRYPT)) {
                 SECMSG_MERROR(ENCKEY_ERROR, __local_name, keys->keyentries[id]->ip->ip);
@@ -492,11 +519,17 @@ char *ReadSecMSG(keystore *keys, char *buffer, size_t buffer_max, char *cleartex
                 SECMSG_MERROR(ENCSIZE_ERROR, __local_name, keys->keyentries[id]->id);
                 return (NULL);
             }
-            if (!OS_AES_Str(buffer, cleartext, keys->keyentries[id]->key,
-                buffer_size-4, OS_DECRYPT)) {
+            aes_len = OS_AES_Str(buffer, cleartext, keys->keyentries[id]->key,
+                buffer_size-4, OS_DECRYPT);
+            if (aes_len <= 0 || (unsigned int)aes_len > OS_MAXSTR) {
                 SECMSG_MERROR(ENCKEY_ERROR, __local_name, keys->keyentries[id]->ip->ip);
                 return (NULL);
             }
+            /* The message is what was decrypted, which is shorter than the
+             * datagram by "#AES", the IV and the cipher padding. Past it,
+             * cleartext still holds earlier datagrams (from any agent), and
+             * those bytes must not be inflated or checksummed as this one. */
+            buffer_size = (unsigned int)aes_len;
             break;
     }
 
@@ -563,8 +596,10 @@ char *ReadSecMSG(keystore *keys, char *buffer, size_t buffer_max, char *cleartex
             keys->keyentries[id]->global = msg_global;
             keys->keyentries[id]->local = msg_local;
             keys->keyentries[id]->crypto_method = crypto_method;
-            if (rcv_count >= _s_recv_flush) {
+            if (recv_counter_store_due()) {
                 StoreCounter(keys, id, msg_global, msg_local);
+            }
+            if (rcv_count >= _s_recv_flush) {
                 rcv_count = 0;
             }
             rcv_count++;
@@ -583,8 +618,10 @@ char *ReadSecMSG(keystore *keys, char *buffer, size_t buffer_max, char *cleartex
             keys->keyentries[id]->local = msg_local;
             keys->keyentries[id]->crypto_method = crypto_method;
 
-            if (rcv_count >= _s_recv_flush) {
+            if (recv_counter_store_due()) {
                 StoreCounter(keys, id, msg_global, msg_local);
+            }
+            if (rcv_count >= _s_recv_flush) {
                 rcv_count = 0;
             }
             rcv_count++;

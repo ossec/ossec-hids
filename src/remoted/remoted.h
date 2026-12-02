@@ -14,6 +14,8 @@
 #define ARGV0 "ossec-remoted"
 #endif
 
+#include <sys/resource.h>
+
 #include "config/remote-config.h"
 #include "sec.h"
 #include "thread_pool.h"
@@ -37,6 +39,13 @@ int RemotedConfig(const char *cfgfile, remoted *cfg);
 
 /* Bind listener sockets before privilege drop (main thread only) */
 int remoted_bind_listener(int position);
+
+/* Compute and raise RLIMIT_NOFILE to cover one queue/rids file per agent,
+ * every configured syslog TCP listener's client pool, plus
+ * REMOTED_NOFILE_RESERVE (main thread only, before privilege drop)
+ */
+rlim_t remoted_nofile_needed(void);
+void remoted_raise_nofile(void);
 
 /* Handle Remote connections (sockets must already be bound) */
 void HandleRemote(int position);
@@ -108,6 +117,13 @@ int syslog_tcp_drain_complete_lines(char *storage_buffer, size_t *sb_used,
                                     int (*send_fn)(const char *msg, void *ctx),
                                     void *ctx);
 
+/* Skip the rest of a TCP syslog line that overflowed storage_buffer. While
+ * *skip_to_nl is set, everything up to and including the first newline is
+ * discarded; the flag is cleared once that newline was seen.
+ */
+void syslog_tcp_skip_to_newline(char *storage_buffer, size_t *sb_used,
+                                int *skip_to_nl);
+
 /* Rate limit logging of input rejected before authentication.
  * Returns 1 if the caller should log the rejection, 0 if it was only counted.
  * Uses remoted_self: call from the listener thread only.
@@ -129,6 +145,12 @@ extern volatile sig_atomic_t remoted_force_exit;
 #define REMOTED_SHUTDOWN_POOL_TIMEOUT 60
 #define REMOTED_REJECT_LOG_INTERVAL 60
 #define REMOTED_REJECT_LOG_BURST 20
+/* Open files left for everything except agent counters and syslog TCP pools */
+#define REMOTED_NOFILE_RESERVE 1024
+#define REMOTED_SYSLOG_TCP_WORKERS_MIN 1
+#define REMOTED_SYSLOG_TCP_WORKERS_MAX 64
+#define REMOTED_SYSLOG_TCP_TASKS_MIN 1
+#define REMOTED_SYSLOG_TCP_TASKS_MAX 1024
 
 void remoted_request_shutdown(int sig);
 void remoted_close_listeners(void);
