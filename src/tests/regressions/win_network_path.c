@@ -1,5 +1,6 @@
 /* Paths that start with \\ or // make a Windows open authenticate
- * the service account. \\?\C:\ is a local extended path.
+ * the service account. \\?\C:\ is a local extended path. \??\ is the
+ * same prefix as \\?\, and a ".." behind either can leave the drive.
  */
 
 #include <stdio.h>
@@ -29,12 +30,22 @@ int main(void)
     rc |= expect("/var/log/a.log", 0);
     rc |= expect("\\\\?\\C:\\Windows\\a.log", 0);
     rc |= expect("//?/C:/Windows/a.log", 0);
+    rc |= expect("\\??\\C:\\Windows\\a.log", 0);
+    rc |= expect("\\\\?\\C:\\Windows\\a..log", 0);
+    rc |= expect("\\??\\C:\\Windows\\..a.log", 0);
+    rc |= expect("/?\?/logs/a.log", 0);
     rc |= expect("\\\\192.168.56.103\\x\\x", 1);
     rc |= expect("//192.168.56.103/x/x", 1);
     rc |= expect("  \\\\server\\share\\file.log", 1);
     rc |= expect("\\\\?\\UNC\\localhost\\e\\file.log", 1);
     rc |= expect("//?/UNC/localhost/e/file.log", 1);
     rc |= expect("\\\\.\\pipe\\evil", 1);
+    rc |= expect("\\??\\UNC\\localhost\\e\\file.log", 1);
+    rc |= expect("  \\??\\UNC\\localhost\\e\\file.log", 1);
+    rc |= expect("\\??\\GLOBALROOT\\Device\\Mup\\localhost\\e\\file.log", 1);
+    rc |= expect("//?/C:/../UNC/localhost/e/file.log", 1);
+    rc |= expect("\\\\?/C:\\..\\UNC\\localhost\\e\\file.log", 1);
+    rc |= expect("\\??\\C:\\Windows\\..", 1);
 
     if (rc == 0) {
         printf("ok\n");

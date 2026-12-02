@@ -42,10 +42,13 @@ void *receive_msg()
         size_t final_size = 0;
         tmp_msg = ReadSecMSG(&keys, buffer, sizeof(buffer), cleartext, 0, recv_b - 1, &final_size, agt->rip[agt->rip_id]);
         if (tmp_msg == NULL) {
-            merror(MSG_ERROR, ARGV0, agt->rip[agt->rip_id]);
-            /* Drain a queued burst, then one delay — not one second per
-             * datagram. A continuous flood still yields (#1944).
+            /* Limit what a rejected datagram logs, not how fast it is read:
+             * the server's messages are queued behind it. A continuous
+             * flood still yields to the forwarder (#1944).
              */
+            if (agent_log_reject()) {
+                merror(MSG_ERROR, ARGV0, agt->rip[agt->rip_id]);
+            }
             rejected++;
             if (rejected >= 32) {
                 break;
@@ -127,13 +130,7 @@ void *receive_msg()
                     *validate_file = '\0';
                 }
 
-                while ((validate_file = strchr(tmp_msg, '/')) != NULL) {
-                    *validate_file = '-';
-                }
-
-                if (tmp_msg[0] == '.') {
-                    tmp_msg[0] = '-';
-                }
+                w_clean_filename(tmp_msg);
 
                 snprintf(file, OS_SIZE_1024, "%s/%s",
                          SHAREDCFG_DIR,
@@ -202,10 +199,6 @@ void *receive_msg()
             merror("%s: WARN: Unknown message received. No action defined.",
                    ARGV0);
         }
-    }
-
-    if (rejected > 0) {
-        sleep(1);
     }
 
     return (NULL);

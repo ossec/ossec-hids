@@ -45,6 +45,13 @@ void start_agent(int is_startup);
 /* Connect to the server */
 int connect_server(int initial_id);
 
+/* Rate limit logging of datagrams that are rejected before authentication.
+ * Returns 1 if the caller should log the rejection, 0 if it was only counted.
+ */
+#define AGENT_REJECT_LOG_INTERVAL 60
+#define AGENT_REJECT_LOG_BURST 20
+int agent_log_reject(void);
+
 /* Notify server */
 void run_notify(void);
 

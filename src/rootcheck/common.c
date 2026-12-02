@@ -131,6 +131,15 @@ DIR *rk_opendir_entry(DIR *parent, const char *name, const char *path)
 
 int rk_check_dir(const char *dir, const char *file, char *pattern)
 {
+#ifdef WIN32
+    /* opendir() is FindFirstFile. Refuse before it contacts a
+     * UNC path or a mapped drive.
+     */
+    if (os_win_network_path(dir)) {
+        merror(WIN_NETPATH, ARGV0, dir);
+        return (0);
+    }
+#endif
     return (_rk_check_dir(NULL, NULL, dir, file, pattern));
 }
 
@@ -282,7 +291,12 @@ static int _rk_check_file(char *file, char *pattern, int is_list)
 #ifndef WIN32
             fp = fopen_regular(file);
 #else
-            fp = fopen(file, "r");
+            fp = NULL;
+            if (os_win_network_path(file)) {
+                merror(WIN_NETPATH, ARGV0, file);
+            } else {
+                fp = fopen(file, "r");
+            }
 #endif
             if (fp) {
 
@@ -695,6 +709,13 @@ int is_file(char *file_name)
     }
 
 #else
+    /* Each call below would authenticate the service account to the
+     * server of a UNC path or mapped drive.
+     */
+    if (os_win_network_path(file_name)) {
+        merror(WIN_NETPATH, ARGV0, file_name);
+        return (0);
+    }
     dp = opendir(file_name);
     if (dp) {
         closedir(dp);

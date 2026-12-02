@@ -58,8 +58,9 @@ static unsigned int _s_recv_flush = 0;
 
 static int _s_verify_counter = 1;
 
-/* Remoted installs remoted_log_reject here so decrypt/format failures cannot
- * flood ossec.log (ANT-2026-JA2NXEW1). NULL = always log (agent / tools). */
+/* Remoted installs remoted_log_reject here, and the agent agent_log_reject,
+ * so decrypt/format failures cannot flood ossec.log (ANT-2026-JA2NXEW1).
+ * NULL = always log (tools). */
 static os_secmsg_reject_log_fn secmsg_reject_log_fn = NULL;
 
 void OS_SetSecMSGRejectLogFn(os_secmsg_reject_log_fn fn)

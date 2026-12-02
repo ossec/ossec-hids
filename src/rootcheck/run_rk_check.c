@@ -162,10 +162,12 @@ void run_rk_check()
         if (!rootcheck.winaudit) {
             merror("%s: No winaudit file configured.", ARGV0);
         } else {
-            fp = fopen(rootcheck.winaudit, "r");
+            fp = rk_fopen_policy(rootcheck.winaudit);
             if (!fp) {
-                merror("%s: No winaudit file: '%s'", ARGV0,
-                       rootcheck.winaudit);
+                if (!rk_fopen_policy_refused) {
+                    merror("%s: No winaudit file: '%s'", ARGV0,
+                           rootcheck.winaudit);
+                }
             } else {
                 check_rc_winaudit(fp, plist);
                 fclose(fp);
@@ -178,10 +180,12 @@ void run_rk_check()
         if (!rootcheck.winmalware) {
             merror("%s: No winmalware file configured.", ARGV0);
         } else {
-            fp = fopen(rootcheck.winmalware, "r");
+            fp = rk_fopen_policy(rootcheck.winmalware);
             if (!fp) {
-                merror("%s: No winmalware file: '%s'", ARGV0,
-                       rootcheck.winmalware);
+                if (!rk_fopen_policy_refused) {
+                    merror("%s: No winmalware file: '%s'", ARGV0,
+                           rootcheck.winmalware);
+                }
             } else {
                 check_rc_winmalware(fp, plist);
                 fclose(fp);
@@ -194,10 +198,12 @@ void run_rk_check()
         if (!rootcheck.winapps) {
             merror("%s: No winapps file configured.", ARGV0);
         } else {
-            fp = fopen(rootcheck.winapps, "r");
+            fp = rk_fopen_policy(rootcheck.winapps);
             if (!fp) {
-                merror("%s: No winapps file: '%s'", ARGV0,
-                       rootcheck.winapps);
+                if (!rk_fopen_policy_refused) {
+                    merror("%s: No winapps file: '%s'", ARGV0,
+                           rootcheck.winapps);
+                }
             } else {
                 check_rc_winapps(fp, plist);
                 fclose(fp);

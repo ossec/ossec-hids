@@ -230,6 +230,16 @@ static int read_sys_dir(DIR *parent, const char *name,
         return (-1);
     }
 
+#ifdef WIN32
+    /* base_directory is where a full scan starts. Refuse before stat()
+     * and opendir() contact a UNC path or a mapped drive.
+     */
+    if (os_win_network_path(dir_name)) {
+        merror(WIN_NETPATH, ARGV0, dir_name);
+        return (-1);
+    }
+#endif
+
     /* Ignore user-supplied list */
     if (rootcheck.ignore) {
         while (rootcheck.ignore[i]) {
