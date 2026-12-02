@@ -119,8 +119,8 @@ int OS_IsAllowedDynamicID(keystore *keys, const char *id, const char *srcip) __a
 
 /** Function prototypes -- send/recv messages **/
 
-/* Optional gate for ReadSecMSG failure logging (e.g. remoted_log_reject).
- * NULL means always log (agent / tools). */
+/* Optional gate for ReadSecMSG failure logging (remoted_log_reject,
+ * agent_log_reject). NULL means always log (tools). */
 typedef int (*os_secmsg_reject_log_fn)(void);
 void OS_SetSecMSGRejectLogFn(os_secmsg_reject_log_fn fn);
 

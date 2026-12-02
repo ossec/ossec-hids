@@ -843,6 +843,7 @@ void win_start_event_channel(char *evt_log, char future, char *query)
     wchar_t *wchannel = NULL;
     wchar_t *wquery = NULL;
     char *filtered_query = NULL;
+    char *separator = NULL;
     os_channel *channel = NULL;
     DWORD flags = EvtSubscribeToFutureEvents;
     EVT_HANDLE bookmark = NULL;
@@ -872,9 +873,17 @@ void win_start_event_channel(char *evt_log, char future, char *query)
         goto cleanup;
     }
 
-    /* Replace '/' with '_' */
-    if (strchr(channel->bookmark_name, '/')) {
-        *(strrchr(channel->bookmark_name, '/')) = '_';
+    /* The name becomes a file in BOOKMARKS_DIR and in TMP_DIR, and it comes
+     * from the configuration (a shared agent.conf included). Replace every
+     * '/' and '\' with '_' so that it cannot name a file anywhere else, ':'
+     * so that it cannot name an alternate data stream, and a leading '.' so
+     * that '.' or '..' cannot refer to a directory.
+     */
+    while ((separator = strpbrk(channel->bookmark_name, "/\\:")) != NULL) {
+        *separator = '_';
+    }
+    if (channel->bookmark_name[0] == '.') {
+        channel->bookmark_name[0] = '_';
     }
 
     /* Convert evt_log to Windows string */

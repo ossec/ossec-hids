@@ -46,6 +46,14 @@ void *receiver_thread(__attribute__((unused)) void *none)
     memset(file_sum, '\0', 34);
 
     while (1) {
+        /* Run timeout commands on every pass, as ossec-execd does, and
+         * not only when the server is heard from: a response that blocks
+         * the server leaves no message to run them below.
+         */
+        if (agt->execdq >= 0) {
+            WinTimeoutRun((int)time(NULL));
+        }
+
         /* sock must be set */
         if (agt->sock == -1) {
             sleep(5);
@@ -75,12 +83,15 @@ void *receiver_thread(__attribute__((unused)) void *none)
             /* Id of zero -- only one key allowed */
             tmp_msg = ReadSecMSG(&keys, buffer, sizeof(buffer), cleartext, 0, recv_b - 1, &final_size, agt->rip[agt->rip_id]);
             if (tmp_msg == NULL) {
-                merror(MSG_ERROR, ARGV0, agt->rip[agt->rip_id]);
-                /* Drain a queued burst, then one delay — not one second per
-                 * datagram. A continuous flood still yields (#1944).
+                /* Limit what a rejected datagram logs, not how fast it is
+                 * read: the server's messages are queued behind it (#1944).
+                 * Still cap each rejection batch so the outer loop reaches
+                 * WinTimeoutRun() even under a continuous junk flood.
                  */
-                rejected++;
-                if (rejected >= 32) {
+                if (agent_log_reject()) {
+                    merror(MSG_ERROR, ARGV0, agt->rip[agt->rip_id]);
+                }
+                if (++rejected >= 32) {
                     break;
                 }
                 continue;
@@ -150,13 +161,8 @@ void *receiver_thread(__attribute__((unused)) void *none)
                         *validate_file = '\0';
                     }
 
-                    while ((validate_file = strchr(tmp_msg, '/')) != NULL) {
-                        *validate_file = '-';
-                    }
-
-                    if (tmp_msg[0] == '.') {
-                        tmp_msg[0] = '-';
-                    }
+                    /* This file is Windows only: '\\' and ':' are replaced too */
+                    w_clean_filename_ex(tmp_msg, 1);
 
                     snprintf(file, OS_SIZE_1024, "%s/%s",
                              SHAREDCFG_DIR,
@@ -224,10 +230,6 @@ void *receiver_thread(__attribute__((unused)) void *none)
                 merror("%s: WARN: Unknown message received. No action defined.",
                        ARGV0);
             }
-        }
-
-        if (rejected > 0) {
-            sleep(1);
         }
     }
 

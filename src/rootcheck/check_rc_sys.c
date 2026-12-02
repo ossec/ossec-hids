@@ -21,6 +21,9 @@ static int   _sys_errors;
 static int   _sys_total;
 static int   _sys_depth;
 static int   _sys_depth_limited;
+#ifdef WIN32
+static int   _sys_netpath_refused;
+#endif
 static dev_t did;
 static FILE *_wx;
 static FILE *_ww;
@@ -229,6 +232,17 @@ static int read_sys_dir(DIR *parent, const char *name,
         merror("%s: Invalid directory given.", ARGV0);
         return (-1);
     }
+
+#ifdef WIN32
+    /* base_directory is where a full scan starts. Refuse before stat()
+     * and opendir() contact a UNC path or a mapped drive.
+     */
+    if (os_win_network_path(dir_name)) {
+        merror(WIN_NETPATH, ARGV0, dir_name);
+        _sys_netpath_refused = 1;
+        return (-1);
+    }
+#endif
 
     /* Ignore user-supplied list */
     if (rootcheck.ignore) {
@@ -446,6 +460,9 @@ void check_rc_sys(const char *basedir)
     _sys_total = 0;
     _sys_depth = 0;
     _sys_depth_limited = 0;
+#ifdef WIN32
+    _sys_netpath_refused = 0;
+#endif
     did = 0; /* device id */
 
     snprintf(file_path, OS_SIZE_1024, "%s", basedir);
@@ -506,7 +523,16 @@ void check_rc_sys(const char *basedir)
                  "%d or more levels deep were skipped. Analyzed %d files.",
                  MAX_DIR_DEPTH, _sys_total);
         notify_rk(ALERT_SYSTEM_CRIT, op_msg);
-    } else if (_sys_errors == 0) {
+    }
+#ifdef WIN32
+    else if (_sys_netpath_refused) {
+        char op_msg[OS_SIZE_1024 + 1];
+        snprintf(op_msg, OS_SIZE_1024, "System scan incomplete: network "
+                 "path refused. Analyzed %d files.", _sys_total);
+        notify_rk(ALERT_SYSTEM_CRIT, op_msg);
+    }
+#endif
+    else if (_sys_errors == 0) {
         char op_msg[OS_SIZE_1024 + 1];
         snprintf(op_msg, OS_SIZE_1024, "No problem found on the system."
                  " Analyzed %d files.", _sys_total);

@@ -86,10 +86,12 @@ REGRESSION_BINS = \
 	checksum_short_message \
 	issue_empty_ciphertext \
 	issue_win_execd_cmd_injection \
+	issue_win_timeout_server_blocked \
 	issue_logs_symlink_nofollow \
 	issue_ar_location_injection \
 	issue_ads_stream_overflow \
 	issue_win_parent_folder \
+	issue_win_push_name_traversal \
 	issue_syscheck_prefix_sum_size \
 	issue_bind_unix_chmod_race \
 	issue_backup_agent_dir_swap \
@@ -1233,6 +1235,18 @@ win_network_path: tests/regressions/win_network_path.c shared/win_path.c
 issue_win_execd_cmd_injection: tests/regressions/issue_win_execd_cmd_injection.c shared.a
 	$(CC) $(CFLAGS) -o $@ tests/regressions/issue_win_execd_cmd_injection.c $(BASIC_LIBS)
 
+# The Windows agent must lift timed active responses while the server is
+# silent: receiver-win.c, built against the Linux WIN32 stand-in, has to run
+# the timeout list on every pass of its loop.
+issue_win_timeout_server_blocked: \
+		tests/regressions/issue_win_timeout_server_blocked.c \
+		client-agent/receiver-win.c \
+		tests/regressions/winreg_standin/windows.h
+	$(CC) -g -O2 -w -DCLIENT -DWIN32 -DARGV0=\"ossec-agent\" \
+		-I./tests/regressions/winreg_standin -I./ -I./headers -o $@ \
+		tests/regressions/issue_win_timeout_server_blocked.c \
+		client-agent/receiver-win.c
+
 issue_logs_symlink_nofollow: tests/regressions/issue_logs_symlink_nofollow.c shared.a
 	$(CC) $(CFLAGS) -o $@ tests/regressions/issue_logs_symlink_nofollow.c \
 		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
@@ -1249,6 +1263,12 @@ issue_ads_stream_overflow: tests/regressions/issue_ads_stream_overflow.c rootche
 
 issue_win_parent_folder: tests/regressions/issue_win_parent_folder.c shared.a
 	$(CC) $(CFLAGS) -o $@ tests/regressions/issue_win_parent_folder.c \
+		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
+
+# A pushed file name must stay one path component of shared/ on Windows too.
+issue_win_push_name_traversal: tests/regressions/issue_win_push_name_traversal.c shared.a
+	$(CC) $(CFLAGS) -o $@ tests/regressions/issue_win_push_name_traversal.c \
 		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 

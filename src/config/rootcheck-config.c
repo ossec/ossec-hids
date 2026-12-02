@@ -108,7 +108,22 @@ int Read_Rootcheck(XML_NODE node, void *configp, __attribute__((unused)) void *m
                 merror(XML_VALUEERR, __local_name, node[i]->element, node[i]->content);
                 return (OS_INVALID);
             }
-        } else if (strcmp(node[i]->element, xml_rootkit_files) == 0) {
+        }
+#ifdef WIN32
+        /* Drop the entry. Opening a UNC path or mapped drive here
+         * authenticates the service account to that server.
+         */
+        else if ((strcmp(node[i]->element, xml_rootkit_files) == 0 ||
+                  strcmp(node[i]->element, xml_rootkit_trojans) == 0 ||
+                  strcmp(node[i]->element, xml_winaudit) == 0 ||
+                  strcmp(node[i]->element, xml_winmalware) == 0 ||
+                  strcmp(node[i]->element, xml_winapps) == 0 ||
+                  strcmp(node[i]->element, xml_base_dir) == 0) &&
+                 os_win_network_path(node[i]->content)) {
+            merror(WIN_NETPATH, __local_name, node[i]->content);
+        }
+#endif
+        else if (strcmp(node[i]->element, xml_rootkit_files) == 0) {
             os_strdup(node[i]->content, rootcheck->rootkit_files);
         } else if (strcmp(node[i]->element, xml_rootkit_trojans) == 0) {
             os_strdup(node[i]->content, rootcheck->rootkit_trojans);

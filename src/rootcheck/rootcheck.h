@@ -159,9 +159,10 @@ void check_rc_if(void);
 int rk_shell_quote_ifname(const char *ifname, char *out, size_t out_sz);
 #endif
 
-/* Open rootkit_files / rootkit_trojans / system_audit policy files.
- * On the manager/local build, refuse non-root or group/other-writable
- * policies and do not follow symlinks (ANT-2026-B5Y9PIU1).
+/* Open rootkit_files / rootkit_trojans / system_audit / windows_* policy
+ * files. On the manager/local build, refuse non-root or group/other-writable
+ * policies and do not follow symlinks (ANT-2026-B5Y9PIU1). On Windows,
+ * refuse UNC paths and mapped drives.
  */
 FILE *rk_fopen_policy(const char *file);
 

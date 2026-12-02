@@ -384,9 +384,15 @@ int rkcl_get_entry(FILE *fp, const char *msg, OSList *p_list)
 #endif
 
                 debug2("%s: DEBUG: Checking file: '%s'.", ARGV0, f_value);
-                if (rk_check_file(f_value, pattern)) {
-                    debug1("%s: DEBUG: found file.", ARGV0);
-                    found = 1;
+                {
+                    int rc = rk_check_file(f_value, pattern);
+                    if (rc > 0) {
+                        debug1("%s: DEBUG: found file.", ARGV0);
+                        found = 1;
+                    } else if (rc < 0) {
+                        /* Refused/incomplete check must not satisfy negation */
+                        negate = 0;
+                    }
                 }
             }
 

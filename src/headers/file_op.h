@@ -104,9 +104,22 @@ int w_ref_parent_folder(const char *path);
  */
 int w_ref_parent_folder_ex(const char *path, int win_seps);
 
-/* 1 when path is a UNC path (\\server, \\?\UNC\, \\.\pipe, or //server)
+/* Turn a file name received from the manager into a single path component,
+ * in place: path separators and a leading '.' become '-', so the file stays
+ * in the directory it is created in.
+ */
+void w_clean_filename(char *name);
+
+/**
+ * Same as w_clean_filename(), but when win_seps is non-zero use the Windows
+ * path rules ('\\' is a separator too, ':' selects a drive or a stream).
+ */
+void w_clean_filename_ex(char *name, int win_seps);
+
+/* 1 when path is a UNC path (\\server, \\?\UNC\, \??\UNC\, \\.\pipe, or //server)
  * or, on Windows, a drive letter that is currently a mapped network drive.
- * \\?\C:\ is a local extended path and is allowed.
+ * \\?\C:\ and \??\C:\ are local extended paths when they contain no ".."
+ * component and the drive is not mapped.
  */
 int os_win_network_path(const char *path);
 

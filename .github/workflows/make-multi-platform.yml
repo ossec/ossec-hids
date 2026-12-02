@@ -181,6 +181,12 @@ jobs:
           ./src/issue_zetcrc9n_modsec_overflow
           make -C src -f tests/regressions/Makefile issue_uiz5i46o_realtime_path_len
           ./src/issue_uiz5i46o_realtime_path_len
+          make -C src -f tests/regressions/Makefile win_network_path
+          ./src/win_network_path
+          make -C src -f tests/regressions/Makefile issue_win_push_name_traversal
+          ./src/issue_win_push_name_traversal
+          make -C src -f tests/regressions/Makefile issue_win_timeout_server_blocked
+          ./src/issue_win_timeout_server_blocked
           bash src/tests/regressions/issue_control_pid_files.sh
 
   build-windows-agent:

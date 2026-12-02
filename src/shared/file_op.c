@@ -1951,6 +1951,35 @@ int w_ref_parent_folder(const char *path)
 #endif
 }
 
+void w_clean_filename_ex(char *name, int win_seps)
+{
+    char *ptr;
+
+    if (!name) {
+        return;
+    }
+
+    /* On Windows '\\' separates directories as well, and ':' selects a
+     * drive or an alternate data stream.
+     */
+    while ((ptr = strpbrk(name, win_seps ? "/\\:" : "/")) != NULL) {
+        *ptr = '-';
+    }
+
+    if (name[0] == '.') {
+        name[0] = '-';
+    }
+}
+
+void w_clean_filename(char *name)
+{
+#ifdef WIN32
+    w_clean_filename_ex(name, 1);
+#else
+    w_clean_filename_ex(name, 0);
+#endif
+}
+
 bool is_control_character(char c) {
     unsigned char uc = (unsigned char)c;
 

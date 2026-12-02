@@ -25,6 +25,18 @@ static int os_drive_letter(char c)
     return ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'));
 }
 
+/* 1 when path has a ".." component */
+static int os_has_dotdot(const char *p)
+{
+    for (; *p != '\0'; p++) {
+        if (os_path_sep(p[0]) && p[1] == '.' && p[2] == '.' &&
+                (p[3] == '\0' || os_path_sep(p[3]))) {
+            return (1);
+        }
+    }
+    return (0);
+}
+
 int os_win_network_path(const char *path)
 {
     const char *p;
@@ -40,10 +52,20 @@ int os_win_network_path(const char *path)
 
     /* \\server\share, \\?\UNC\..., \\.\pipe\..., and the // forms.
      * \\?\C:\ is a local extended path unless that drive is mapped.
+     * Windows takes \??\ (back slashes only) for the same prefix as
+     * \\?\, so \??\UNC\... is a server as well.
      */
-    if (os_path_sep(p[0]) && os_path_sep(p[1])) {
+    if ((os_path_sep(p[0]) && os_path_sep(p[1])) ||
+            (p[0] == '\\' && p[1] == '?' && p[2] == '?' && p[3] == '\\')) {
         if (!(p[2] == '?' && os_path_sep(p[3]) &&
               os_drive_letter(p[4]) && p[5] == ':')) {
+            return (1);
+        }
+        /* Unless the prefix is \\?\ with back slashes only, Windows
+         * still resolves "..", and behind this prefix that can step off
+         * the drive: //?/C:/../UNC/server/share.
+         */
+        if (os_has_dotdot(p + 6)) {
             return (1);
         }
 #ifndef WIN32

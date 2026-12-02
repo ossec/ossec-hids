@@ -131,6 +131,16 @@ DIR *rk_opendir_entry(DIR *parent, const char *name, const char *path)
 
 int rk_check_dir(const char *dir, const char *file, char *pattern)
 {
+#ifdef WIN32
+    /* opendir() is FindFirstFile. Refuse before it contacts a
+     * UNC path or a mapped drive. Return -1 (incomplete) so a
+     * negated policy entry cannot treat the refusal as a match.
+     */
+    if (os_win_network_path(dir)) {
+        merror(WIN_NETPATH, ARGV0, dir);
+        return (-1);
+    }
+#endif
     return (_rk_check_dir(NULL, NULL, dir, file, pattern));
 }
 
@@ -193,15 +203,21 @@ static int _rk_check_dir(DIR *parent, const char *name, const char *dir,
          */
         if (strncasecmp(file, "r:", 2) == 0) {
             if (OS_Regex(file + 2, entry->d_name)) {
-                if (_rk_check_file(f_name, pattern, 0)) {
+                int frc = _rk_check_file(f_name, pattern, 0);
+                if (frc > 0) {
                     ret_code = 1;
+                } else if (frc < 0) {
+                    capped = 1;
                 }
             }
         } else {
             /* ... otherwise try without regex */
             if (OS_Match2(file, entry->d_name)) {
-                if (_rk_check_file(f_name, pattern, 0)) {
+                int frc = _rk_check_file(f_name, pattern, 0);
+                if (frc > 0) {
                     ret_code = 1;
+                } else if (frc < 0) {
+                    capped = 1;
                 }
             }
         }
@@ -246,6 +262,9 @@ static int _rk_check_file(char *file, char *pattern, int is_list)
     char *split_file;
     int full_negate = 0;
     int pt_result = 0;
+#ifdef WIN32
+    int refused = 0;
+#endif
     FILE *fp;
     char buf[OS_SIZE_2048 + 1];
 
@@ -262,6 +281,12 @@ static int _rk_check_file(char *file, char *pattern, int is_list)
 
     /* Get each file */
     do {
+#ifdef WIN32
+        if (os_win_network_path(file)) {
+            merror(WIN_NETPATH, ARGV0, file);
+            refused = 1;
+        } else
+#endif
         /* If we don't have a pattern, just check if the file/dir is there */
         if (pattern == NULL) {
             if (is_file(file)) {
@@ -374,6 +399,12 @@ static int _rk_check_file(char *file, char *pattern, int is_list)
 
 
     } while (split_file);
+
+#ifdef WIN32
+    if (refused) {
+        return (-1);
+    }
+#endif
 
     return (0);
 }
@@ -695,6 +726,13 @@ int is_file(char *file_name)
     }
 
 #else
+    /* Each call below would authenticate the service account to the
+     * server of a UNC path or mapped drive.
+     */
+    if (os_win_network_path(file_name)) {
+        merror(WIN_NETPATH, ARGV0, file_name);
+        return (0);
+    }
     dp = opendir(file_name);
     if (dp) {
         closedir(dp);

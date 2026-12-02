@@ -12,6 +12,40 @@
 #include "os_net/os_net.h"
 
 
+/* A datagram the agent rejects needs no key to send, only the server's
+ * address as its source. Logging every one lets the sender flood ossec.log,
+ * and waiting after one holds up the server's own messages queued behind
+ * it. So the receivers read on, and log a small burst per interval, then
+ * count the rest and report the skipped total when the window rolls (#1944).
+ */
+int agent_log_reject(void)
+{
+    static time_t reject_last = 0;
+    static unsigned int reject_count = 0;
+    time_t now = time(NULL);
+
+    /* Backward clock jumps restart the window */
+    if (reject_last == 0 || now < reject_last ||
+        now - reject_last >= AGENT_REJECT_LOG_INTERVAL) {
+        if (reject_count > AGENT_REJECT_LOG_BURST) {
+            merror("%s: WARN: %u more lines about rejected messages were "
+                   "not logged (limit %d every %d seconds).",
+                   ARGV0,
+                   reject_count - AGENT_REJECT_LOG_BURST,
+                   AGENT_REJECT_LOG_BURST,
+                   AGENT_REJECT_LOG_INTERVAL);
+        }
+        reject_last = now;
+        reject_count = 0;
+    }
+
+    reject_count++;
+    if (reject_count <= AGENT_REJECT_LOG_BURST) {
+        return (1);
+    }
+    return (0);
+}
+
 /* Attempt to connect to all configured servers */
 int connect_server(int initial_id)
 {
@@ -110,6 +144,11 @@ void start_agent(int is_startup)
     memset(fmsg, '\0', OS_MAXSTR + 1);
     snprintf(msg, OS_MAXSTR, "%s%s", CONTROL_HEADER, HC_STARTUP);
 
+    /* Throttle the ReadSecMSG decrypt/format failure lines with the limiter
+     * used for the receivers' own.
+     */
+    OS_SetSecMSGRejectLogFn(agent_log_reject);
+
 #ifdef ONEWAY_ENABLED
     return;
 #endif
@@ -148,21 +187,18 @@ void start_agent(int is_startup)
                 tmp_msg = ReadSecMSG(&keys, buffer, sizeof(buffer), cleartext, 0, recv_b - 1, &final_size, agt->rip[agt->rip_id]);
             }
             if (tmp_msg == NULL) {
-                merror(MSG_ERROR, ARGV0, agt->rip[agt->rip_id]);
+                if (agent_log_reject()) {
+                    merror(MSG_ERROR, ARGV0, agt->rip[agt->rip_id]);
+                }
                 /* Empty or undecryptable reply (bad/missing key, noise).
-                 * Anyone can send these without the key, so they must not
-                 * use up the reply attempts: the ack may be queued right
-                 * behind them and is lost once the socket is closed. Drain
-                 * a queued burst, then one delay, as receive_msg() does; a
-                 * bare continue with MSG_DONTWAIT can peg a core (#1944).
-                 * A continuous flood still ends the round and fails over.
+                 * Anyone can send these without the key, so do not sleep
+                 * between reads: the ack may be queued right behind them
+                 * and would be dropped by a full buffer. A continuous flood
+                 * still hits the cap below and reaches server failover (#1944).
                  */
                 rejected++;
-                if (rejected >= 1024) {
+                if (rejected >= 4096) {
                     break;
-                }
-                if ((rejected % 32) == 0) {
-                    sleep(1);
                 }
                 continue;
             }

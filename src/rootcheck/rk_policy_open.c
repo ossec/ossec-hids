@@ -111,6 +111,17 @@ FILE *rk_fopen_policy(const char *file)
         errno = EINVAL;
         return (NULL);
     }
+#ifdef WIN32
+    /* Opening a UNC path or mapped drive authenticates the service
+     * account to that server.
+     */
+    if (os_win_network_path(file)) {
+        merror(WIN_NETPATH, ARGV0, file);
+        rk_fopen_policy_refused = 1;
+        errno = EACCES;
+        return (NULL);
+    }
+#endif
     return (fopen(file, "r"));
 }
 
