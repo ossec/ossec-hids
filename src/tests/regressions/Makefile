@@ -85,6 +85,11 @@ REGRESSION_BINS = \
 	win_network_path \
 	checksum_short_message \
 	issue_empty_ciphertext \
+	issue_bf_partial_block \
+	issue_aes_stale_cleartext \
+	issue_agent_recv_counter_store \
+	issue_remoted_nofile_agents \
+	issue_keys_same_second \
 	issue_win_execd_cmd_injection \
 	issue_win_timeout_server_blocked \
 	issue_logs_symlink_nofollow \
@@ -217,6 +222,14 @@ issue_ja2nxew1_reject_log: tests/regressions/issue_ja2nxew1_reject_log.c \
 		remoted/reject_log.c shared.a
 	$(CC) $(CFLAGS) -I./remoted -o $@ \
 		tests/regressions/issue_ja2nxew1_reject_log.c remoted/reject_log.c \
+		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
+
+# remoted must raise RLIMIT_NOFILE to fit one rids file per agent.
+issue_remoted_nofile_agents: tests/regressions/issue_remoted_nofile_agents.c \
+		remoted/nofile.c shared.a
+	$(CC) $(CFLAGS) -I./remoted -o $@ \
+		tests/regressions/issue_remoted_nofile_agents.c remoted/nofile.c \
 		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
@@ -1213,6 +1226,55 @@ issue_reflected_manager_msg: \
 	$(CC) $(CFLAGS) -o $@ tests/regressions/issue_reflected_manager_msg.c \
 		-lpthread
 
+# Same crypto objects again (Blowfish body that is not whole blocks -> 1405).
+issue_bf_partial_block: tests/regressions/issue_bf_partial_block.c os_crypto/shared/msgs.c
+	$(CC) $(CFLAGS) -c os_crypto/shared/msgs.c -o os_crypto/shared/msgs-bfpart.o
+	$(CC) $(CFLAGS) -Wno-implicit-fallthrough -I./os_crypto/blowfish -c os_crypto/blowfish/bf_op.c -o os_crypto/blowfish/bf_op-bfpart.o
+	$(CC) $(CFLAGS) -Wno-implicit-fallthrough -I./os_crypto/blowfish -c os_crypto/blowfish/bf_enc.c -o os_crypto/blowfish/bf_enc-bfpart.o
+	$(CC) $(CFLAGS) -Wno-implicit-fallthrough -I./os_crypto/blowfish -c os_crypto/blowfish/bf_skey.c -o os_crypto/blowfish/bf_skey-bfpart.o
+	$(CC) $(CFLAGS) -I./os_crypto/md5 -c os_crypto/md5/md5.c -o os_crypto/md5/md5-bfpart.o
+	$(CC) $(CFLAGS) -I./os_crypto/md5 -c os_crypto/md5/md5_op.c -o os_crypto/md5/md5_op-bfpart.o
+	$(CC) $(CFLAGS) -o $@ tests/regressions/issue_bf_partial_block.c \
+		os_crypto/shared/msgs-bfpart.o \
+		os_crypto/blowfish/bf_op-bfpart.o \
+		os_crypto/blowfish/bf_enc-bfpart.o \
+		os_crypto/blowfish/bf_skey-bfpart.o \
+		os_crypto/md5/md5-bfpart.o \
+		os_crypto/md5/md5_op-bfpart.o \
+		-lpthread
+
+# ReadSecMSG must parse only the bytes the AES decryption produced.
+# Stubs BF/AES/zlib in the test; only msgs.o is needed from crypto.
+issue_aes_stale_cleartext: \
+		tests/regressions/issue_aes_stale_cleartext.c \
+		os_crypto/shared/msgs.c
+	$(CC) $(CFLAGS) -c os_crypto/shared/msgs.c -o os_crypto/shared/msgs-aesstale.o
+	$(CC) $(CFLAGS) -o $@ tests/regressions/issue_aes_stale_cleartext.c \
+		os_crypto/shared/msgs-aesstale.o \
+		-lpthread
+
+# An agent stores every receive counter it accepts: it has no shutdown store.
+# The test includes msgs.c as the agent builds it and stubs BF/AES/zlib.
+issue_agent_recv_counter_store: \
+		tests/regressions/issue_agent_recv_counter_store.c \
+		os_crypto/shared/msgs.c
+	$(CC) $(CFLAGS) -DCLIENT -o $@ tests/regressions/issue_agent_recv_counter_store.c \
+		-lpthread
+
+# A key added in the second of the last read of client.keys is noticed.
+# KEYS_FILE is relative: the test works in a directory of its own.
+issue_keys_same_second: \
+		tests/regressions/issue_keys_same_second.c \
+		os_crypto/shared/keys.c shared.a os_crypto.a
+	$(CC) $(CFLAGS) -DKEYS_FILE=\"client.keys\" \
+		-c os_crypto/shared/keys.c -o os_crypto/shared/keys-kss.o
+	$(CC) $(CFLAGS) -DKEYS_FILE=\"client.keys\" -o $@ \
+		tests/regressions/issue_keys_same_second.c \
+		os_crypto/shared/keys-kss.o \
+		-Wl,--start-group shared.a os_regex.a os_crypto.a os_net.a os_xml.a \
+		os_zlib.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto -lz
+
 # SonicWall plugin decoder run with a regex_matching installed as the thread
 # match, the way a decode worker calls it (decoder_regex_substrings lives in
 # decoder-live.o; decoders_list-live.o and analysisd/config.c satisfy its links).
@@ -1588,6 +1650,14 @@ clean:
 		os_crypto/blowfish/bf_skey-empty.o \
 		os_crypto/md5/md5-empty.o \
 		os_crypto/md5/md5_op-empty.o \
+		os_crypto/shared/msgs-bfpart.o \
+		os_crypto/blowfish/bf_op-bfpart.o \
+		os_crypto/blowfish/bf_enc-bfpart.o \
+		os_crypto/blowfish/bf_skey-bfpart.o \
+		os_crypto/md5/md5-bfpart.o \
+		os_crypto/md5/md5_op-bfpart.o \
+		os_crypto/shared/msgs-aesstale.o \
+		os_crypto/shared/keys-kss.o \
 		analysisd/decoders/plugins/ossecalert_decoder-ht.o \
 		analysisd/dodiff-ht.o \
 		analysisd/eventinfo-ht.o \

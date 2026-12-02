@@ -45,6 +45,11 @@
 #   - getalert_empty_filename          GetAlertData empty syscheck path
 #   - checksum_short_message           CheckSum rejects sub-digest lengths
 #   - issue_empty_ciphertext           ReadSecMSG rejects empty/oversized body
+#   - issue_bf_partial_block           ReadSecMSG rejects Blowfish body of partial blocks
+#   - issue_aes_stale_cleartext        ReadSecMSG parses only AES decrypted length
+#   - issue_agent_recv_counter_store   agent persists receive counter on every accepted msg
+#   - issue_remoted_nofile_agents      remoted raises RLIMIT_NOFILE for MAX_AGENTS rids
+#   - issue_keys_same_second           OS_CheckUpdateKeys notices same-second key append
 #   - issue_win_execd_cmd_injection    WinExecd AR args safe for cmd.exe
 #   - issue_win_timeout_server_blocked Windows agent lifts timed AR while the server is silent
 #   - issue_logs_symlink_nofollow      open_log_append refuses log symlinks

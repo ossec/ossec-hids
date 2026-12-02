@@ -153,6 +153,8 @@ void OS_ReadKeys(keystore *keys)
         ErrorExit(NO_CLIENT_KEYS, __local_name);
 
     }
+    keys->file_read = time(NULL);
+
     fp = fopen(KEYS_FILE, "r");
     if (!fp) {
         /* We can leave from here */
@@ -352,6 +354,15 @@ int OS_CheckUpdateKeys(const keystore *keys)
     if (keys->file_change !=  File_DateofChange(KEYS_FILE)) {
         return (1);
     }
+
+    /* The date has a resolution of one second: a key that is added later in
+     * the second of the read leaves it as it is. A file that was read before
+     * the second of its date was over is read once more afterwards.
+     */
+    if (keys->file_change >= keys->file_read &&
+            time(NULL) > keys->file_change) {
+        return (1);
+    }
     return (0);
 }
 
@@ -368,7 +379,7 @@ int OS_UpdateKeys(keystore *keys)
         crypt_method crypto_method;
     } *saved = NULL;
 
-    if (keys->file_change == File_DateofChange(KEYS_FILE)) {
+    if (!OS_CheckUpdateKeys(keys)) {
         return (0);
     }
 

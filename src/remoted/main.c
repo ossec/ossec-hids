@@ -227,6 +227,9 @@ int main(int argc, char **argv)
         i++;
     }
 
+    /* Room for the agents' counter files, also before dropping UID */
+    remoted_raise_nofile();
+
     if (Privsep_SetUser(uid) < 0) {
         ErrorExit(SETUID_ERROR, ARGV0, user, errno, strerror(errno));
     }

@@ -35,6 +35,7 @@ static time_t _stime;
 static char *_msg[MAX_AGENTS + 1];
 static char *_keep_alive[MAX_AGENTS + 1];
 static int _changed[MAX_AGENTS + 1];
+static time_t _ack_time[MAX_AGENTS + 1];
 static int modified_agentid;
 
 /* pthread mutex variables */
@@ -49,10 +50,19 @@ static pthread_cond_t awake_mutex;
 void save_controlmsg(unsigned int agentid, char *r_msg)
 {
     char msg_ack[OS_FLSIZE + 1];
+    time_t now = time(0);
 
-    /* Reply to the agent */
-    snprintf(msg_ack, OS_FLSIZE, "%s%s", CONTROL_HEADER, HC_ACK);
-    send_msg(remoted_secure_listener, agentid, msg_ack);
+    /* Reply to the agent, at most once a second. The agent chooses where
+     * the ack goes (the address it sent from), and acks that cannot be
+     * delivered stay in the socket send buffer, which all agents share,
+     * for seconds. Agents send a control message every notify_time and
+     * repeat a startup message that gets no reply.
+     */
+    if (_ack_time[agentid] != now) {
+        _ack_time[agentid] = now;
+        snprintf(msg_ack, OS_FLSIZE, "%s%s", CONTROL_HEADER, HC_ACK);
+        send_msg(remoted_secure_listener, agentid, msg_ack);
+    }
 
     /* Check if there is a keep alive already for this agent */
     if (_keep_alive[agentid] && _msg[agentid] &&
@@ -599,6 +609,7 @@ void manager_reset_agents(void)
             _msg[i] = NULL;
         }
         _changed[i] = 0;
+        _ack_time[i] = 0;
     }
     modified_agentid = -1;
 
@@ -628,6 +639,7 @@ void manager_init(int isUpdate)
         _keep_alive[i] = NULL;
         _msg[i] = NULL;
         _changed[i] = 0;
+        _ack_time[i] = 0;
     }
 
     /* Initialize mutexes */

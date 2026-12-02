@@ -38,6 +38,11 @@ int RemotedConfig(const char *cfgfile, remoted *cfg);
 /* Bind listener sockets before privilege drop (main thread only) */
 int remoted_bind_listener(int position);
 
+/* Raise RLIMIT_NOFILE to cover one queue/rids file per agent plus
+ * REMOTED_NOFILE_RESERVE (main thread only, before privilege drop)
+ */
+void remoted_raise_nofile(void);
+
 /* Handle Remote connections (sockets must already be bound) */
 void HandleRemote(int position);
 
@@ -108,6 +113,13 @@ int syslog_tcp_drain_complete_lines(char *storage_buffer, size_t *sb_used,
                                     int (*send_fn)(const char *msg, void *ctx),
                                     void *ctx);
 
+/* Skip the rest of a TCP syslog line that overflowed storage_buffer. While
+ * *skip_to_nl is set, everything up to and including the first newline is
+ * discarded; the flag is cleared once that newline was seen.
+ */
+void syslog_tcp_skip_to_newline(char *storage_buffer, size_t *sb_used,
+                                int *skip_to_nl);
+
 /* Rate limit logging of input rejected before authentication.
  * Returns 1 if the caller should log the rejection, 0 if it was only counted.
  * Uses remoted_self: call from the listener thread only.
@@ -129,6 +141,8 @@ extern volatile sig_atomic_t remoted_force_exit;
 #define REMOTED_SHUTDOWN_POOL_TIMEOUT 60
 #define REMOTED_REJECT_LOG_INTERVAL 60
 #define REMOTED_REJECT_LOG_BURST 20
+/* Open files left for everything but the agents' queue/rids counters */
+#define REMOTED_NOFILE_RESERVE 1024
 
 void remoted_request_shutdown(int sig);
 void remoted_close_listeners(void);
