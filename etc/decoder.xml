@@ -199,7 +199,7 @@
 <decoder name="ssh-invfailed">
   <parent>sshd</parent>
   <prematch_pcre2>^Failed \S+ for invalid user|^Failed \S+ for illegal user</prematch_pcre2>
-  <pcre2 offset="after_prematch">^ (.+) from (\S+) port \d+(?: ssh\d)?(?:: [\w-]+ [\w:+/]+)?$</pcre2>
+  <pcre2 offset="after_prematch">^ (.+) from (\S+) port \d+(?: ssh\d)?(?:: [\w-]+ [\w:+/]+)?(?: \[preauth\])?$</pcre2>
   <order>user, srcip</order>
 </decoder>
 
@@ -2946,9 +2946,9 @@ Author and (c): Michael Starks, 2014 -->
 <!-- HT502: [00:0B:82:14:5B:94] Transport error (-1) for transaction 2677 -->
 
 <decoder name="grandstream-ata">
- <prematch_pcre2>^HT286: \[\w\w:\w\w:\w\w:\w\w:\w\w:\w\w\].+ |</prematch_pcre2>
- <prematch_pcre2>^HT502: \[\w\w:\w\w:\w\w:\w\w:\w\w:\w\w\].+ |</prematch_pcre2>
- <prematch_pcre2>^HT503: \[\w\w:\w\w:\w\w:\w\w:\w\w:\w\w\].+ </prematch_pcre2>
+ <prematch_pcre2>^HT286: \[\w\w:\w\w:\w\w:\w\w:\w\w:\w\w\][^ ]*(?: \[[^ \]]+\])? |</prematch_pcre2>
+ <prematch_pcre2>^HT502: \[\w\w:\w\w:\w\w:\w\w:\w\w:\w\w\][^ ]*(?: \[[^ \]]+\])? |</prematch_pcre2>
+ <prematch_pcre2>^HT503: \[\w\w:\w\w:\w\w:\w\w:\w\w:\w\w\][^ ]*(?: \[[^ \]]+\])? </prematch_pcre2>
 </decoder>
 
 <decoder name="grandstream-registration">

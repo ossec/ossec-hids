@@ -367,9 +367,11 @@ static int analysisd_push_decoded(Eventinfo *lf)
 }
 
 /* Reserve a slot in lf's target rule-matching shard before running a stateful
- * decoder (syscheck, rootcheck, hostinfo). If the shard queue is full, drops
- * lf undecoded so the decoder never records an alertable state change that
- * would then be dropped before rule matching (ANT-2026-9Z0G77ZT).
+ * decoder (syscheck, rootcheck, hostinfo). OS_CleanMSG_ex() always populates
+ * lf->location and none of these three decoders mutate it, so the shard
+ * selected here is identical to the post-decode shard. If the shard queue is
+ * full, drops lf undecoded so the decoder never records an alertable state
+ * change that would then be dropped before rule matching (ANT-2026-9Z0G77ZT).
  */
 static os_queue *analysisd_reserve_shard(Eventinfo *lf)
 {

@@ -283,14 +283,20 @@ static void rk_extract_hashes(Eventinfo *lf)
 }
 
 /* Index the entries of the database, as far as RK_DB_MAX_SIZE goes.
+ * If a non-oversized database ends with an unterminated trailing record (for
+ * example after a partial write), truncate that incomplete tail so the next
+ * append starts on a clean newline boundary.
  * Returns 0 on error.
  */
-static int RK_BuildIndex(FILE *fp, int agent_id)
+static int RK_BuildIndex(FILE *fp, int agent_id, off_t file_size)
 {
     char rk_buf[OS_MAXSTR + OS_SIZE_128];
     char *tmpstr;
     long line_pos;
+    long end_pos;
+    off_t valid_end = 0;
     int partial = 0;
+    int saw_incomplete = 0;
 
     if (rk_agent_index[agent_id]) {
         OSHash_Free(rk_agent_index[agent_id]);
@@ -310,8 +316,20 @@ static int RK_BuildIndex(FILE *fp, int agent_id)
             fgets(rk_buf, sizeof(rk_buf), fp) != NULL) {
         /* An entry is one whole line: skip what does not fit the buffer */
         tmpstr = strchr(rk_buf, '\n');
-        if (partial || !tmpstr) {
-            partial = (tmpstr == NULL);
+        if (!tmpstr) {
+            partial = 1;
+            saw_incomplete = 1;
+            continue;
+        }
+
+        end_pos = ftell(fp);
+        if (end_pos >= 0) {
+            valid_end = (off_t)end_pos;
+        }
+        saw_incomplete = 0;
+
+        if (partial) {
+            partial = 0;
             continue;
         }
 
@@ -332,6 +350,12 @@ static int RK_BuildIndex(FILE *fp, int agent_id)
             /* Going past time: !1183431603!1183431603  (last, first seen) */
             OSHash_Add(rk_agent_index[agent_id], rk_buf + 23,
                        (void *)(intptr_t)(line_pos + 1));
+        }
+    }
+
+    if (saw_incomplete && feof(fp) && file_size <= RK_DB_MAX_SIZE) {
+        if (fflush(fp) == 0 && ftruncate(fileno(fp), valid_end) == 0) {
+            fseek(fp, 0, SEEK_END);
         }
     }
 
@@ -359,7 +383,11 @@ static int DecodeRootcheck_with_fp(Eventinfo *lf, FILE *fp, int agent_id)
      * (rootcheck_control -u empties it)
      */
     if (!rk_agent_index[agent_id] || db.st_size != rk_agent_size[agent_id]) {
-        if (!RK_BuildIndex(fp, agent_id)) {
+        if (!RK_BuildIndex(fp, agent_id, db.st_size)) {
+            return (0);
+        }
+        if (fstat(fileno(fp), &db) == -1) {
+            merror("%s: Error handling rootcheck database (fstat2).", ARGV0);
             return (0);
         }
         rk_agent_size[agent_id] = db.st_size;

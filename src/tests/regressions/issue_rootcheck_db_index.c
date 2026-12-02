@@ -50,6 +50,10 @@ int DecodeRootcheck(Eventinfo *lf);
 #define DB3 "queue/rootcheck/" AGENT3
 #define AGENT4 "(web04) 10.0.0.4->rootcheck"
 #define DB4 "queue/rootcheck/" AGENT4
+#define AGENT5 "(web05) 10.0.0.5->rootcheck"
+#define DB5 "queue/rootcheck/" AGENT5
+#define AGENT6 "(web06) 10.0.0.6->rootcheck"
+#define DB6 "queue/rootcheck/" AGENT6
 
 static int failures;
 
@@ -284,11 +288,12 @@ static void test_emptied_after_read(void)
 }
 
 /* A database that an earlier analysisd let grow beyond the limit: what lies
- * beyond it is not read.
+ * beyond it is not read. Uses a fresh agent (AGENT5) to exercise cold-start
+ * indexing on the agent's first event.
  */
 static void test_oversized_database(void)
 {
-    FILE *fp = fopen(DB4, "w");
+    FILE *fp = fopen(DB5, "w");
     long long before, after;
     long size;
     int i;
@@ -304,22 +309,50 @@ static void test_oversized_database(void)
     }
     fprintf(fp, "!1600000000!1500000000 Ending rootcheck scan.\n");
     fclose(fp);
-    size = file_size(DB4);
+    size = file_size(DB5);
 
     before = bytes_read();
-    CHECK(decode(AGENT4, "Starting rootcheck scan.", 1700006700) == RK_KNOWN,
+    CHECK(decode(AGENT5, "Starting rootcheck scan.", 1700006700) == RK_KNOWN,
           "oversized database: entry below the limit is known");
     after = bytes_read();
-    CHECK(decode(AGENT4, "Ending rootcheck scan.", 1700006700) == RK_NEW &&
-          decode(AGENT4, "Ending rootcheck scan.", 1700006701) == RK_NEW,
+    CHECK(decode(AGENT5, "Ending rootcheck scan.", 1700006700) == RK_NEW &&
+          decode(AGENT5, "Ending rootcheck scan.", 1700006701) == RK_NEW,
           "oversized database: entry beyond the limit is reported as new");
-    CHECK(file_size(DB4) == size, "oversized database does not grow");
+    CHECK(file_size(DB5) == size, "oversized database does not grow");
     if (before >= 0 && after >= 0) {
         printf("  info: database %ld bytes, indexing it read %lld bytes\n",
                size, after - before);
         CHECK(after - before < 2 * RK_DB_MAX_SIZE,
               "oversized database is indexed up to the limit only");
     }
+}
+
+/* A database ending with an unterminated partial record (e.g. crash mid-write)
+ * must truncate the incomplete tail so subsequent appends stay well-formed
+ * across index rebuilds.
+ */
+static void test_incomplete_tail_recovery(void)
+{
+    const char *kept = "Starting rootcheck scan.";
+    const char *added = "Ending rootcheck scan.";
+    FILE *fp = fopen(DB6, "w");
+
+    if (!fp) {
+        CHECK(0, "write incomplete-tail database");
+        return;
+    }
+    fprintf(fp, "!1600000000!1500000000 %s\n", kept);
+    fprintf(fp, "!1600000000!1500000000 partial-without-newline");
+    fclose(fp);
+
+    CHECK(decode(AGENT6, added, 1700006800) == RK_NEW,
+          "incomplete tail: new entry appended cleanly");
+    CHECK(count_line(DB6, "!1700006800!1700006800 Ending rootcheck scan.") == 1,
+          "incomplete tail: appended entry starts on its own line");
+    CHECK(decode(AGENT6, kept, 1700006801) == RK_KNOWN,
+          "incomplete tail: earlier complete entry remains known");
+    CHECK(decode(AGENT6, added, 1700006802) == RK_KNOWN,
+          "incomplete tail: appended entry is known");
 }
 
 /* A database written by an earlier analysisd, read at the agent's first event */
@@ -397,6 +430,7 @@ int main(void)
     test_emptied_small_database();
     test_emptied_after_read();
     test_oversized_database();
+    test_incomplete_tail_recovery();
     test_existing_database();
 
     if (chdir("/") == 0) {
