@@ -130,11 +130,12 @@ int send_msg(remoted_listener *listener, unsigned int agentid, const char *msg)
     * we have identified the working interface in secure.c. (dgs - 2/26/18)
     */
 
-    /* Never wait for room in the socket send buffer (MSG_DONTWAIT): we hold
-     * sendmsg_mutex, which the receive loop in secure.c takes for every
-     * datagram, and datagrams queued for a peer that does not answer ARP
-     * keep the buffer full for seconds. A message that does not fit is
-     * dropped, like any other lost UDP datagram.
+    /* Never wait for room in the socket send buffer (MSG_DONTWAIT, backed by
+     * O_NONBLOCK set in remoted_bind_listener() for platforms such as HP-UX
+     * where MSG_DONTWAIT is 0): we hold sendmsg_mutex, which the receive loop
+     * in secure.c takes for every datagram, and datagrams queued for a peer
+     * that does not answer ARP keep the buffer full for seconds. A message
+     * that does not fit is dropped, like any other lost UDP datagram.
      */
 
     if (listener->sock == 0) {

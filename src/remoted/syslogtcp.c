@@ -242,8 +242,12 @@ void HandleSyslogTCP()
     int tcp_read_timeout;
 
     {
-        int worker_pool = getDefine_Int("remoted", "syslog_tcp_worker_pool", 1, 64);
-        int max_tasks = getDefine_Int("remoted", "syslog_tcp_max_tasks", 1, 1024);
+        int worker_pool = getDefine_Int("remoted", "syslog_tcp_worker_pool",
+                                        REMOTED_SYSLOG_TCP_WORKERS_MIN,
+                                        REMOTED_SYSLOG_TCP_WORKERS_MAX);
+        int max_tasks = getDefine_Int("remoted", "syslog_tcp_max_tasks",
+                                      REMOTED_SYSLOG_TCP_TASKS_MIN,
+                                      REMOTED_SYSLOG_TCP_TASKS_MAX);
 
         remoted_self->syslog_tcp_pool =
             thread_pool_create_limited(worker_pool, max_tasks);

@@ -14,6 +14,8 @@
 #define ARGV0 "ossec-remoted"
 #endif
 
+#include <sys/resource.h>
+
 #include "config/remote-config.h"
 #include "sec.h"
 #include "thread_pool.h"
@@ -38,9 +40,11 @@ int RemotedConfig(const char *cfgfile, remoted *cfg);
 /* Bind listener sockets before privilege drop (main thread only) */
 int remoted_bind_listener(int position);
 
-/* Raise RLIMIT_NOFILE to cover one queue/rids file per agent plus
+/* Compute and raise RLIMIT_NOFILE to cover one queue/rids file per agent,
+ * every configured syslog TCP listener's client pool, plus
  * REMOTED_NOFILE_RESERVE (main thread only, before privilege drop)
  */
+rlim_t remoted_nofile_needed(void);
 void remoted_raise_nofile(void);
 
 /* Handle Remote connections (sockets must already be bound) */
@@ -141,8 +145,12 @@ extern volatile sig_atomic_t remoted_force_exit;
 #define REMOTED_SHUTDOWN_POOL_TIMEOUT 60
 #define REMOTED_REJECT_LOG_INTERVAL 60
 #define REMOTED_REJECT_LOG_BURST 20
-/* Open files left for everything but the agents' queue/rids counters */
+/* Open files left for everything except agent counters and syslog TCP pools */
 #define REMOTED_NOFILE_RESERVE 1024
+#define REMOTED_SYSLOG_TCP_WORKERS_MIN 1
+#define REMOTED_SYSLOG_TCP_WORKERS_MAX 64
+#define REMOTED_SYSLOG_TCP_TASKS_MIN 1
+#define REMOTED_SYSLOG_TCP_TASKS_MAX 1024
 
 void remoted_request_shutdown(int sig);
 void remoted_close_listeners(void);
