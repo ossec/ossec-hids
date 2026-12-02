@@ -45,6 +45,7 @@ static int failures;
 static int passes;
 static int timeout_runs;
 static time_t last_timeout_run;
+static int flood_mode;
 
 static void expect(int cond, const char *msg)
 {
@@ -81,7 +82,9 @@ void w_clean_filename_ex(__attribute__((unused)) char *name,
 {
 }
 
-/* The server is blocked: nothing arrives before the timeout */
+/* The server is blocked: nothing arrives before the timeout, or in
+ * flood_mode invalid datagrams keep the socket continuously readable.
+ */
 int select(__attribute__((unused)) int nfds,
            __attribute__((unused)) fd_set *readfds,
            __attribute__((unused)) fd_set *writefds,
@@ -89,14 +92,18 @@ int select(__attribute__((unused)) int nfds,
            __attribute__((unused)) struct timeval *timeout)
 {
     quiet_pass();
-    return (0);
+    return (flood_mode ? 1 : 0);
 }
 
 ssize_t recv(__attribute__((unused)) int fd,
-             __attribute__((unused)) void *buf,
-             __attribute__((unused)) size_t n,
+             void *buf,
+             size_t n,
              __attribute__((unused)) int flags)
 {
+    if (flood_mode && buf && n > 0) {
+        ((char *)buf)[0] = 'x';
+        return (1);
+    }
     return (-1);
 }
 
@@ -154,8 +161,12 @@ void debug1(__attribute__((unused)) const char *msg, ...)
 /* Let the receiver make PASSES passes without a message from the server */
 static void run_receiver(int sock, int execdq)
 {
+    static char *test_rips[] = { "192.0.2.1", NULL };
+
     test_agent.sock = sock;
     test_agent.execdq = execdq;
+    test_agent.rip = test_rips;
+    test_agent.rip_id = 0;
     agt = &test_agent;
 
     passes = 0;
@@ -189,6 +200,13 @@ int main(void)
     printf("active response disabled:\n");
     run_receiver(3, -1);
     expect(timeout_runs == 0, "timeout list (never created) left alone");
+
+    printf("continuous invalid UDP flood (socket always readable):\n");
+    flood_mode = 1;
+    run_receiver(3, 0);
+    flood_mode = 0;
+    expect(timeout_runs >= PASSES,
+           "bounded rejection batch lets timeout list run under junk flood");
 
     if (failures) {
         printf("FAILED: %d check(s)\n", failures);
