@@ -24,6 +24,7 @@ os_queue *os_queue_init(size_t size)
     os_malloc(size * sizeof(void *), queue->data);
     queue->size = size;
     queue->elements = 0;
+    queue->reserved = 0;
     queue->shutdown = 0;
     os_mutex_init(&queue->mutex, NULL);
     os_cond_init(&queue->available, NULL);
@@ -60,7 +61,7 @@ void os_queue_shutdown(os_queue *queue)
 /* Unlocked helpers — callers must hold queue->mutex. */
 static int os_queue_full(const os_queue *queue)
 {
-    return (queue->begin + 1) % queue->size == queue->end;
+    return (size_t)queue->elements + (size_t)queue->reserved + 1 >= queue->size;
 }
 
 static int os_queue_empty(const os_queue *queue)
@@ -192,6 +193,69 @@ int os_queue_push_ex_timedwait(os_queue *queue, void *data, const struct timespe
     os_mutex_unlock(&queue->mutex);
 
     return result;
+}
+
+int os_queue_reserve(os_queue *queue, const struct timespec *abstime)
+{
+    if (!queue) {
+        return -1;
+    }
+
+    os_mutex_lock(&queue->mutex);
+
+    if (abstime) {
+        while (!queue->shutdown && os_queue_full(queue)) {
+            if (pthread_cond_timedwait(&queue->available_not_empty,
+                                       &queue->mutex, abstime) != 0) {
+                os_mutex_unlock(&queue->mutex);
+                return -1;
+            }
+        }
+    }
+
+    if (queue->shutdown || os_queue_full(queue)) {
+        os_mutex_unlock(&queue->mutex);
+        return -1;
+    }
+
+    queue->reserved++;
+    os_mutex_unlock(&queue->mutex);
+    return 0;
+}
+
+int os_queue_push_ex_reserved(os_queue *queue, void *data)
+{
+    if (!queue) {
+        return -1;
+    }
+
+    os_mutex_lock(&queue->mutex);
+
+    if (queue->reserved == 0) {
+        os_mutex_unlock(&queue->mutex);
+        return -1;
+    }
+
+    queue->reserved--;
+
+    if (!data) {
+        os_cond_signal(&queue->available_not_empty);
+        os_mutex_unlock(&queue->mutex);
+        return 0;
+    }
+
+    if (queue->shutdown) {
+        os_cond_signal(&queue->available_not_empty);
+        os_mutex_unlock(&queue->mutex);
+        return -1;
+    }
+
+    queue->data[queue->begin] = data;
+    queue->begin = (queue->begin + 1) % queue->size;
+    queue->elements++;
+    os_cond_signal(&queue->available);
+    os_mutex_unlock(&queue->mutex);
+    return 0;
 }
 
 void *os_queue_pop_ex(os_queue *queue)

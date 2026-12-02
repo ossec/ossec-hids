@@ -21,6 +21,7 @@ typedef struct os_queue {
     size_t end;
     size_t size;
     unsigned int elements;
+    unsigned int reserved;
     int shutdown;
     pthread_mutex_t mutex;
     pthread_cond_t available;
@@ -38,6 +39,11 @@ int os_queue_push_ex(os_queue *queue, void *data);
 int os_queue_push_ex_block(os_queue *queue, void *data);
 /* Timed wait for space; returns -1 on timeout, shutdown, NULL data, or push failure. */
 int os_queue_push_ex_timedwait(os_queue *queue, void *data, const struct timespec *abstime);
+/* Reserve a slot before stateful work (abstime NULL: non-blocking).
+ * Pair with os_queue_push_ex_reserved() (data != NULL to enqueue, NULL to release).
+ */
+int os_queue_reserve(os_queue *queue, const struct timespec *abstime);
+int os_queue_push_ex_reserved(os_queue *queue, void *data);
 
 void *os_queue_pop_ex(os_queue *queue);
 void *os_queue_pop_ex_timedwait(os_queue *queue, const struct timespec *abstime);

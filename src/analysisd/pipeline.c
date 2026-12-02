@@ -223,6 +223,20 @@ static int analysisd_queue_push_wait(os_queue *queue, void *data, int wait_ms)
     return os_queue_push_ex_timedwait(queue, data, &ts);
 }
 
+static int analysisd_queue_reserve_wait(os_queue *queue, int wait_ms)
+{
+    struct timespec ts;
+
+    if (!queue) {
+        return -1;
+    }
+    if (wait_ms <= 0) {
+        return os_queue_reserve(queue, NULL);
+    }
+    analysisd_abs_timeout_ms(&ts, wait_ms);
+    return os_queue_reserve(queue, &ts);
+}
+
 static void analysisd_writer_sync_alert(Eventinfo *lf)
 {
     /* Prefer ticketed IDs; never ftell(_aflog) here — that races log rollover. */
@@ -350,6 +364,39 @@ static int analysisd_push_decoded(Eventinfo *lf)
     }
 
     return 0;
+}
+
+/* Reserve a slot in lf's target rule-matching shard before running a stateful
+ * decoder (syscheck, rootcheck, hostinfo). If the shard queue is full, drops
+ * lf undecoded so the decoder never records an alertable state change that
+ * would then be dropped before rule matching (ANT-2026-9Z0G77ZT).
+ */
+static os_queue *analysisd_reserve_shard(Eventinfo *lf)
+{
+    unsigned int shard;
+    int wait_ms;
+    os_queue *q;
+
+    if (!lf || !decode_queue_event_output || process_event_thread_count <= 0) {
+        analysisd_finish_event(lf);
+        return NULL;
+    }
+
+    shard = analysisd_shard_id(lf, (unsigned int)process_event_thread_count);
+    q = decode_queue_event_output[shard];
+    wait_ms = analysisd_shard_typed_wait_ms(process_event_thread_count,
+                                            cfg_shard_push_wait_ms);
+    if (analysisd_queue_reserve_wait(q, wait_ms) != 0) {
+        analysisd_finish_event(lf);
+        if (!atomic_load(&analysisd_shutting_down)) {
+            analysisd_inc_shard_dropped();
+            analysisd_inc_dropped_events();
+            analysisd_warn_dropped("decode->shard");
+        }
+        return NULL;
+    }
+
+    return q;
 }
 
 int analysisd_enqueue_alert(Eventinfo *lf)
@@ -827,13 +874,24 @@ static void *analysisd_decode_syscheck_thread(void *arg)
 
         free(msg);
 
-        lf = analysisd_decode_event(lf, SYSCHECK_MQ, NULL);
-        if (!lf) {
-            continue;
-        }
+        {
+            os_queue *shard_queue = analysisd_reserve_shard(lf);
+            if (!shard_queue) {
+                continue;
+            }
 
-        analysisd_inc_syscheck_decoded_events();
-        analysisd_push_decoded(lf);
+            lf = analysisd_decode_event(lf, SYSCHECK_MQ, NULL);
+            if (!lf) {
+                (void)os_queue_push_ex_reserved(shard_queue, NULL);
+                continue;
+            }
+
+            analysisd_inc_syscheck_decoded_events();
+            analysisd_stamp_queue_in(lf);
+            if (os_queue_push_ex_reserved(shard_queue, lf) != 0) {
+                analysisd_finish_event(lf);
+            }
+        }
     }
 
     return NULL;
@@ -867,13 +925,24 @@ static void *analysisd_decode_rootcheck_thread(void *arg)
 
         free(msg);
 
-        lf = analysisd_decode_event(lf, ROOTCHECK_MQ, NULL);
-        if (!lf) {
-            continue;
-        }
+        {
+            os_queue *shard_queue = analysisd_reserve_shard(lf);
+            if (!shard_queue) {
+                continue;
+            }
 
-        analysisd_inc_rootcheck_decoded_events();
-        analysisd_push_decoded(lf);
+            lf = analysisd_decode_event(lf, ROOTCHECK_MQ, NULL);
+            if (!lf) {
+                (void)os_queue_push_ex_reserved(shard_queue, NULL);
+                continue;
+            }
+
+            analysisd_inc_rootcheck_decoded_events();
+            analysisd_stamp_queue_in(lf);
+            if (os_queue_push_ex_reserved(shard_queue, lf) != 0) {
+                analysisd_finish_event(lf);
+            }
+        }
     }
 
     return NULL;
@@ -907,13 +976,24 @@ static void *analysisd_decode_hostinfo_thread(void *arg)
 
         free(msg);
 
-        lf = analysisd_decode_event(lf, HOSTINFO_MQ, NULL);
-        if (!lf) {
-            continue;
-        }
+        {
+            os_queue *shard_queue = analysisd_reserve_shard(lf);
+            if (!shard_queue) {
+                continue;
+            }
 
-        analysisd_inc_hostinfo_decoded_events();
-        analysisd_push_decoded(lf);
+            lf = analysisd_decode_event(lf, HOSTINFO_MQ, NULL);
+            if (!lf) {
+                (void)os_queue_push_ex_reserved(shard_queue, NULL);
+                continue;
+            }
+
+            analysisd_inc_hostinfo_decoded_events();
+            analysisd_stamp_queue_in(lf);
+            if (os_queue_push_ex_reserved(shard_queue, lf) != 0) {
+                analysisd_finish_event(lf);
+            }
+        }
     }
 
     return NULL;

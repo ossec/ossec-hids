@@ -33,12 +33,14 @@ int OS_CleanMSG_ex(char *msg, Eventinfo *lf, time_t recv_time, int update_time_g
     char *pieces;
     struct tm tm_buf;
     struct tm *p;
+    char mq_prefix;
 
     /* The message is formatted in the following way:
      * id:location:message.
      */
 
-    /* Ignore the id of the message in here */
+    /* The id is the queue the message is for */
+    mq_prefix = *msg;
     msg += 2;
 
     /* Set pieces as the message */
@@ -86,8 +88,10 @@ int OS_CleanMSG_ex(char *msg, Eventinfo *lf, time_t recv_time, int update_time_g
 
     /* CVE-2020-8445: strip C0/DEL from the log body. Syscheck locations keep
      * '\n'/'\\t' so report_changes (and ACL) framing survives DecodeSyscheck
-     * (#2359). */
-    remove_control_characters_ex(pieces, OS_IsSyscheckLocation(lf->location));
+     * (#2359). Only DecodeSyscheck needs them: the sender chooses the
+     * location, so a "syscheck" one on any other queue keeps nothing. */
+    remove_control_characters_ex(pieces, mq_prefix == SYSCHECK_MQ &&
+                                 OS_IsSyscheckLocation(lf->location));
 
     /* Get the log length */
     loglen = strlen(pieces) + 1;
@@ -551,6 +555,13 @@ int OS_CleanMSG_ex(char *msg, Eventinfo *lf, time_t recv_time, int update_time_g
         while (*lf->log == ' ') {
             lf->log++;
         }
+    }
+
+    /* A syscheck message keeps its newlines, but the hostname is written to
+     * the header of the alert record: never let it split that line.
+     */
+    if (lf->hostname) {
+        remove_control_characters(lf->hostname);
     }
 
     /* Every message must be in the format

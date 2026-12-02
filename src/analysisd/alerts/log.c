@@ -52,6 +52,38 @@ static const char CustomAlertTokenName[CUSTOM_ALERT_TOKEN_LAST][15] = {
     { "$RULEGROUP" },
 };
 
+/* Write the event text of an alert record, line by line.
+ * GetAlertData() ends a record at the first empty line, and the text may
+ * have several lines (syscheck report_changes keeps its newlines): an
+ * empty line inside it is written as " ", so that what follows stays in
+ * this record and is not read as the next alert (ANT-2026-8HZWLW94).
+ */
+static void log_event_text(FILE *fp, const char *text)
+{
+    size_t len;
+
+    if (!text) {
+        text = "";
+    }
+
+    while (1) {
+        len = strcspn(text, "\n");
+        if (len == 0) {
+            fputc(' ', fp);
+        } else {
+            fwrite(text, 1, len, fp);
+        }
+        fputc('\n', fp);
+
+        /* A newline at the end of the text only ends its last line */
+        text += len;
+        if (text[0] == '\0' || text[1] == '\0') {
+            break;
+        }
+        text++;
+    }
+}
+
 /* Store the events in a file
  * The string must be null terminated and contain
  * any necessary new lines, tabs, etc.
@@ -89,7 +121,7 @@ void OS_LogOutput(Eventinfo *lf)
     printf(
         "** Alert %ld.%ld:%s - %s\n"
         "%d %s %02d %s %s%s%s\nRule: %d (level %d) -> '%s'"
-        "%s%s%s%s%s%s%s%s%s%s%s%s%s%s\n%s\n",
+        "%s%s%s%s%s%s%s%s%s%s%s%s%s%s\n",
         (long int)lf->time,
         lf->alert_id ? lf->alert_id : __crt_ftell,
         lf->generated_rule->alert_opts & DO_MAILALERT ? " mail " : "",
@@ -138,9 +170,9 @@ void OS_LogOutput(Eventinfo *lf)
         lf->dstport == NULL ? "" : lf->dstport,
 
         lf->dstuser == NULL ? "" : "\nUser: ",
-        lf->dstuser == NULL ? "" : lf->dstuser,
+        lf->dstuser == NULL ? "" : lf->dstuser);
 
-        (lf->full_log && lf->full_log[0]) ? lf->full_log : " ");
+    log_event_text(stdout, lf->full_log);
 
     /* Print the last events if present */
     {
@@ -157,7 +189,7 @@ void OS_LogOutput(Eventinfo *lf)
 
         if (lasts) {
             while (*lasts) {
-                printf("%s\n", ((*lasts)[0]) ? *lasts : " ");
+                log_event_text(stdout, *lasts);
                 lasts++;
             }
         }
@@ -186,7 +218,7 @@ void OS_Log(Eventinfo *lf)
         fprintf(_aflog,
                 "** Alert %ld.%ld:%s - %s\n"
                 "%d %s %02d %s %s%s%s\nRule: %d (level %d) -> '%s'"
-                "%s%s%s%s%s%s%s%s%s%s%s%s%s%s\n%s\n",
+                "%s%s%s%s%s%s%s%s%s%s%s%s%s%s\n",
                 (long int)lf->time,
                 alert_id,
                 lf->generated_rule->alert_opts & DO_MAILALERT ? " mail " : "",
@@ -234,17 +266,16 @@ void OS_Log(Eventinfo *lf)
                 lf->dstport == NULL ? "" : lf->dstport,
 
                 lf->dstuser == NULL ? "" : "\nUser: ",
-                lf->dstuser == NULL ? "" : lf->dstuser,
+                lf->dstuser == NULL ? "" : lf->dstuser);
 
-                /* Never emit an empty line inside a record: GetAlertData
-                 * treats a blank line as end-of-alert (ANT-2026-KTGCYZ58). */
-                (lf->full_log && lf->full_log[0]) ? lf->full_log : " ");
+        /* Never emit an empty line inside a record: GetAlertData
+         * treats a blank line as end-of-alert (ANT-2026-8HZWLW94). */
+        log_event_text(_aflog, lf->full_log);
 
         /* Print the last events if present */
         if (lasts) {
             while (*lasts) {
-                fprintf(_aflog, "%s\n",
-                        ((*lasts)[0]) ? *lasts : " ");
+                log_event_text(_aflog, *lasts);
                 lasts++;
             }
         }
@@ -259,113 +290,67 @@ void OS_Log(Eventinfo *lf)
 
 void OS_CustomLog(const Eventinfo *lf, const char *format)
 {
-    char *log;
-    char *tmp_log;
-    char tmp_buffer[1024];
-    long alert_id = lf->alert_id ? lf->alert_id : __crt_ftell;
-
-    /* Replace all the tokens */
-    os_strdup(format, log);
-
-    snprintf(tmp_buffer, 1024, "%ld", (long int)lf->time);
-    tmp_log = searchAndReplace(log, CustomAlertTokenName[CUSTOM_ALERT_TOKEN_TIMESTAMP], tmp_buffer);
-    if (log) {
-        os_free(log);
-        log = NULL;
-    }
-    snprintf(tmp_buffer, 1024, "%ld", alert_id);
-    log = searchAndReplace(tmp_log, CustomAlertTokenName[CUSTOM_ALERT_TOKEN_FTELL], tmp_buffer);
-    if (tmp_log) {
-        os_free(tmp_log);
-        tmp_log = NULL;
-    }
-
-    snprintf(tmp_buffer, 1024, "%s", (lf->generated_rule->alert_opts & DO_MAILALERT) ? "mail " : "");
-    tmp_log = searchAndReplace(log, CustomAlertTokenName[CUSTOM_ALERT_TOKEN_RULE_ALERT_OPTIONS], tmp_buffer);
-    if (log) {
-        os_free(log);
-        log = NULL;
-    }
-
-    snprintf(tmp_buffer, 1024, "%s", lf->hostname ? lf->hostname : "None");
-    log = searchAndReplace(tmp_log, CustomAlertTokenName[CUSTOM_ALERT_TOKEN_HOSTNAME], tmp_buffer);
-    if (tmp_log) {
-        os_free(tmp_log);
-        tmp_log = NULL;
-    }
-
-    snprintf(tmp_buffer, 1024, "%s", lf->location ? lf->location : "None");
-    tmp_log = searchAndReplace(log, CustomAlertTokenName[CUSTOM_ALERT_TOKEN_LOCATION], tmp_buffer);
-    if (log) {
-        os_free(log);
-        log = NULL;
-    }
-
-    snprintf(tmp_buffer, 1024, "%d", lf->generated_rule->sigid);
-    log = searchAndReplace(tmp_log, CustomAlertTokenName[CUSTOM_ALERT_TOKEN_RULE_ID], tmp_buffer);
-    if (tmp_log) {
-        os_free(tmp_log);
-        tmp_log = NULL;
-    }
-
-    snprintf(tmp_buffer, 1024, "%d", lf->generated_rule->level);
-    tmp_log = searchAndReplace(log, CustomAlertTokenName[CUSTOM_ALERT_TOKEN_RULE_LEVEL], tmp_buffer);
-    if (log) {
-        os_free(log);
-        log = NULL;
-    }
-
-    snprintf(tmp_buffer, 1024, "%s", lf->srcip ? lf->srcip : "None");
-    log = searchAndReplace(tmp_log, CustomAlertTokenName[CUSTOM_ALERT_TOKEN_SRC_IP], tmp_buffer);
-    if (tmp_log) {
-        os_free(tmp_log);
-        tmp_log = NULL;
-    }
-
-    snprintf(tmp_buffer, 1024, "%s", lf->dstuser ? lf->dstuser : "None");
-
-    tmp_log = searchAndReplace(log, CustomAlertTokenName[CUSTOM_ALERT_TOKEN_DST_USER], tmp_buffer);
-    if (log) {
-        os_free(log);
-        log = NULL;
-    }
+    const char *value[CUSTOM_ALERT_TOKEN_LAST];
+    const char *p;
+    char timestamp[32];
+    char alert_id[32];
+    char rule_id[32];
+    char rule_level[32];
     char *escaped_log;
-    escaped_log = escape_newlines(lf->full_log);
+    size_t name_len;
+    int i;
 
-    log = searchAndReplace(tmp_log, CustomAlertTokenName[CUSTOM_ALERT_TOKEN_FULL_LOG], escaped_log );
-    if (tmp_log) {
-        os_free(tmp_log);
-        tmp_log = NULL;
-    }
+    snprintf(timestamp, sizeof(timestamp), "%ld", (long int)lf->time);
+    snprintf(alert_id, sizeof(alert_id), "%ld", lf->alert_id ? lf->alert_id : __crt_ftell);
+    snprintf(rule_id, sizeof(rule_id), "%d", lf->generated_rule->sigid);
+    snprintf(rule_level, sizeof(rule_level), "%d", lf->generated_rule->level);
+    escaped_log = escape_newlines(lf->full_log ? lf->full_log : "");
 
-    if (escaped_log) {
-        os_free(escaped_log);
-        escaped_log = NULL;
-    }
+    value[CUSTOM_ALERT_TOKEN_TIMESTAMP] = timestamp;
+    value[CUSTOM_ALERT_TOKEN_FTELL] = alert_id;
+    value[CUSTOM_ALERT_TOKEN_RULE_ALERT_OPTIONS] = (lf->generated_rule->alert_opts & DO_MAILALERT) ? "mail " : "";
+    value[CUSTOM_ALERT_TOKEN_HOSTNAME] = lf->hostname ? lf->hostname : "None";
+    value[CUSTOM_ALERT_TOKEN_LOCATION] = lf->location ? lf->location : "None";
+    value[CUSTOM_ALERT_TOKEN_RULE_ID] = rule_id;
+    value[CUSTOM_ALERT_TOKEN_RULE_LEVEL] = rule_level;
+    value[CUSTOM_ALERT_TOKEN_RULE_COMMENT] = lf->generated_rule->comment ? lf->generated_rule->comment : "";
+    value[CUSTOM_ALERT_TOKEN_SRC_IP] = lf->srcip ? lf->srcip : "None";
+    value[CUSTOM_ALERT_TOKEN_DST_USER] = lf->dstuser ? lf->dstuser : "None";
+    value[CUSTOM_ALERT_TOKEN_FULL_LOG] = escaped_log;
+    value[CUSTOM_ALERT_TOKEN_RULE_GROUP] = lf->generated_rule->group ? lf->generated_rule->group : "";
 
-    snprintf(tmp_buffer, 1024, "%s", lf->generated_rule->comment ? lf->generated_rule->comment : "");
-    tmp_log = searchAndReplace(log, CustomAlertTokenName[CUSTOM_ALERT_TOKEN_RULE_COMMENT], tmp_buffer);
-    if (log) {
-        os_free(log);
-        log = NULL;
-    }
-
-    snprintf(tmp_buffer, 1024, "%s", lf->generated_rule->group ? lf->generated_rule->group : "");
-    log = searchAndReplace(tmp_log, CustomAlertTokenName[CUSTOM_ALERT_TOKEN_RULE_GROUP], tmp_buffer);
-    if (tmp_log) {
-        os_free(tmp_log);
-        tmp_log = NULL;
-    }
-
+    /* Replace all the tokens in one pass over the format. The values
+     * come from the event and are written as they are: a token name
+     * inside a value must not be expanded again.
+     */
     analysisd_log_io_lock();
-    fprintf(_aflog, "%s", log);
+    p = format;
+    while (*p != '\0') {
+        if (*p == '$') {
+            for (i = 0; i < CUSTOM_ALERT_TOKEN_LAST; i++) {
+                name_len = strlen(CustomAlertTokenName[i]);
+                if (strncmp(p, CustomAlertTokenName[i], name_len) == 0) {
+                    break;
+                }
+            }
+
+            if (i < CUSTOM_ALERT_TOKEN_LAST) {
+                fprintf(_aflog, "%s", value[i]);
+                p += name_len;
+                continue;
+            }
+        }
+
+        fputc(*p, _aflog);
+        p++;
+    }
     fprintf(_aflog, "\n");
     fflush(_aflog);
     analysisd_log_io_unlock();
 
-    if (log) {
-        os_free(log);
-        log = NULL;
+    if (escaped_log) {
+        os_free(escaped_log);
+        escaped_log = NULL;
     }
 
     return;

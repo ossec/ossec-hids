@@ -15,13 +15,28 @@
 #include "eventinfo.h"
 #include "alerts/alerts.h"
 #include "decoder.h"
+#include <stdint.h>
 
 /* Local variables */
 static char *rk_agent_ips[MAX_AGENTS];
 static FILE *rk_agent_fps[MAX_AGENTS];
 static int rk_err;
+
+/* The agent decides how many entries its database has, so what one event
+ * costs must not depend on them: an entry is looked up in a per-agent index
+ * (entry -> where its line starts) and not by reading the file, and a
+ * database takes no entries beyond RK_DB_MAX_SIZE, which bounds the index.
+ */
+#ifndef RK_DB_MAX_SIZE
+#define RK_DB_MAX_SIZE  (1024 * 1024)
+#endif
+/* Index data: line offset + 1, or RK_OLD_FORMAT (entry has no time stamps) */
+#define RK_OLD_FORMAT   ((void *)-1)
+static OSHash *rk_agent_index[MAX_AGENTS];
+static off_t rk_agent_size[MAX_AGENTS]; /* Database size the index stands for */
+static int rk_agent_full[MAX_AGENTS];
 #ifndef WIN32
-/* Table mutex: agent slot alloc / lookup. Per-agent mutex: FILE* I/O. */
+/* Table mutex: agent slot alloc / lookup. Per-agent mutex: FILE* I/O, index. */
 static pthread_mutex_t rk_table_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t rk_agent_mutex[MAX_AGENTS];
 static int rk_agent_mutex_ready = 0;
@@ -44,6 +59,9 @@ void RootcheckInit()
     for (; i < MAX_AGENTS; i++) {
         rk_agent_ips[i] = NULL;
         rk_agent_fps[i] = NULL;
+        rk_agent_index[i] = NULL;
+        rk_agent_size[i] = 0;
+        rk_agent_full[i] = 0;
 #ifndef WIN32
         os_mutex_init(&rk_agent_mutex[i], NULL);
 #endif
@@ -264,84 +282,132 @@ static void rk_extract_hashes(Eventinfo *lf)
     }
 }
 
-/* Special decoder for rootcheck
- * Not using the default rendering tools for simplicity
- * and to be less resource intensive
+/* Index the entries of the database, as far as RK_DB_MAX_SIZE goes.
+ * Returns 0 on error.
  */
-static int DecodeRootcheck_with_fp(Eventinfo *lf, FILE *fp)
+static int RK_BuildIndex(FILE *fp, int agent_id)
 {
+    char rk_buf[OS_MAXSTR + OS_SIZE_128];
     char *tmpstr;
-    char rk_buf[OS_SIZE_4096 + 1];
-    fpos_t fp_pos;
+    long line_pos;
+    int partial = 0;
 
-    /* Zero rk_buf */
-    rk_buf[0] = '\0';
-    rk_buf[OS_SIZE_4096] = '\0';
-
-    /* Get initial position */
-    if (fgetpos(fp, &fp_pos) == -1) {
-        merror("%s: Error handling rootcheck database (fgetpos).", ARGV0);
+    if (rk_agent_index[agent_id]) {
+        OSHash_Free(rk_agent_index[agent_id]);
+    }
+    rk_agent_index[agent_id] = OSHash_Create();
+    if (!rk_agent_index[agent_id]) {
+        merror("%s: Unable to create rootcheck index for agent.", ARGV0);
         return (0);
     }
 
+    /* The file may have been emptied: forget what stdio has read of it */
+    clearerr(fp);
+    fflush(fp);
+    fseek(fp, 0, SEEK_SET);
 
-    /* Reads the file and search for a possible entry */
-    while (fgets(rk_buf, OS_SIZE_4096 - 1, fp) != NULL) {
+    while ((line_pos = ftell(fp)) >= 0 && line_pos < RK_DB_MAX_SIZE &&
+            fgets(rk_buf, sizeof(rk_buf), fp) != NULL) {
+        /* An entry is one whole line: skip what does not fit the buffer */
+        tmpstr = strchr(rk_buf, '\n');
+        if (partial || !tmpstr) {
+            partial = (tmpstr == NULL);
+            continue;
+        }
+
         /* Ignore blank lines and lines with a comment */
         if (rk_buf[0] == '\n' || rk_buf[0] == '#') {
-            if (fgetpos(fp, &fp_pos) == -1) {
-                merror("%s: Error handling rootcheck database "
-                       "(fgetpos2).", ARGV0);
-                return (0);
-            }
             continue;
         }
 
         /* Remove newline */
-        tmpstr = strchr(rk_buf, '\n');
-        if (tmpstr) {
-            *tmpstr = '\0';
-        }
+        *tmpstr = '\0';
 
         /* Old format without the time stamps */
         if (rk_buf[0] != '!') {
-            /* Cannot use strncmp to avoid errors with crafted files */
-            if (strcmp(lf->log, rk_buf) == 0) {
-                lf->decoder_info = rootcheck_dec;
-                rk_extract_hashes(lf);
-                return (1);
-            }
+            OSHash_Add(rk_agent_index[agent_id], rk_buf, RK_OLD_FORMAT);
         }
         /* New format */
-        else {
+        else if (tmpstr - rk_buf >= 23) {
             /* Going past time: !1183431603!1183431603  (last, first seen) */
-            tmpstr = rk_buf + 23;
-
-            /* Matches, we need to upgrade last time saw */
-            if (strcmp(lf->log, tmpstr) == 0) {
-                if(fsetpos(fp, &fp_pos)) {
-                    merror("%s: Error handling rootcheck database "
-                           "(fsetpos).", ARGV0);
-                    return (0);
-                }
-                fprintf(fp, "!%ld", (long int)lf->time);
-                lf->decoder_info = rootcheck_dec;
-                rk_extract_hashes(lf);
-                return (1);
-            }
+            OSHash_Add(rk_agent_index[agent_id], rk_buf + 23,
+                       (void *)(intptr_t)(line_pos + 1));
         }
+    }
 
-        /* Get current position */
-        if (fgetpos(fp, &fp_pos) == -1) {
-            merror("%s: Error handling rootcheck database (fgetpos3).", ARGV0);
+    rk_agent_full[agent_id] = 0;
+    return (1);
+}
+
+/* Special decoder for rootcheck
+ * Not using the default rendering tools for simplicity
+ * and to be less resource intensive
+ */
+static int DecodeRootcheck_with_fp(Eventinfo *lf, FILE *fp, int agent_id)
+{
+    struct stat db;
+    void *entry;
+    long line_pos;
+    int written;
+
+    if (fstat(fileno(fp), &db) == -1) {
+        merror("%s: Error handling rootcheck database (fstat).", ARGV0);
+        return (0);
+    }
+
+    /* First event of the agent, or the database changed behind the index
+     * (rootcheck_control -u empties it)
+     */
+    if (!rk_agent_index[agent_id] || db.st_size != rk_agent_size[agent_id]) {
+        if (!RK_BuildIndex(fp, agent_id)) {
             return (0);
         }
+        rk_agent_size[agent_id] = db.st_size;
+    }
+
+    /* Search for a possible entry */
+    entry = OSHash_Get(rk_agent_index[agent_id], lf->log);
+    if (entry) {
+        /* Matches, we need to upgrade last time saw */
+        if (entry != RK_OLD_FORMAT) {
+            fseek(fp, (long)(intptr_t)entry - 1, SEEK_SET);
+            fprintf(fp, "!%ld", (long int)lf->time);
+            fflush(fp);
+        }
+        lf->decoder_info = rootcheck_dec;
+        rk_extract_hashes(lf);
+        return (1);
+    }
+
+    /* A full database takes no more entries (24: time stamps and newline).
+     * The event is not lost: it is reported, as a new one, every time it
+     * comes.
+     */
+    if (db.st_size + (off_t)strlen(lf->log) + 24 > RK_DB_MAX_SIZE) {
+        if (!rk_agent_full[agent_id]) {
+            rk_agent_full[agent_id] = 1;
+            merror("%s: Rootcheck database of '%s' is full. New entries "
+                   "are not stored (clear it with 'rootcheck_control -u').",
+                   ARGV0, lf->location);
+        }
+        lf->decoder_info = rootcheck_dec_fts;
+        rk_extract_hashes(lf);
+        return (1);
     }
 
     /* Add the new entry at the end of the file */
     fseek(fp, 0, SEEK_END);
-    fprintf(fp, "!%ld!%ld %s\n", (long int)lf->time, (long int)lf->time, lf->log);
-    fflush(fp);
+    line_pos = ftell(fp);
+    written = fprintf(fp, "!%ld!%ld %s\n", (long int)lf->time, (long int)lf->time, lf->log);
+
+    /* And to the index, which stands for the database as it is now */
+    if (fflush(fp) == 0 && written > 0 && line_pos >= 0) {
+        OSHash_Add(rk_agent_index[agent_id], lf->log,
+                   (void *)(intptr_t)(line_pos + 1));
+    }
+    if (fstat(fileno(fp), &db) == 0) {
+        rk_agent_size[agent_id] = db.st_size;
+    }
 
     lf->decoder_info = rootcheck_dec_fts;
     rk_extract_hashes(lf);
@@ -368,18 +434,15 @@ int DecodeRootcheck(Eventinfo *lf)
     }
 
 #ifndef WIN32
-    /* Lock the agent FILE before releasing the table (finer than global lock). */
-    os_mutex_lock(&rk_agent_mutex[agent_id]);
+    /* Slots and FILE* entries are append-only once created, so drop the
+     * table lock before taking the per-agent mutex: waiting on one busy
+     * agent must never stall other agents' slot lookups.
+     */
     os_mutex_unlock(&rk_table_mutex);
+    os_mutex_lock(&rk_agent_mutex[agent_id]);
 #endif
 
-    /* Point to the beginning of the file. Must happen under the agent
-     * lock: another thread may still be reading/writing this FILE.
-     */
-    clearerr(fp);
-    fseek(fp, 0, SEEK_SET);
-
-    result = DecodeRootcheck_with_fp(lf, fp);
+    result = DecodeRootcheck_with_fp(lf, fp, agent_id);
 
 #ifndef WIN32
     os_mutex_unlock(&rk_agent_mutex[agent_id]);

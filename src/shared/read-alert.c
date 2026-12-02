@@ -271,10 +271,11 @@ alert_data *GetAlertData(int flag, FILE *fp)
             goto l_error;
         }
 
-        /* Check for the header. Inside an alert (_r == 2) the event text
-         * follows the header lines, so a "** Alert" there is log data.
+        /* Check for the header. Inside an alert (_r == 2, or _r == 3 for
+         * one that is being skipped) the event text follows the header
+         * lines, so a "** Alert" there is log data.
          */
-        if (_r != 2 && strncmp(ALERT_BEGIN, str, ALERT_BEGIN_SZ) == 0) {
+        if (_r < 2 && strncmp(ALERT_BEGIN, str, ALERT_BEGIN_SZ) == 0) {
             char *m;
             size_t z = 0;
             p = str + ALERT_BEGIN_SZ + 1;
@@ -300,6 +301,10 @@ alert_data *GetAlertData(int flag, FILE *fp)
             /* Check for the flags */
             if ((flag & CRALERT_MAIL_SET) &&
                     (strncmp(ALERT_MAIL, p, ALERT_MAIL_SZ) != 0)) {
+                /* Skip the whole alert, up to its blank line: the lines
+                 * of its event text are not headers either.
+                 */
+                _r = 3;
                 continue;
             }
 
