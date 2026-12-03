@@ -310,7 +310,14 @@ static int RK_BuildIndex(FILE *fp, int agent_id, off_t file_size)
     /* The file may have been emptied: forget what stdio has read of it */
     clearerr(fp);
     fflush(fp);
-    fseek(fp, 0, SEEK_SET);
+    if (fseek(fp, 0, SEEK_SET) != 0) {
+        merror("%s: Error seeking rootcheck database for index rebuild.", ARGV0);
+        OSHash_Free(rk_agent_index[agent_id]);
+        rk_agent_index[agent_id] = NULL;
+        rk_agent_size[agent_id] = 0;
+        clearerr(fp);
+        return (0);
+    }
 
     while ((line_pos = ftell(fp)) >= 0 && line_pos < RK_DB_MAX_SIZE &&
             fgets(rk_buf, sizeof(rk_buf), fp) != NULL) {
@@ -343,14 +350,35 @@ static int RK_BuildIndex(FILE *fp, int agent_id, off_t file_size)
 
         /* Old format without the time stamps */
         if (rk_buf[0] != '!') {
-            OSHash_Add(rk_agent_index[agent_id], rk_buf, RK_OLD_FORMAT);
+            if (OSHash_Add(rk_agent_index[agent_id], rk_buf, RK_OLD_FORMAT) == 0) {
+                merror("%s: Unable to index rootcheck entry.", ARGV0);
+                OSHash_Free(rk_agent_index[agent_id]);
+                rk_agent_index[agent_id] = NULL;
+                rk_agent_size[agent_id] = 0;
+                return (0);
+            }
         }
         /* New format */
         else if (tmpstr - rk_buf >= 23) {
             /* Going past time: !1183431603!1183431603  (last, first seen) */
-            OSHash_Add(rk_agent_index[agent_id], rk_buf + 23,
-                       (void *)(intptr_t)(line_pos + 1));
+            if (OSHash_Add(rk_agent_index[agent_id], rk_buf + 23,
+                           (void *)(intptr_t)(line_pos + 1)) == 0) {
+                merror("%s: Unable to index rootcheck entry.", ARGV0);
+                OSHash_Free(rk_agent_index[agent_id]);
+                rk_agent_index[agent_id] = NULL;
+                rk_agent_size[agent_id] = 0;
+                return (0);
+            }
         }
+    }
+
+    if (ferror(fp) || line_pos < 0) {
+        merror("%s: Error reading rootcheck database for index rebuild.", ARGV0);
+        OSHash_Free(rk_agent_index[agent_id]);
+        rk_agent_index[agent_id] = NULL;
+        rk_agent_size[agent_id] = 0;
+        clearerr(fp);
+        return (0);
     }
 
     if (saw_incomplete && feof(fp) && file_size <= RK_DB_MAX_SIZE) {

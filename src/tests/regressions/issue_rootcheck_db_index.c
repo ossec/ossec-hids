@@ -15,6 +15,7 @@
  *   make -f tests/regressions/Makefile issue_rootcheck_db_index
  */
 
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -54,6 +55,8 @@ int DecodeRootcheck(Eventinfo *lf);
 #define DB5 "queue/rootcheck/" AGENT5
 #define AGENT6 "(web06) 10.0.0.6->rootcheck"
 #define DB6 "queue/rootcheck/" AGENT6
+#define AGENT7 "(web07) 10.0.0.7->rootcheck"
+#define DB7 "queue/rootcheck/" AGENT7
 
 static int failures;
 
@@ -355,6 +358,87 @@ static void test_incomplete_tail_recovery(void)
           "incomplete tail: appended entry is known");
 }
 
+static int find_open_fd_for_path(const char *path)
+{
+    struct stat target;
+    struct stat st;
+    int fd;
+
+    if (stat(path, &target) != 0) {
+        return (-1);
+    }
+    for (fd = 3; fd < 256; fd++) {
+        if (fstat(fd, &st) == 0 &&
+                st.st_dev == target.st_dev &&
+                st.st_ino == target.st_ino) {
+            return (fd);
+        }
+    }
+    return (-1);
+}
+
+/* A read error during RK_BuildIndex() must discard the incomplete index and
+ * fail without caching st_size, so the next event retries the rebuild instead
+ * of treating existing findings as new and appending duplicates.
+ */
+static void test_rebuild_read_error_retries(void)
+{
+    const char *first = "Starting rootcheck scan.";
+    const char *second = "Ending rootcheck scan.";
+    FILE *fp;
+    int db_fd;
+    int saved_fd;
+    int wonly_fd;
+    long size_after_append;
+
+    CHECK(decode(AGENT7, first, 1700008000) == RK_NEW,
+          "read-error test: seed first entry");
+
+    /* Grow DB7 in place so st_size != rk_agent_size forces RK_BuildIndex(). */
+    fp = fopen(DB7, "a");
+    if (!fp) {
+        CHECK(0, "read-error test: open DB7 for append");
+        return;
+    }
+    fprintf(fp, "!1600000000!1500000000 %s\n", second);
+    fclose(fp);
+    size_after_append = file_size(DB7);
+
+    db_fd = find_open_fd_for_path(DB7);
+    if (db_fd < 0) {
+        CHECK(0, "read-error test: locate open DB7 fd");
+        return;
+    }
+
+    saved_fd = dup(db_fd);
+    wonly_fd = open(DB7, O_WRONLY);
+    if (saved_fd < 0 || wonly_fd < 0 || dup2(wonly_fd, db_fd) < 0) {
+        if (saved_fd >= 0) {
+            close(saved_fd);
+        }
+        if (wonly_fd >= 0) {
+            close(wonly_fd);
+        }
+        CHECK(0, "read-error test: inject write-only fd");
+        return;
+    }
+    close(wonly_fd);
+
+    /* fgets() fails with EBADF -> ferror(fp) set; rebuild must fail cleanly. */
+    CHECK(decode(AGENT7, second, 1700008001) == RK_ERROR,
+          "read error during index rebuild fails instead of caching partial index");
+
+    /* Restore readable fd; next event must retry rebuild and recognize 'second'. */
+    CHECK(dup2(saved_fd, db_fd) == db_fd, "read-error test: restore readable fd");
+    close(saved_fd);
+
+    CHECK(decode(AGENT7, second, 1700008002) == RK_KNOWN,
+          "after read error clears, rebuild retries and finds existing entry");
+    CHECK(file_size(DB7) == size_after_append &&
+          count_line(DB7, "!1700008002!1500000000 Ending rootcheck scan.") == 1,
+          "existing entry updated in place without duplicate append");
+}
+
 /* A database written by an earlier analysisd, read at the agent's first event */
 static void test_existing_database(void)
 {
@@ -431,6 +515,7 @@ int main(void)
     test_emptied_after_read();
     test_oversized_database();
     test_incomplete_tail_recovery();
+    test_rebuild_read_error_retries();
     test_existing_database();
 
     if (chdir("/") == 0) {
