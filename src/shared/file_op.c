@@ -2045,6 +2045,24 @@ void remove_control_characters(char *str) {
     remove_control_characters_ex(str, 0);
 }
 
+void replace_control_characters(char *str, char replacement) {
+    char rep;
+    char *p;
+
+    if (!str) {
+        return;
+    }
+
+    rep = is_control_character(replacement) ? '_' : replacement;
+    for (p = str; *p != '\0'; p++) {
+        if (is_control_character(*p)) {
+            DEBUG_MSG("%s:DEBUG: control character replaced: %d",
+                      ARGV0, (unsigned char)*p);
+            *p = rep;
+        }
+    }
+}
+
 /* Return 1 if path is the configured entry itself or lies below it.
  * A bare prefix match would also cover siblings that only start with the
  * same characters ("/var/log/cache" must not match "/var/log/cache.php"

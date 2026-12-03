@@ -123,7 +123,14 @@ void OS_Exec(int execq, int arq, const Eventinfo *lf, const active_response *ar)
             return;
         }
 
-        filename = os_shell_escape(lf->filename);
+        {
+            char *clean_fname = NULL;
+
+            os_strdup(lf->filename, clean_fname);
+            replace_control_characters(clean_fname, '_');
+            filename = os_shell_escape(clean_fname);
+            free(clean_fname);
+        }
     }
 
     /* Active Response on the server

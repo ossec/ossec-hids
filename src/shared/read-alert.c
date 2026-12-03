@@ -278,6 +278,13 @@ alert_data *GetAlertData(int flag, FILE *fp)
         if (_r < 2 && strncmp(ALERT_BEGIN, str, ALERT_BEGIN_SZ) == 0) {
             char *m;
             size_t z = 0;
+
+            /* Until the header is accepted below (_r = 1), treat this record
+             * as skipped (_r = 3) up to its terminating blank line so neither
+             * unmailed records nor malformed headers allow event text lines to
+             * start forged alerts (ANT-2026-BLIRR4BJ).
+             */
+            _r = 3;
             p = str + ALERT_BEGIN_SZ + 1;
 
             m = strstr(p, ":");
@@ -589,8 +596,10 @@ alert_data *GetAlertData(int flag, FILE *fp)
 
         continue;
 l_error:
-        /* Free the memory */
-        _r = 0;
+        /* Free the memory. An alert dropped before its terminating blank line
+         * stays in skip state (_r = 3) until that blank line is consumed.
+         */
+        _r = (strcmp(str, "\n") == 0) ? 0 : 3;
         partial = 0;
         issyscheck = 0;
         syscheck_alert = 0;

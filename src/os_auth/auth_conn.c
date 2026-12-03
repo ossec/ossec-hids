@@ -45,7 +45,8 @@ void auth_keys_unlock(void)
  * worker inside OpenSSL, so the deadline is checked however slowly the
  * peer sends. We wait for the socket, but never past the deadline.
  */
-static int ssl_error_timed(const SSL *ssl, int sock, int ret, time_t deadline)
+static int ssl_error_timed(const SSL *ssl, int sock, int ret, time_t deadline,
+                           const char *srcip)
 {
     struct pollfd pfd;
     time_t now;
@@ -57,8 +58,11 @@ static int ssl_error_timed(const SSL *ssl, int sock, int ret, time_t deadline)
 
     now = time(NULL);
     if (now >= deadline) {
-        merror("%s: ERROR: SSL I/O timed out after %d seconds.", ARGV0,
-               AUTHD_CONN_IO_TIMEOUT_SEC);
+        if (auth_log_reject()) {
+            merror("%s: ERROR: SSL I/O timed out after %d seconds from %s.",
+                   ARGV0, AUTHD_CONN_IO_TIMEOUT_SEC,
+                   srcip ? srcip : "unknown");
+        }
         return (1);
     }
 
@@ -72,8 +76,13 @@ static int ssl_error_timed(const SSL *ssl, int sock, int ret, time_t deadline)
             (void)poll(&pfd, 1, (int)(deadline - now) * 1000);
             return (0);
         default:
-            merror("%s: ERROR: SSL Error (%d)", ARGV0, ret);
-            ERR_print_errors_fp(stderr);
+            if (auth_log_reject()) {
+                merror("%s: ERROR: SSL Error (%d) from %s", ARGV0, ret,
+                       srcip ? srcip : "unknown");
+                ERR_print_errors_fp(stderr);
+            } else {
+                ERR_clear_error();
+            }
             return (1);
     }
 }
@@ -145,20 +154,19 @@ void *auth_connection_worker(void *arg)
     do {
         ret = SSL_accept(ssl);
 
-        if (ssl_error_timed(ssl, client_sock, ret, io_deadline)) {
+        if (ssl_error_timed(ssl, client_sock, ret, io_deadline, srcip)) {
             auth_close_connection(ssl, client_sock);
             return NULL;
         }
 
     } while (ret <= 0);
 
-    verbose("%s: INFO: New connection from %s", ARGV0, srcip);
     buf[0] = '\0';
 
     do {
         ret = SSL_read(ssl, buf, sizeof(buf));
 
-        if (ssl_error_timed(ssl, client_sock, ret, io_deadline)) {
+        if (ssl_error_timed(ssl, client_sock, ret, io_deadline, srcip)) {
             auth_close_connection(ssl, client_sock);
             return NULL;
         }
@@ -192,7 +200,9 @@ void *auth_connection_worker(void *arg)
                 }
             }
             if (parseok == 0) {
-                merror("%s: ERROR: Invalid password provided by %s. Closing connection.", ARGV0, srcip);
+                if (auth_log_reject_pass()) {
+                    merror("%s: ERROR: Invalid password provided by %s. Closing connection.", ARGV0, srcip);
+                }
                 auth_close_connection(ssl, client_sock);
                 return NULL;
             }
@@ -205,7 +215,6 @@ void *auth_connection_worker(void *arg)
             while (*tmpstr != '\0') {
                 if (*tmpstr == '\'') {
                     *tmpstr = '\0';
-                    verbose("%s: INFO: Received request for a new agent (%s) from: %s", ARGV0, agentname, srcip);
                     parseok = 1;
                     break;
                 }
@@ -213,7 +222,9 @@ void *auth_connection_worker(void *arg)
             }
         }
         if (parseok == 0) {
-            merror("%s: ERROR: Invalid request for new agent from: %s", ARGV0, srcip);
+            if (auth_log_reject()) {
+                merror("%s: ERROR: Invalid request for new agent from: %s", ARGV0, srcip);
+            }
         } else {
             int acount = 2;
             char fname[2048 + 1];
@@ -221,13 +232,24 @@ void *auth_connection_worker(void *arg)
             response[2048] = '\0';
             fname[2048] = '\0';
             if (!OS_IsValidName(agentname)) {
-                merror("%s: ERROR: Invalid agent name: %s from %s", ARGV0, agentname, srcip);
+                if (auth_log_reject()) {
+                    char safe_name[128];
+
+                    snprintf(safe_name, sizeof(safe_name), "%s", agentname);
+                    replace_control_characters(safe_name, '?');
+                    merror("%s: ERROR: Invalid agent name: %s from %s", ARGV0, safe_name, srcip);
+                }
                 snprintf(response, 2048, "ERROR: Invalid agent name: %s\n\n", agentname);
                 SSL_write(ssl, response, strlen(response));
                 snprintf(response, 2048, "ERROR: Unable to add agent.\n\n");
                 SSL_write(ssl, response, strlen(response));
                 sleep(1);
             } else {
+                /* Log connection INFO lines only once the request is valid so
+                 * refused peers write exclusively rate-limited lines.
+                 */
+                verbose("%s: INFO: New connection from %s", ARGV0, srcip);
+                verbose("%s: INFO: Received request for a new agent (%s) from: %s", ARGV0, agentname, srcip);
                 auth_keys_lock();
 
                 strncpy(fname, agentname, 2048);

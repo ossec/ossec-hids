@@ -66,6 +66,7 @@ MailMsg *OS_RecvMailQ(file_queue *fileq, struct tm *p, MailConfig *Mail)
     char logs[OS_MAXSTR + 1];
     char extra_data[OS_MAXSTR + 1];
     char log_string[OS_MAXSTR / 4 + 1];
+    char body[BODY_SIZE];
     char *subject_host;
 #ifdef LIBGEOIP_ENABLED
     char geoip_msg_src[OS_SIZE_1024 + 1];
@@ -83,7 +84,7 @@ MailMsg *OS_RecvMailQ(file_queue *fileq, struct tm *p, MailConfig *Mail)
 
     /* If e-mail came correctly, generate the e-mail body/subject */
     os_calloc(1, sizeof(MailMsg), mail);
-    os_calloc(BODY_SIZE, sizeof(char), mail->body);
+    os_calloc(MAIL_FOLDED_SIZE(BODY_SIZE), sizeof(char), mail->body);
     os_calloc(SUBJECT_SIZE, sizeof(char), mail->subject);
 
     /* Generate the logs */
@@ -189,7 +190,7 @@ MailMsg *OS_RecvMailQ(file_queue *fileq, struct tm *p, MailConfig *Mail)
 
     /* Body */
 #ifdef LIBGEOIP_ENABLED
-    snprintf(mail->body, BODY_SIZE - 1, MAIL_BODY,
+    snprintf(body, BODY_SIZE - 1, MAIL_BODY,
              al_data->date,
              al_data->location,
              al_data->rule,
@@ -200,7 +201,7 @@ MailMsg *OS_RecvMailQ(file_queue *fileq, struct tm *p, MailConfig *Mail)
              extra_data,
              logs);
 #else
-    snprintf(mail->body, BODY_SIZE - 1, MAIL_BODY,
+    snprintf(body, BODY_SIZE - 1, MAIL_BODY,
              al_data->date,
              al_data->location,
              al_data->rule,
@@ -209,6 +210,10 @@ MailMsg *OS_RecvMailQ(file_queue *fileq, struct tm *p, MailConfig *Mail)
              extra_data,
              logs);
 #endif
+    /* Fold lines over MAIL_BODY_LINE_MAX octets so relays enforcing RFC 5321
+     * 998-octet limits accept grouped alert mails across SMTP, sendmail, and curl.
+     */
+    mail_fold_body_lines(body, mail->body, MAIL_FOLDED_SIZE(BODY_SIZE));
     debug2("OS_RecvMailQ: mail->body[%s]", mail->body);
 
     mail->level = al_data->level;

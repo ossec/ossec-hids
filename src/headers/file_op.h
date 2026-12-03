@@ -137,6 +137,10 @@ int os_win_is_wow64(void);
 
 void remove_control_characters(char *str);
 
+/* Replace C0 control characters and DEL in place with replacement (keeps
+ * string length intact so preceding escape backslashes remain paired). */
+void replace_control_characters(char *str, char replacement);
+
 /* When preserve_nl is non-zero, '\\n' and '\\t' are kept (syscheck
  * report_changes / ACL framing). Other C0 and DEL are still removed. */
 void remove_control_characters_ex(char *str, int preserve_nl);

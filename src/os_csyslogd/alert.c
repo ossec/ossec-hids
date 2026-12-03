@@ -85,6 +85,9 @@ int OS_Alert_SendSyslog(alert_data *al_data, SyslogConfig *syslog_config)
      * Should be: Jul 10 10:11:23
      */
     tstamp = al_data->date;
+    if (!tstamp) {
+        return (0);
+    }
     if (strlen(al_data->date) > 14) {
         tstamp += 5;
 
@@ -123,37 +126,47 @@ int OS_Alert_SendSyslog(alert_data *al_data, SyslogConfig *syslog_config)
 
     /* Insert data */
     if (syslog_config->format == DEFAULT_CSYSLOG) {
-        /* Build syslog message */
+        size_t used;
+
+        /* Build syslog message (escape comment and location in separate calls
+         * since defaultescape() reuses one static scratch buffer). */
         snprintf(syslog_msg, OS_CSYSLOG_MAX,
-                 "<%u>%s %s ossec: Alert Level: %u; Rule: %u - %s; Location: %s;",
+                 "<%u>%s %s ossec: Alert Level: %u; Rule: %u - %s;",
                  syslog_config->priority, tstamp, hostname,
                  al_data->level,
-                 al_data->rule, al_data->comment,
-                 al_data->location
+                 al_data->rule,
+                 al_data->comment ? defaultescape(al_data->comment) : ""
                 );
-        field_add_string(syslog_msg, OS_CSYSLOG_MAX, " classification: %s;", al_data->group);
-        field_add_string(syslog_msg, OS_CSYSLOG_MAX, " srcip: %s;", al_data->srcip);
+        used = strlen(syslog_msg);
+        if (used < OS_CSYSLOG_MAX) {
+            snprintf(syslog_msg + used, OS_CSYSLOG_MAX - used,
+                     " Location: %s;",
+                     al_data->location ? defaultescape(al_data->location) : "");
+        }
+        field_add_string(syslog_msg, OS_CSYSLOG_MAX, " classification: %s;", defaultescape(al_data->group));
+        field_add_string(syslog_msg, OS_CSYSLOG_MAX, " srcip: %s;", defaultescape(al_data->srcip));
 #ifdef LIBGEOIP_ENABLED
-        field_add_string(syslog_msg, OS_CSYSLOG_MAX, " srccity: %s;", al_data->srcgeoip);
-        field_add_string(syslog_msg, OS_CSYSLOG_MAX, " dstcity: %s;", al_data->dstgeoip);
+        field_add_string(syslog_msg, OS_CSYSLOG_MAX, " srccity: %s;", defaultescape(al_data->srcgeoip));
+        field_add_string(syslog_msg, OS_CSYSLOG_MAX, " dstcity: %s;", defaultescape(al_data->dstgeoip));
 #endif
-        field_add_string(syslog_msg, OS_CSYSLOG_MAX, " dstip: %s;", al_data->dstip);
-        field_add_string(syslog_msg, OS_CSYSLOG_MAX, " user: %s;", al_data->user);
-        field_add_string(syslog_msg, OS_CSYSLOG_MAX, " Previous MD5: %s;", al_data->old_md5);
-        field_add_string(syslog_msg, OS_CSYSLOG_MAX, " Current MD5: %s;", al_data->new_md5);
-        field_add_string(syslog_msg, OS_CSYSLOG_MAX, " Previous SHA1: %s;", al_data->old_sha1);
-        field_add_string(syslog_msg, OS_CSYSLOG_MAX, " Current SHA1: %s;", al_data->new_sha1);
+        field_add_string(syslog_msg, OS_CSYSLOG_MAX, " dstip: %s;", defaultescape(al_data->dstip));
+        field_add_string(syslog_msg, OS_CSYSLOG_MAX, " user: %s;", defaultescape(al_data->user));
+        field_add_string(syslog_msg, OS_CSYSLOG_MAX, " Previous MD5: %s;", defaultescape(al_data->old_md5));
+        field_add_string(syslog_msg, OS_CSYSLOG_MAX, " Current MD5: %s;", defaultescape(al_data->new_md5));
+        field_add_string(syslog_msg, OS_CSYSLOG_MAX, " Previous SHA1: %s;", defaultescape(al_data->old_sha1));
+        field_add_string(syslog_msg, OS_CSYSLOG_MAX, " Current SHA1: %s;", defaultescape(al_data->new_sha1));
         /* "9/19/2016 - Sivakumar Nellurandi - parsing additions" */
-        field_add_string(syslog_msg, OS_CSYSLOG_MAX, " Size changed: from %s;", al_data->file_size);
-        field_add_string(syslog_msg, OS_CSYSLOG_MAX, " User ownership: was %s;", al_data->owner_chg);
-        field_add_string(syslog_msg, OS_CSYSLOG_MAX, " Group ownership: was %s;", al_data->group_chg);
-        field_add_string(syslog_msg, OS_CSYSLOG_MAX, " Permissions changed: from %s;", al_data->perm_chg);
+        field_add_string(syslog_msg, OS_CSYSLOG_MAX, " Size changed: from %s;", defaultescape(al_data->file_size));
+        field_add_string(syslog_msg, OS_CSYSLOG_MAX, " User ownership: was %s;", defaultescape(al_data->owner_chg));
+        field_add_string(syslog_msg, OS_CSYSLOG_MAX, " Group ownership: was %s;", defaultescape(al_data->group_chg));
+        field_add_string(syslog_msg, OS_CSYSLOG_MAX, " Permissions changed: from %s;", defaultescape(al_data->perm_chg));
         /* "9/19/2016 - Sivakumar Nellurandi - parsing additions" */
         /* Two spaces mark the end of the field list (as in read_ossecalert());
          * the ossec-alert decoder keeps parsing " name: value;" fields after
          * a single space and would read them out of the log text.
          */
         field_add_truncated(syslog_msg, OS_CSYSLOG_MAX, "  %s", logmsg, 2);
+        defaultescape(NULL);
     } else if (syslog_config->format == CEF_CSYSLOG) {
         /* Start with headers */
         snprintf(syslog_msg, OS_CSYSLOG_MAX,

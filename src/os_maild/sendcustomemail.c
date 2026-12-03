@@ -344,9 +344,19 @@ int OS_SendCustomEmail(char **to, char *subject, char *smtpserver, char *from, c
     /* No line of the report may be taken for the end of the message: SMTP
      * wants a leading dot doubled (RFC 5321 4.5.2); a sendmail-like program
      * stops at a line holding only a dot unless run with -i. fgets() may
-     * split a long line, so carry the line start across chunks. */
+     * split a long line, so carry the line start across chunks.
+     * Fold lines exceeding MAIL_BODY_LINE_MAX octets (ANT-2026-QDLTHEIB). */
     line_start = 1;
-    while (fgets(buffer, 2048, fp) != NULL) {
+    while (fgets(buffer, line_start ? MAIL_BODY_LINE_MAX + 1 : MAIL_BODY_LINE_MAX,
+                 fp) != NULL) {
+        if (!line_start && buffer[0] != '\n' &&
+            !(buffer[0] == '\r' && buffer[1] == '\n')) {
+            if (sendmail) {
+                fprintf(sendmail, "\r\n ");
+            } else {
+                OS_SendTCP(socket, "\r\n ");
+            }
+        }
         if (sendmail) {
             if (line_start && buffer[0] == '.' &&
                 (buffer[1] == '\r' || buffer[1] == '\n' || buffer[1] == '\0')) {
