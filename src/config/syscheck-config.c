@@ -44,10 +44,16 @@ int dump_syscheck_entry(syscheck_config *syscheck, const char *entry, int vals, 
     }
 
     else {
+#ifdef WIN32
+        char *utf8_entry = os_win_ensure_utf8(entry);
+        const char *store_entry = utf8_entry ? utf8_entry : entry;
+#else
+        const char *store_entry = entry;
+#endif
         if (syscheck->dir == NULL) {
             os_calloc(2, sizeof(char *), syscheck->dir);
             syscheck->dir[pl + 1] = NULL;
-            os_strdup(entry, syscheck->dir[pl]);
+            os_strdup(store_entry, syscheck->dir[pl]);
 
             os_calloc(2, sizeof(int), syscheck->opts);
             syscheck->opts[pl + 1] = 0;
@@ -63,7 +69,7 @@ int dump_syscheck_entry(syscheck_config *syscheck, const char *entry, int vals, 
             os_realloc(syscheck->dir, (pl + 2) * sizeof(char *),
                        syscheck->dir);
             syscheck->dir[pl + 1] = NULL;
-            os_strdup(entry, syscheck->dir[pl]);
+            os_strdup(store_entry, syscheck->dir[pl]);
 
             os_realloc(syscheck->opts, (pl + 2) * sizeof(int),
                        syscheck->opts);
@@ -75,18 +81,30 @@ int dump_syscheck_entry(syscheck_config *syscheck, const char *entry, int vals, 
             syscheck->filerestrict[pl] = NULL;
             syscheck->filerestrict[pl + 1] = NULL;
         }
+#ifdef WIN32
+        free(utf8_entry);
+#endif
         if (restrictfile) {
+#ifdef WIN32
+            char *utf8_restrict = os_win_ensure_utf8(restrictfile);
+            const char *compile_restrict = utf8_restrict ? utf8_restrict : restrictfile;
+#else
+            const char *compile_restrict = restrictfile;
+#endif
             os_calloc(1, sizeof(OSMatch), syscheck->filerestrict[pl]);
-            if (!OSMatch_Compile(restrictfile, syscheck->filerestrict[pl], 0)) {
+            if (!OSMatch_Compile(compile_restrict, syscheck->filerestrict[pl], 0)) {
                 OSMatch *ptm;
 
                 ptm = syscheck->filerestrict[pl];
 
-                merror(REGEX_COMPILE, __local_name, restrictfile,
+                merror(REGEX_COMPILE, __local_name, compile_restrict,
                        ptm->error);
                 free(syscheck->filerestrict[pl]);
                 syscheck->filerestrict[pl] = NULL;
             }
+#ifdef WIN32
+            free(utf8_restrict);
+#endif
         }
     }
 
@@ -438,55 +456,73 @@ static int read_attr(syscheck_config *syscheck, const char *dirs, char **g_attrs
         }
 
         /* Add directory - look for the last available */
-        j = 0;
-        while (syscheck->dir && syscheck->dir[j]) {
-            /* Duplicate entry */
-            if (strcmp(syscheck->dir[j], tmp_dir) == 0) {
-                merror(SK_DUP, __local_name, tmp_dir);
-                ret = 1;
-                goto out_free;
-            }
-
-            j++;
-        }
-
-        /* Check for glob */
-	/* The mingw32 builder used by travis.ci can't find glob.h 
-	 * Yet glob must work on actual win32.  
-	 */
-#ifndef __MINGW32__ 
-        if (strchr(tmp_dir, '*') ||
-                strchr(tmp_dir, '?') ||
-                strchr(tmp_dir, '[')) {
-            int gindex = 0;
-            glob_t g;
-
-            if (glob(tmp_dir, 0, NULL, &g) != 0) {
-                merror(GLOB_ERROR, __local_name, tmp_dir);
-                ret = 1;
-                goto out_free;
-            }
-
-            if (g.gl_pathv[0] == NULL) {
-                merror(GLOB_NFOUND, __local_name, tmp_dir);
-                ret = 1;
-                goto out_free;
-            }
-
-            while (g.gl_pathv[gindex]) {
-                dump_syscheck_entry(syscheck, g.gl_pathv[gindex], opts, 0, restrictfile);
-                gindex++;
-            }
-
-            globfree(&g);
-        }
-
-        else {
-            dump_syscheck_entry(syscheck, tmp_dir, opts, 0, restrictfile);
-        }
+        {
+#ifdef WIN32
+            char *utf8_dir = os_win_ensure_utf8(tmp_dir);
+            const char *norm_dir = utf8_dir ? utf8_dir : tmp_dir;
 #else
-	dump_syscheck_entry(syscheck, tmp_dir, opts, 0, restrictfile);
+            const char *norm_dir = tmp_dir;
 #endif
+            j = 0;
+            while (syscheck->dir && syscheck->dir[j]) {
+                /* Duplicate entry */
+                if (strcmp(syscheck->dir[j], norm_dir) == 0) {
+                    merror(SK_DUP, __local_name, norm_dir);
+#ifdef WIN32
+                    free(utf8_dir);
+#endif
+                    ret = 1;
+                    goto out_free;
+                }
+
+                j++;
+            }
+
+            /* Check for glob */
+            /* The mingw32 builder used by travis.ci can't find glob.h
+             * Yet glob must work on actual win32.
+             */
+#ifndef __MINGW32__
+            if (strchr(norm_dir, '*') ||
+                    strchr(norm_dir, '?') ||
+                    strchr(norm_dir, '[')) {
+                int gindex = 0;
+                glob_t g;
+
+                if (glob(norm_dir, 0, NULL, &g) != 0) {
+                    merror(GLOB_ERROR, __local_name, norm_dir);
+#ifdef WIN32
+                    free(utf8_dir);
+#endif
+                    ret = 1;
+                    goto out_free;
+                }
+
+                if (g.gl_pathv[0] == NULL) {
+                    merror(GLOB_NFOUND, __local_name, norm_dir);
+#ifdef WIN32
+                    free(utf8_dir);
+#endif
+                    ret = 1;
+                    goto out_free;
+                }
+
+                while (g.gl_pathv[gindex]) {
+                    dump_syscheck_entry(syscheck, g.gl_pathv[gindex], opts, 0, restrictfile);
+                    gindex++;
+                }
+
+                globfree(&g);
+            } else {
+                dump_syscheck_entry(syscheck, norm_dir, opts, 0, restrictfile);
+            }
+#else
+            dump_syscheck_entry(syscheck, norm_dir, opts, 0, restrictfile);
+#endif
+#ifdef WIN32
+            free(utf8_dir);
+#endif
+        }
 
         if (restrictfile) {
             free(restrictfile);
@@ -556,7 +592,13 @@ int Read_Syscheck(XML_NODE node, void *configp, __attribute__((unused)) void *ma
             char dirs[OS_MAXSTR];
 
 #ifdef WIN32
-            ExpandEnvironmentStrings(node[i]->content, dirs, sizeof(dirs) - 1);
+            if (os_win_expand_env_utf8(node[i]->content, dirs, sizeof(dirs)) != 0) {
+                char *utf8_raw = os_win_ensure_utf8(node[i]->content);
+                const char *src_raw = utf8_raw ? utf8_raw : node[i]->content;
+                strncpy(dirs, src_raw, sizeof(dirs) - 1);
+                dirs[sizeof(dirs) - 1] = '\0';
+                free(utf8_raw);
+            }
             os_normalize_path(dirs);
             /* 32-bit agents on 64-bit Windows redirect System32 to SysWOW64.
              * Remap to Sysnative so configured System32 paths watch native
@@ -733,12 +775,28 @@ int Read_Syscheck(XML_NODE node, void *configp, __attribute__((unused)) void *ma
                     os_calloc(1, sizeof(OSMatch),
                               syscheck->ignore_regex[ign_size]);
 
-                    if (!OSMatch_Compile(node[i]->content,
-                                         syscheck->ignore_regex[ign_size], 0)) {
-                        mt_pt = (OSMatch *)syscheck->ignore_regex[ign_size];
-                        merror(REGEX_COMPILE, __local_name, node[i]->content,
-                               mt_pt->error);
-                        return (0);
+                    {
+#ifdef WIN32
+                        char *utf8_re = os_win_ensure_utf8(node[i]->content);
+                        const char *compile_re = utf8_re ? utf8_re : node[i]->content;
+#else
+                        const char *compile_re = node[i]->content;
+#endif
+                        if (!OSMatch_Compile(compile_re,
+                                             syscheck->ignore_regex[ign_size], 0)) {
+                            mt_pt = (OSMatch *)syscheck->ignore_regex[ign_size];
+                            merror(REGEX_COMPILE, __local_name, compile_re,
+                                   mt_pt->error);
+                            free(syscheck->ignore_regex[ign_size]);
+                            syscheck->ignore_regex[ign_size] = NULL;
+#ifdef WIN32
+                            free(utf8_re);
+#endif
+                            return (OS_INVALID);
+                        }
+#ifdef WIN32
+                        free(utf8_re);
+#endif
                     }
                 } else {
                     if (node[i]->attributes[0] != NULL) {
@@ -749,22 +807,33 @@ int Read_Syscheck(XML_NODE node, void *configp, __attribute__((unused)) void *ma
             }
 
             /* Add if simple entry -- check for duplicates */
-            else if (!os_IsStrOnArray(node[i]->content, syscheck->ignore)) {
-                if (!syscheck->ignore) {
-                    os_calloc(2, sizeof(char *), syscheck->ignore);
-                    syscheck->ignore[0] = NULL;
-                    syscheck->ignore[1] = NULL;
-                } else {
-                    while (syscheck->ignore[ign_size] != NULL) {
-                        ign_size++;
-                    }
+            else {
+#ifdef WIN32
+                char *utf8_ign = os_win_ensure_utf8(node[i]->content);
+                const char *store_ign = utf8_ign ? utf8_ign : node[i]->content;
+#else
+                const char *store_ign = node[i]->content;
+#endif
+                if (!os_IsStrOnArray(store_ign, syscheck->ignore)) {
+                    if (!syscheck->ignore) {
+                        os_calloc(2, sizeof(char *), syscheck->ignore);
+                        syscheck->ignore[0] = NULL;
+                        syscheck->ignore[1] = NULL;
+                    } else {
+                        while (syscheck->ignore[ign_size] != NULL) {
+                            ign_size++;
+                        }
 
-                    os_realloc(syscheck->ignore,
-                               sizeof(char *) * (ign_size + 2),
-                               syscheck->ignore);
-                    syscheck->ignore[ign_size + 1] = NULL;
+                        os_realloc(syscheck->ignore,
+                                   sizeof(char *) * (ign_size + 2),
+                                   syscheck->ignore);
+                        syscheck->ignore[ign_size + 1] = NULL;
+                    }
+                    os_strdup(store_ign, syscheck->ignore[ign_size]);
                 }
-                os_strdup(node[i]->content, syscheck->ignore[ign_size]);
+#ifdef WIN32
+                free(utf8_ign);
+#endif
             }
         }
 

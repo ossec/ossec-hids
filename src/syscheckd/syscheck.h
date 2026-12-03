@@ -148,6 +148,20 @@ int fim_lstat_monitored(const char *path, struct stat *st);
  * only the final component. */
 FILE *fim_fopen_monitored(const char *path, int follow_leaf);
 
+#ifdef WIN32
+/* Wide-character Win32 filesystem wrappers accepting UTF-8 paths (falling
+ * back to CP_ACP for legacy ANSI config entries) so filenames outside the
+ * active code page are neither best-fit aliased nor silently dropped.
+ */
+int fim_win_stat(const char *path, struct stat *st);
+int fim_win_open(const char *path, int flags);
+FILE *fim_win_fopen(const char *path, const char *mode);
+DWORD fim_win_get_file_attributes(const char *path);
+HANDLE fim_win_create_file(const char *path, DWORD access, DWORD share,
+                           LPSECURITY_ATTRIBUTES sa, DWORD disp, DWORD flags,
+                           HANDLE tmpl);
+#endif
+
 int send_syscheck_msg(const char *msg) __attribute__((nonnull));
 int send_rootcheck_msg(const char *msg) __attribute__((nonnull));
 

@@ -51,7 +51,7 @@ int realtime_checksumfile(const char *file_name)
      * changed file; only read_file() below scans and watches it. Report
      * the deletion and continue as a new path. */
 #ifdef WIN32
-    if (buf != NULL && stat(file_name, &statbuf) == 0 && S_ISDIR(statbuf.st_mode))
+    if (buf != NULL && fim_win_stat(file_name, &statbuf) == 0 && S_ISDIR(statbuf.st_mode))
 #else
     if (buf != NULL && lstat(file_name, &statbuf) == 0 && S_ISDIR(statbuf.st_mode))
 #endif
@@ -355,7 +355,7 @@ static int rt_path_missing(const char *path)
     struct stat st;
 
 #ifdef WIN32
-    if (stat(path, &st) < 0 && (errno == ENOENT || errno == ENOTDIR))
+    if (fim_win_stat(path, &st) < 0 && (errno == ENOENT || errno == ENOTDIR))
 #else
     if (lstat(path, &st) < 0 && (errno == ENOENT || errno == ENOTDIR))
 #endif
@@ -1081,11 +1081,12 @@ void CALLBACK RTCallBack(DWORD dwerror, DWORD dwBytes, LPOVERLAPPED overlap)
 {
     int lcount;
     size_t offset = 0;
+    size_t buf_limit;
     char wdchar[32 + 1];
     char final_path[MAX_LINE + 1];
     win32rtfim *rtlocald;
     PFILE_NOTIFY_INFORMATION pinfo;
-    TCHAR finalfile[MAX_PATH];
+    char finalfile[MAX_LINE + 1];
 
     /* Resolve the watch that completed this overlapped I/O. Keys are the
      * Offset values assigned in realtime_adddir(), not a fixed "0". */
@@ -1128,27 +1129,71 @@ void CALLBACK RTCallBack(DWORD dwerror, DWORD dwBytes, LPOVERLAPPED overlap)
         return;
     }
 
+    buf_limit = (size_t)dwBytes;
+    if (buf_limit > sizeof(rtlocald->buffer)) {
+        buf_limit = sizeof(rtlocald->buffer);
+    }
+
     do {
+        size_t hdr_size = offsetof(FILE_NOTIFY_INFORMATION, FileName);
+        size_t next_off;
+        int wlen;
+        int n;
+
+        if (offset > buf_limit || buf_limit - offset < hdr_size) {
+            merror("%s: ERROR: Truncated real time event header on '%s'.",
+                   ARGV0, rtlocald->dir);
+            break;
+        }
+
         pinfo = (PFILE_NOTIFY_INFORMATION) &rtlocald->buffer[offset];
-        offset += pinfo->NextEntryOffset;
+        next_off = (size_t)pinfo->NextEntryOffset;
 
-        lcount = WideCharToMultiByte(CP_ACP, 0, pinfo->FileName,
-                                     pinfo->FileNameLength / sizeof(WCHAR),
-                                     finalfile, MAX_PATH - 1, NULL, NULL);
-        finalfile[lcount] = TEXT('\0');
+        if (pinfo->FileNameLength == 0 ||
+                (pinfo->FileNameLength % sizeof(WCHAR)) != 0 ||
+                (size_t)pinfo->FileNameLength > buf_limit - offset - hdr_size ||
+                pinfo->FileNameLength / sizeof(WCHAR) > (size_t)INT_MAX) {
+            merror("%s: ERROR: Invalid real time filename length (%lu) on '%s'; "
+                   "skipping event.",
+                   ARGV0, (unsigned long)pinfo->FileNameLength, rtlocald->dir);
+        } else {
+            wlen = (int)(pinfo->FileNameLength / sizeof(WCHAR));
+            lcount = os_win_wide_to_utf8(pinfo->FileName, wlen,
+                                         finalfile, sizeof(finalfile));
+            if (lcount <= 0) {
+                merror("%s: ERROR: Unable to convert real time filename under "
+                       "'%s' to UTF-8 (error %lu); skipping event.",
+                       ARGV0, rtlocald->dir, (unsigned long)GetLastError());
+            } else {
+                /* Build a path that matches scheduled FIM (forward-slash form).
+                 * Credit: Brad Lhotsky (@reyjrar) for identifying the realtime vs
+                 * full-scan slash mismatch in PR #235.
+                 */
+                n = snprintf(final_path, sizeof(final_path), "%s/%s",
+                             rtlocald->dir, finalfile);
+                if (n < 0 || (size_t)n >= sizeof(final_path)) {
+                    merror("%s: ERROR: Real time path too long under '%s'; "
+                           "skipping event.", ARGV0, rtlocald->dir);
+                } else {
+                    os_normalize_path(final_path);
 
-        /* Build a path that matches scheduled FIM (forward-slash form).
-         * Credit: Brad Lhotsky (@reyjrar) for identifying the realtime vs
-         * full-scan slash mismatch in PR #235.
-         */
-        final_path[MAX_LINE] = '\0';
-        snprintf(final_path, MAX_LINE, "%s/%s", rtlocald->dir, finalfile);
-        os_normalize_path(final_path);
+                    /* Queue the change. A locked truncate must be retried after
+                     * this callback returns; closing the file is not a new event. */
+                    realtime_enqueue(final_path);
+                }
+            }
+        }
 
-        /* Queue the change. A locked truncate must be retried after
-         * this callback returns; closing the file is not a new event. */
-        realtime_enqueue(final_path);
-    } while (pinfo->NextEntryOffset != 0);
+        if (next_off == 0) {
+            break;
+        }
+        if (next_off > buf_limit - offset) {
+            merror("%s: ERROR: Truncated real time event chain on '%s'.",
+                   ARGV0, rtlocald->dir);
+            break;
+        }
+        offset += next_off;
+    } while (1);
 
     realtime_win32read(rtlocald);
 
@@ -1222,13 +1267,13 @@ int realtime_adddir(const char *dir, int opts)
 
     os_calloc(1, sizeof(win32rtfim), rtlocald);
 
-    rtlocald->h = CreateFile(dir,
-                             FILE_LIST_DIRECTORY,
-                             FILE_SHARE_DELETE | FILE_SHARE_READ | FILE_SHARE_WRITE,
-                             NULL,
-                             OPEN_EXISTING,
-                             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED,
-                             NULL);
+    rtlocald->h = fim_win_create_file(dir,
+                                      FILE_LIST_DIRECTORY,
+                                      FILE_SHARE_DELETE | FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                      NULL,
+                                      OPEN_EXISTING,
+                                      FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED,
+                                      NULL);
 
 
     if (rtlocald->h == INVALID_HANDLE_VALUE ||
@@ -1256,8 +1301,12 @@ int realtime_adddir(const char *dir, int opts)
         return (0);
     }
 
-    /* Add final elements to the hash */
-    os_strdup(dir, rtlocald->dir);
+    /* Add final elements to the hash (ensure UTF-8 watch root so RTCallBack
+     * never concatenates legacy ACP root bytes with UTF-8 filenames). */
+    rtlocald->dir = os_win_ensure_utf8(dir);
+    if (rtlocald->dir == NULL) {
+        os_strdup(dir, rtlocald->dir);
+    }
     OSHash_Add(syscheck.realtime->dirtb, strdup(wdchar), rtlocald);
 
     /* Add directory to be monitored */

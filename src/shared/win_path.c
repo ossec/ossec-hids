@@ -7,12 +7,16 @@
  * Foundation
  */
 
+#include <limits.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "file_op.h"
 
 #ifdef WIN32
-#include <windows.h>
+#ifndef WC_ERR_INVALID_CHARS
+#define WC_ERR_INVALID_CHARS 0x00000080
+#endif
 #endif
 
 static int os_path_sep(char c)
@@ -179,5 +183,214 @@ int os_win_is_wow64(void)
         return (cached);
     }
 #endif
+}
+
+WCHAR *os_win_utf8_to_wide(const char *s)
+{
+    int need;
+    WCHAR *wbuf;
+    unsigned int cp = CP_UTF8;
+    DWORD flags = MB_ERR_INVALID_CHARS;
+
+    if (s == NULL) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return (NULL);
+    }
+
+    need = MultiByteToWideChar(cp, flags, s, -1, NULL, 0);
+    if (need <= 0) {
+        DWORD err = GetLastError();
+        if (err != ERROR_NO_UNICODE_TRANSLATION) {
+            SetLastError(err);
+            return (NULL);
+        }
+        /* Legacy ANSI configuration path (e.g. CP1252/CP932 ossec.conf). */
+        cp = CP_ACP;
+        flags = 0;
+        need = MultiByteToWideChar(cp, flags, s, -1, NULL, 0);
+        if (need <= 0) {
+            return (NULL);
+        }
+    }
+
+    wbuf = (WCHAR *)malloc((size_t)need * sizeof(WCHAR));
+    if (wbuf == NULL) {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return (NULL);
+    }
+
+    if (MultiByteToWideChar(cp, flags, s, -1, wbuf, need) <= 0) {
+        DWORD err = GetLastError();
+        free(wbuf);
+        SetLastError(err);
+        return (NULL);
+    }
+
+    return (wbuf);
+}
+
+int os_win_wide_to_utf8(const WCHAR *w, int wlen, char *out, size_t out_sz)
+{
+    int n;
+    int cap;
+
+    if (w == NULL || out == NULL || out_sz == 0) {
+        if (out != NULL && out_sz > 0) {
+            out[0] = '\0';
+        }
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return (-1);
+    }
+
+    if (wlen == 0) {
+        out[0] = '\0';
+        return (0);
+    }
+
+    if (wlen > 0) {
+        int i;
+
+        /* Reject embedded NUL in counted buffers (e.g. ReadDirectoryChangesW). */
+        for (i = 0; i < wlen; i++) {
+            if (w[i] == 0) {
+                out[0] = '\0';
+                SetLastError(ERROR_INVALID_PARAMETER);
+                return (-1);
+            }
+        }
+        if (out_sz <= 1) {
+            out[0] = '\0';
+            SetLastError(ERROR_INSUFFICIENT_BUFFER);
+            return (-1);
+        }
+        cap = (out_sz - 1 > (size_t)INT_MAX) ? INT_MAX : (int)(out_sz - 1);
+        n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS,
+                                w, wlen, out, cap, NULL, NULL);
+        if (n <= 0) {
+            out[0] = '\0';
+            return (-1);
+        }
+        out[n] = '\0';
+        return (n);
+    }
+
+    cap = (out_sz > (size_t)INT_MAX) ? INT_MAX : (int)out_sz;
+    n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS,
+                            w, -1, out, cap, NULL, NULL);
+    if (n <= 0) {
+        out[0] = '\0';
+        return (-1);
+    }
+    out[n - 1] = '\0';
+    return (n - 1);
+}
+
+char *os_win_ensure_utf8(const char *s)
+{
+    int wlen;
+    WCHAR *wbuf;
+    int ulen;
+    char *ubuf;
+
+    if (s == NULL) {
+        return (NULL);
+    }
+
+    /* Already valid UTF-8 (including pure ASCII): keep as-is. */
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, NULL, 0) > 0) {
+        size_t slen = strlen(s);
+        ubuf = (char *)malloc(slen + 1);
+        if (ubuf == NULL) {
+            return (NULL);
+        }
+        memcpy(ubuf, s, slen + 1);
+        return (ubuf);
+    }
+
+    wlen = MultiByteToWideChar(CP_ACP, 0, s, -1, NULL, 0);
+    if (wlen <= 0) {
+        return (NULL);
+    }
+    wbuf = (WCHAR *)malloc((size_t)wlen * sizeof(WCHAR));
+    if (wbuf == NULL) {
+        return (NULL);
+    }
+    if (MultiByteToWideChar(CP_ACP, 0, s, -1, wbuf, wlen) <= 0) {
+        free(wbuf);
+        return (NULL);
+    }
+
+    ulen = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS,
+                               wbuf, -1, NULL, 0, NULL, NULL);
+    if (ulen <= 0) {
+        free(wbuf);
+        return (NULL);
+    }
+    ubuf = (char *)malloc((size_t)ulen);
+    if (ubuf == NULL) {
+        free(wbuf);
+        return (NULL);
+    }
+    if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS,
+                            wbuf, -1, ubuf, ulen, NULL, NULL) <= 0) {
+        free(wbuf);
+        free(ubuf);
+        return (NULL);
+    }
+
+    free(wbuf);
+    return (ubuf);
+}
+
+int os_win_expand_env_utf8(const char *src, char *out, size_t out_sz)
+{
+    WCHAR *wsrc;
+    WCHAR *wexp;
+    DWORD need;
+    DWORD written;
+
+    if (src == NULL || out == NULL || out_sz == 0) {
+        if (out != NULL && out_sz > 0) {
+            out[0] = '\0';
+        }
+        return (-1);
+    }
+
+    wsrc = os_win_utf8_to_wide(src);
+    if (wsrc == NULL) {
+        out[0] = '\0';
+        return (-1);
+    }
+
+    need = ExpandEnvironmentStringsW(wsrc, NULL, 0);
+    if (need == 0) {
+        free(wsrc);
+        out[0] = '\0';
+        return (-1);
+    }
+
+    wexp = (WCHAR *)malloc((size_t)need * sizeof(WCHAR));
+    if (wexp == NULL) {
+        free(wsrc);
+        out[0] = '\0';
+        return (-1);
+    }
+
+    written = ExpandEnvironmentStringsW(wsrc, wexp, need);
+    free(wsrc);
+    if (written == 0 || written > need) {
+        free(wexp);
+        out[0] = '\0';
+        return (-1);
+    }
+
+    if (os_win_wide_to_utf8(wexp, -1, out, out_sz) < 0) {
+        free(wexp);
+        out[0] = '\0';
+        return (-1);
+    }
+
+    free(wexp);
+    return (0);
 }
 #endif /* WIN32 */

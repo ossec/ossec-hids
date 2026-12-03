@@ -35,8 +35,10 @@ static int read_dir_depth_warned = 0;
 
 static int read_file_at(DIR *parent, const char *entry_name,
                         const char *file_name, int opts, OSMatch *restriction);
+#ifndef WIN32
 static int read_dir_on(DIR *dp, const char *dir_name, int opts,
                        OSMatch *restriction);
+#endif
 
 int read_file(const char *file_name, int opts, OSMatch *restriction)
 {
@@ -50,6 +52,11 @@ static int read_file_at(DIR *parent, const char *entry_name,
     char *buf;
     char sha1s;
     struct stat statbuf;
+
+#ifdef WIN32
+    (void)parent;
+    (void)entry_name;
+#endif
 
     /* Check if the file should be ignored */
     if (syscheck.ignore) {
@@ -85,7 +92,7 @@ static int read_file_at(DIR *parent, const char *entry_name,
     }
 
     /* Win32 does not have lstat */
-    if (stat(file_name, &statbuf) < 0)
+    if (fim_win_stat(file_name, &statbuf) < 0)
 #else
     if (parent != NULL && entry_name != NULL) {
         if (fim_lstat_entry(parent, entry_name, file_name, &statbuf) < 0) {
@@ -94,7 +101,9 @@ static int read_file_at(DIR *parent, const char *entry_name,
     } else if (fim_lstat_monitored(file_name, &statbuf) < 0)
 #endif
     {
+#ifndef WIN32
 stat_failed:
+#endif
         if (errno == ENOTDIR || errno == ELOOP) {
 		/*Deletion message sending*/
 		char alert_msg[PATH_MAX+4];
@@ -122,9 +131,14 @@ stat_failed:
 
 #ifdef WIN32
         /* Directory links are not supported */
-        if (GetFileAttributes(file_name) & FILE_ATTRIBUTE_REPARSE_POINT) {
-            merror("%s: WARN: Links are not supported: '%s'", ARGV0, file_name);
-            return (-1);
+        {
+            DWORD dir_attrs = fim_win_get_file_attributes(file_name);
+            if (dir_attrs != INVALID_FILE_ATTRIBUTES &&
+                    (dir_attrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
+                merror("%s: WARN: Links are not supported: '%s'", ARGV0, file_name);
+                /* Skipped for good, not a failure the realtime queue can retry */
+                return (0);
+            }
         }
 #endif
 #ifndef WIN32
@@ -291,7 +305,7 @@ stat_failed:
                 memset(&acl, 0, sizeof(acl));
 
                 if (opts & CHECK_ATTRS) {
-                    win_attrs = GetFileAttributes(file_name);
+                    win_attrs = fim_win_get_file_attributes(file_name);
                     if (win_attrs == INVALID_FILE_ATTRIBUTES) {
                         merror("%s: WARN: Unable to get attributes for '%s' (%lu); "
                                "continuing without attribute baseline",
@@ -395,9 +409,9 @@ stat_failed:
                  * Never send CreateFile=/GetSecurityInfo= on the integrity
                  * channel (#1581); log and skip this file for the scan. */
                 alert_msg[OS_MAXSTR] = '\0';
-                hFile = CreateFile(file_name, GENERIC_READ,
-                                   FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                   NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+                hFile = fim_win_create_file(file_name, GENERIC_READ,
+                                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                            NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
                 if (hFile == INVALID_HANDLE_VALUE) {
                     c_read_warn("%s: WARN: CreateFile failed for '%s' (%lu); "
                                 "skipping file this scan",
@@ -712,15 +726,44 @@ stat_failed:
     return (0);
 }
 
+#ifdef WIN32
+static int win_is_default_optional_path(const char *dir_name)
+{
+    int di = 0;
+    const char *defaultfilesn[] = {
+        "C:/autoexec.bat",
+        "C:/config.sys",
+        "C:/WINDOWS/System32/eventcreate.exe",
+        "C:/WINDOWS/System32/eventtriggers.exe",
+        "C:/WINDOWS/System32/tlntsvr.exe",
+        "C:/WINDOWS/System32/Tasks",
+        NULL
+    };
+
+    while (defaultfilesn[di] != NULL) {
+        if (strcmp(defaultfilesn[di], dir_name) == 0) {
+            return (1);
+        }
+        di++;
+    }
+    return (0);
+}
+
 int read_dir(const char *dir_name, int opts, OSMatch *restriction)
 {
-    short is_nfs;
-    DIR *dp;
+    size_t dir_size;
+    size_t wlen = 0;
+    WCHAR *wdir;
+    WCHAR *wpat;
+    DWORD attrs;
+    DWORD err;
+    WIN32_FIND_DATAW fdata;
+    HANDLE hfind;
+    char f_name[PATH_MAX + 2];
+    char entry_utf8[MAX_PATH * 3 + 1];
+    int warned_long = 0;
 
-#ifdef WIN32
-    /* opendir() is FindFirstFile. Refuse before it contacts a
-     * UNC path or a mapped drive.
-     */
+    /* FindFirstFileW contacts the target immediately; refuse UNC / mapped drives. */
     if (os_win_network_path(dir_name)) {
         merror(WIN_NETPATH, ARGV0, dir_name);
         if (read_dir_track_complete) {
@@ -728,7 +771,186 @@ int read_dir(const char *dir_name, int opts, OSMatch *restriction)
         }
         return (-1);
     }
-#endif
+
+    /* Directory should be valid */
+    dir_size = strlen(dir_name);
+    if (dir_size > PATH_MAX) {
+        merror(NULL_ERROR, ARGV0);
+        if (read_dir_track_complete) {
+            read_dir_incomplete = 1;
+        }
+        return (-1);
+    }
+
+    /* Every level is a recursion, so do not follow a tree forever */
+    if (read_dir_depth >= MAX_DIR_DEPTH) {
+        if (!read_dir_depth_warned) {
+            merror("%s: WARN: Directory '%s' is %d or more levels deep. "
+                   "Not scanning it.", ARGV0, dir_name, MAX_DIR_DEPTH);
+            read_dir_depth_warned = 1;
+        }
+        if (read_dir_track_complete) {
+            read_dir_incomplete = 1;
+        }
+        return (-1);
+    }
+
+    if (syscheck.skip_nfs) {
+        short is_nfs = IsNFS(dir_name);
+        if (is_nfs != 0) {
+            if (read_dir_track_complete) {
+                read_dir_incomplete = 1;
+            }
+            return (is_nfs);
+        }
+    }
+
+    wdir = os_win_utf8_to_wide(dir_name);
+    if (wdir == NULL) {
+        merror("%s: WARN: Unable to convert directory path '%s' to UTF-16 (error %lu).",
+               ARGV0, dir_name, (unsigned long)GetLastError());
+        if (read_dir_track_complete) {
+            read_dir_incomplete = 1;
+        }
+        return (-1);
+    }
+
+    attrs = GetFileAttributesW(wdir);
+    if (attrs == INVALID_FILE_ATTRIBUTES) {
+        err = GetLastError();
+        free(wdir);
+        if (!win_is_default_optional_path(dir_name)) {
+            merror("%s: WARN: Error opening directory: '%s': error %lu",
+                   ARGV0, dir_name, (unsigned long)err);
+        }
+        if (read_dir_track_complete) {
+            read_dir_incomplete = 1;
+        }
+        return (-1);
+    }
+
+    /* Configured <directories> entry can be a single file (ENOTDIR on POSIX). */
+    if (!(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+        free(wdir);
+        if (read_file(dir_name, opts, restriction) == 0) {
+            return (0);
+        }
+        if (!win_is_default_optional_path(dir_name)) {
+            merror("%s: WARN: Error opening directory: '%s': %s ",
+                   ARGV0, dir_name, strerror(errno));
+        }
+        if (read_dir_track_complete) {
+            read_dir_incomplete = 1;
+        }
+        return (-1);
+    }
+
+    /* Build wide wildcard search pattern: "<wdir>\*" (or "<wdir>*" if trailing sep). */
+    while (wdir[wlen] != 0) {
+        wlen++;
+    }
+    os_calloc(wlen + 3, sizeof(WCHAR), wpat);
+    memcpy(wpat, wdir, wlen * sizeof(WCHAR));
+    if (wlen > 0 && wpat[wlen - 1] != (WCHAR)'\\' && wpat[wlen - 1] != (WCHAR)'/') {
+        wpat[wlen++] = (WCHAR)'\\';
+    }
+    wpat[wlen++] = (WCHAR)'*';
+    wpat[wlen] = 0;
+
+    hfind = FindFirstFileW(wpat, &fdata);
+    err = GetLastError();
+    free(wpat);
+    free(wdir);
+
+    if (hfind == INVALID_HANDLE_VALUE) {
+        /* Empty root directory (e.g. drive root without '.' / '..'). */
+        if (err == ERROR_FILE_NOT_FOUND) {
+            if (opts & CHECK_REALTIME) {
+                realtime_adddir(dir_name, opts);
+            }
+            return (0);
+        }
+        if (!win_is_default_optional_path(dir_name)) {
+            merror("%s: WARN: Error opening directory: '%s': error %lu",
+                   ARGV0, dir_name, (unsigned long)err);
+        }
+        if (read_dir_track_complete) {
+            read_dir_incomplete = 1;
+        }
+        return (-1);
+    }
+
+    /* Check for real time flag */
+    if (opts & CHECK_REALTIME) {
+        realtime_adddir(dir_name, opts);
+    }
+
+    f_name[PATH_MAX + 1] = '\0';
+    do {
+        /* Ignore . and .. */
+        if (fdata.cFileName[0] == (WCHAR)'.' &&
+                (fdata.cFileName[1] == 0 ||
+                 (fdata.cFileName[1] == (WCHAR)'.' && fdata.cFileName[2] == 0))) {
+            continue;
+        }
+
+        if (os_win_wide_to_utf8(fdata.cFileName, -1,
+                                entry_utf8, sizeof(entry_utf8)) < 0) {
+            merror("%s: WARN: Unable to convert filename under '%s' to UTF-8 "
+                   "(error %lu); skipping entry.",
+                   ARGV0, dir_name, (unsigned long)GetLastError());
+            if (read_dir_track_complete) {
+                read_dir_incomplete = 1;
+            }
+            continue;
+        }
+
+        if (strchr(entry_utf8, '/') != NULL || strchr(entry_utf8, '\\') != NULL) {
+            continue;
+        }
+
+        if (OS_SyscheckJoinEntryPath(f_name, sizeof(f_name), dir_name, dir_size,
+                                     entry_utf8) != 0) {
+            if (!warned_long) {
+                merror("%s: WARN: Path too long, skipping entries under '%s'",
+                       ARGV0, dir_name);
+                warned_long = 1;
+            }
+            if (read_dir_track_complete) {
+                read_dir_incomplete = 1;
+            }
+            continue;
+        }
+
+        if ((opts & CHECK_NORECURSE) &&
+                (fdata.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            continue;
+        }
+
+        read_dir_depth++;
+        read_file_at(NULL, NULL, f_name, opts, restriction);
+        read_dir_depth--;
+    } while (FindNextFileW(hfind, &fdata));
+
+    err = GetLastError();
+    FindClose(hfind);
+    if (err != ERROR_NO_MORE_FILES) {
+        merror("%s: WARN: Error reading directory: '%s': error %lu",
+               ARGV0, dir_name, (unsigned long)err);
+        if (read_dir_track_complete) {
+            read_dir_incomplete = 1;
+        }
+        return (-1);
+    }
+
+    return (0);
+}
+#else /* !WIN32 */
+
+int read_dir(const char *dir_name, int opts, OSMatch *restriction)
+{
+    short is_nfs;
+    DIR *dp;
 
     /* Directory should be valid */
     if (strlen(dir_name) > PATH_MAX) {
@@ -776,34 +998,10 @@ int read_dir(const char *dir_name, int opts, OSMatch *restriction)
             }
         }
 
-#ifdef WIN32
-        int di = 0;
-        char *(defaultfilesn[]) = {
-            "C:/autoexec.bat",
-            "C:/config.sys",
-            "C:/WINDOWS/System32/eventcreate.exe",
-            "C:/WINDOWS/System32/eventtriggers.exe",
-            "C:/WINDOWS/System32/tlntsvr.exe",
-            "C:/WINDOWS/System32/Tasks",
-            NULL
-        };
-        while (defaultfilesn[di] != NULL) {
-            if (strcmp(defaultfilesn[di], dir_name) == 0) {
-                break;
-            }
-            di++;
-        }
-
-        if (defaultfilesn[di] == NULL) {
-            merror("%s: WARN: Error opening directory: '%s': %s ",
-                   ARGV0, dir_name, strerror(errno));
-        }
-#else
         merror("%s: WARN: Error opening directory: '%s': %s ",
                ARGV0,
                dir_name,
                strerror(errno));
-#endif /* WIN32 */
         if (read_dir_track_complete) {
             read_dir_incomplete = 1;
         }
@@ -853,7 +1051,7 @@ static int read_dir_on(DIR *dp, const char *dir_name, int opts,
 
     /* Check for real time flag */
     if (opts & CHECK_REALTIME) {
-#if defined(INOTIFY_ENABLED) || defined(WIN32)
+#if defined(INOTIFY_ENABLED)
         realtime_adddir(dir_name, opts);
 #else
         merror("%s: WARN: realtime monitoring request on unsupported system for '%s'",
@@ -925,6 +1123,7 @@ static int read_dir_on(DIR *dp, const char *dir_name, int opts,
     closedir(dp);
     return (0);
 }
+#endif /* WIN32 */
 
 /* Like read_dir(), but returns -1 if any directory in the tree could not
  * be opened (including nested dirs). Used when a failed walk must not be
