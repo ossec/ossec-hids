@@ -163,7 +163,12 @@ REGRESSION_BINS = \
 	issue_2nlm3gpl_crypto_method_auth \
 	issue_reflected_manager_msg \
 	sonicwall_thread_match \
-	issue_sid_list_noisy_agent
+	issue_sid_list_noisy_agent \
+	issue_matched_other_source \
+	issue_markgroup_dup_link \
+	issue_custom_alert_token_reexpand \
+	issue_alerts_log_blank_line \
+	issue_rootcheck_db_index
 
 .PHONY: all check clean
 
@@ -1618,6 +1623,56 @@ multiline_underflow: tests/regressions/multiline_underflow.c logcollector/read_m
 addagent/validate.o: addagent/validate.c
 	$(CC) $(CFLAGS) -c addagent/validate.c -o $@
 
+# ANT-2026-1HV0RN3K: one source's composite alert must not end another source's search.
+issue_matched_other_source: tests/regressions/issue_matched_other_source.c $(CORRELATION_OBJS) shared.a
+	$(CC) $(CFLAGS) -o $@ tests/regressions/issue_matched_other_source.c $(CORRELATION_OBJS) $(BASIC_LIBS)
+
+# ANT-2026-0KJTBXY2: OS_MarkGroup must link an if_matched_group list once per rule.
+issue_markgroup_dup_link: \
+		tests/regressions/issue_markgroup_dup_link.c \
+		analysisd/rules_list.c shared.a
+	$(CC) $(CFLAGS) -o $@ \
+		tests/regressions/issue_markgroup_dup_link.c \
+		analysisd/rules_list.c $(BASIC_LIBS)
+
+# ANT-2026-BIH8ZIJW: custom_alert_output must not re-expand tokens inside event values.
+issue_custom_alert_token_reexpand: \
+		tests/regressions/issue_custom_alert_token_reexpand.c \
+		analysisd/alerts/log.c shared.a
+	$(CC) $(CFLAGS) -o $@ \
+		tests/regressions/issue_custom_alert_token_reexpand.c \
+		analysisd/alerts/log.c $(BASIC_LIBS)
+
+# ANT-2026-8HZWLW94: an empty line in event text must not end an alerts.log record.
+issue_alerts_log_blank_line: \
+		tests/regressions/issue_alerts_log_blank_line.c \
+		analysisd/alerts/log.c analysisd/cleanevent.c shared.a
+	$(CC) $(CFLAGS) -I./analysisd -I./analysisd/alerts -c analysisd/alerts/log.c \
+		-o analysisd/alerts/log-blankline.o
+	$(CC) $(CFLAGS) -I./analysisd -DTESTRULE -c analysisd/cleanevent.c \
+		-o analysisd/cleanevent-blankline.o
+	$(CC) $(CFLAGS) -I./analysisd -I./analysisd/alerts -o $@ \
+		tests/regressions/issue_alerts_log_blank_line.c \
+		analysisd/alerts/log-blankline.o analysisd/cleanevent-blankline.o \
+		-Wl,--start-group shared.a os_regex.a os_net.a os_xml.a os_zlib.a \
+		-Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lz -lssl -lcrypto
+
+# ANT-2026-IRKCOHVH: rootcheck events use a per-agent index and bounded database.
+issue_rootcheck_db_index: \
+		tests/regressions/issue_rootcheck_db_index.c \
+		analysisd/decoders/rootcheck.c shared.a
+	$(CC) $(CFLAGS) -DRK_DB_MAX_SIZE=262144 \
+		-DROOTCHECK_DIR=\"queue/rootcheck\" \
+		-I./analysisd -c analysisd/decoders/rootcheck.c \
+		-o analysisd/decoders/rootcheck-dbidx.o
+	$(CC) $(CFLAGS) -DRK_DB_MAX_SIZE=262144 \
+		-I./analysisd -o $@ \
+		tests/regressions/issue_rootcheck_db_index.c \
+		analysisd/decoders/rootcheck-dbidx.o \
+		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
+
 clean:
 	rm -f $(REGRESSION_BINS) config-pund.a \
 		os_execd/timeout_dup-snx.o \
@@ -1698,4 +1753,7 @@ clean:
 		analysisd/fts-4ojp.o \
 		analysisd/fts-mqq5.o \
 		os_csyslogd/alert-grfz.o \
-		os_csyslogd/json-queue-dj9.o
+		os_csyslogd/json-queue-dj9.o \
+		analysisd/alerts/log-blankline.o \
+		analysisd/cleanevent-blankline.o \
+		analysisd/decoders/rootcheck-dbidx.o

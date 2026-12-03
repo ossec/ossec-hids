@@ -414,24 +414,38 @@ int OS_MarkGroup(RuleNode *r_node, RuleInfo *orig_rule)
                             strlen(r_node->ruleinfo->group),
                             orig_rule->if_matched_group)) {
             unsigned int rule_g = 0;
+            int already_marked = 0;
+
+            /* A rule added with if_group or if_level has one node below
+             * every parent it matches, all sharing the same ruleinfo.
+             * Link the list to it only once, or each of its events would
+             * be stored and counted once per node.
+             */
             if (r_node->ruleinfo->group_prev_matched) {
                 while (r_node->ruleinfo->group_prev_matched[rule_g]) {
+                    if (r_node->ruleinfo->group_prev_matched[rule_g] ==
+                            orig_rule->group_search) {
+                        already_marked = 1;
+                        break;
+                    }
                     rule_g++;
                 }
             }
 
-            os_realloc(r_node->ruleinfo->group_prev_matched,
-                       (rule_g + 2)*sizeof(OSList *),
-                       r_node->ruleinfo->group_prev_matched);
+            if (!already_marked) {
+                os_realloc(r_node->ruleinfo->group_prev_matched,
+                           (rule_g + 2)*sizeof(OSList *),
+                           r_node->ruleinfo->group_prev_matched);
 
-            r_node->ruleinfo->group_prev_matched[rule_g] = NULL;
-            r_node->ruleinfo->group_prev_matched[rule_g + 1] = NULL;
+                r_node->ruleinfo->group_prev_matched[rule_g] = NULL;
+                r_node->ruleinfo->group_prev_matched[rule_g + 1] = NULL;
 
-            /* Set the size */
-            r_node->ruleinfo->group_prev_matched_sz = rule_g + 1;
+                /* Set the size */
+                r_node->ruleinfo->group_prev_matched_sz = rule_g + 1;
 
-            r_node->ruleinfo->group_prev_matched[rule_g] =
-                orig_rule->group_search;
+                r_node->ruleinfo->group_prev_matched[rule_g] =
+                    orig_rule->group_search;
+            }
         }
 
         /* Check if the child has a rule */

@@ -21,6 +21,12 @@
 #   - issue_1079_last_events_uaf       frequency last_events ownership
 #   - issue_correlation_agent_shard    location EventList isolation +
 #                                      if_matched_sid cross-location
+#   - issue_matched_other_source       composite alert of one source does not end
+#                                      the history search of another
+#   - issue_markgroup_dup_link         OS_MarkGroup links each if_matched_group list once
+#   - issue_custom_alert_token_reexpand custom_alert_output expands tokens in one pass
+#   - issue_alerts_log_blank_line      empty line in event text must not end an alerts.log record
+#   - issue_rootcheck_db_index         per-agent rootcheck DB hash index and size cap
 #   - issue_1748_sid_list_crash        sid_prev_matched overflow + free callback
 #   - issue_sid_list_noisy_agent       if_matched_sid history not capped by a count shared by all agents
 #   - issue_prev_matched_race          if_matched_sid list lock across match threads

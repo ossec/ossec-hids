@@ -42,6 +42,7 @@
   euid=0 tty=ssh ruser= rhost=10.0.3.1  user=root
   - Nov 17 21:41:22 localhost su[8060]: (pam_unix) session opened for user root by (uid=0)
   - Nov 11 22:46:29 localhost vsftpd: pam_unix(vsftpd:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=1.2.3.4
+  - Nov 11 22:46:29 localhost vsftpd: pam_unix(vsftpd:auth): authentication failure; logname= uid=0 euid=0 tty=ftp ruser=x rhost=192.0.2.10 rhost=1.2.3.4
   - Sep 28 15:28:58 server login: pam_unix(login:session): session opened for user carl by LOGIN(uid=0)
   - Sep 28 15:35:18 server sshd[123]: pam_unix(sshd:session): session opened for user carl by (uid=0)
   - Mar 29 00:42:09 server saslauthd[1230]: pam_succeed_if(smtp:auth): error retrieving information about user demo
@@ -71,10 +72,16 @@
 </decoder>
 -->
 
+<!-- pam_unix prints "ruser=%s rhost=%s" and then, for a known account or
+     with the audit option, " user=%s". ruser (and user with audit) can be
+     what a remote client typed as login name, blanks included (vsftpd), so
+     a "rhost=" in there must not become srcip. The rhost= pam_unix wrote is
+     the last one of the line; it is only taken when no " user=" precedes
+     it, otherwise the line gives no srcip. -->
 <decoder name="pam-host-user">
   <parent>pam</parent>
-  <prematch_pcre2>rhost=\S+[ ]+user=\S+</prematch_pcre2>
-  <pcre2>rhost=(\S+)[ ]+?user=(\S+)</pcre2>
+  <prematch_pcre2>^(?:(?! user=).)* rhost=\S++[ ]+user=\S++(?:(?! rhost=).)*+$</prematch_pcre2>
+  <pcre2>^(?:(?! user=).)* rhost=(\S++)[ ]+user=(\S++)(?:(?! rhost=).)*+$</pcre2>
   <order>srcip, user</order>
 </decoder>
 
@@ -87,14 +94,14 @@
 
 <decoder name="pam-ruser">
   <parent>pam</parent>
-  <pcre2> rhost=(\S+)</pcre2>
+  <pcre2>^(?:(?! user=).)* rhost=(\S++)(?:(?! rhost=).)*+$</pcre2>
   <order>srcip</order>
 </decoder>
 
 <decoder name="pam-host">
   <parent>pam</parent>
   <prematch_pcre2> rhost</prematch_pcre2>
-  <pcre2 offset="after_prematch">^=(\S+)</pcre2>
+  <pcre2>^(?:(?! user=).)* rhost=(\S++)(?:(?! rhost=).)*+$</pcre2>
   <order>srcip</order>
 </decoder>
 
@@ -174,17 +181,25 @@
   <fts>name, user, location</fts>
 </decoder>
 
+<!-- The user name in the messages about an invalid user is the one the
+  -  client asked for and may contain blanks ("x 192.0.2.10 port 1"), so it is
+  -  not taken as one word: the user is everything up to the address sshd
+  -  prints itself, which is the last one in the message.
+  -  sshd[77]: Disconnected from invalid user x 192.0.2.10 port 1 203.0.113.66 port 40000 [preauth]
+  -  sshd[77]: Failed password for invalid user x from 192.0.2.10 port 1 from 203.0.113.66 port 40000 ssh2
+  -->
+
 <decoder name="ssh-kbd">
   <parent>sshd</parent>
   <prematch_pcre2 offset="after_parent">^Postponed keyboard-interactive|^Failed keyboard-interactive</prematch_pcre2>
-  <pcre2 offset="after_prematch"> user (\S+) from (\S+) port (\d+) </pcre2>
+  <pcre2 offset="after_prematch">^\S* for (?:invalid|illegal) user (.+) from (\S+) port (\d+) </pcre2>
   <order>user, srcip, srcport</order>
 </decoder>
 
 <decoder name="ssh-invfailed">
   <parent>sshd</parent>
   <prematch_pcre2>^Failed \S+ for invalid user|^Failed \S+ for illegal user</prematch_pcre2>
-  <pcre2 offset="after_prematch">^ (\S+) from (\S+) port \d+</pcre2>
+  <pcre2 offset="after_prematch">^ (.+) from (\S+) port \d+(?: ssh\d)?(?:: [\w-]+ [\w:+/]+)?(?: \[preauth\])?$</pcre2>
   <order>user, srcip</order>
 </decoder>
 
@@ -205,7 +220,7 @@
 <decoder name="ssh-pam-error">
   <parent>sshd</parent>
   <prematch_pcre2>^error: PAM: </prematch_pcre2>
-  <pcre2 offset="after_prematch">user (\S+) from (\S+)</pcre2>
+  <pcre2 offset="after_prematch">(?:illegal|invalid) user (.+) from (\S+)</pcre2>
   <order>user, srcip</order>
 </decoder>
 
@@ -240,14 +255,14 @@
 <decoder name="ssh-disconnected">
   <parent>sshd</parent>
   <prematch_pcre2>^Disconnected from invalid user</prematch_pcre2>
-  <pcre2 offset="after_prematch">^ (\S+) (\S+) </pcre2>
+  <pcre2 offset="after_prematch">^ (.+) (\S+) port \d+</pcre2>
   <order>user, srcip</order>
 </decoder>
 
 <decoder name="ssh-connection">
   <parent>sshd</parent>
   <prematch_pcre2>^Connection closed by </prematch_pcre2>
-  <pcre2 offset="after_prematch">user (\S+) (\S+) </pcre2>
+  <pcre2 offset="after_prematch">^(?:\w+ )?user (.+) (\S+) port \d+</pcre2>
   <order>user, srcip</order>
 </decoder>
 
@@ -286,7 +301,7 @@ Sep  4 21:14:25 example sshd[18368]: Did not receive identification string from 
 <decoder name="ssh-osx-refuse">
   <parent>sshd</parent>
   <prematch_pcre2>^refused connect </prematch_pcre2>
-  <pcre2 offset="after_prematch">^from (\S+)$|^from \S+ \((\S+[A-Za-z0-9@_-]+?)\)$|^from \S+ \((\S+::)\)$</pcre2>
+  <pcre2 offset="after_prematch">^from (\S+)$|^from \S+ \((\S+[A-Za-z0-9@_-])\)$|^from \S+ \((\S+::)\)$</pcre2>
   <order>srcip</order>
 </decoder>
 
@@ -336,8 +351,8 @@ Sep  4 21:14:25 example sshd[18368]: Did not receive identification string from 
 
 <decoder name="sshd-pam-host-user">
   <parent>sshd</parent>
-  <prematch_pcre2>rhost=\S+[ ]+?user=\S+</prematch_pcre2>
-  <pcre2>rhost=(\S+)[ ]+?user=(\S+)</pcre2>
+  <prematch_pcre2>^(?:error: )?PAM[: ].* rhost=\S+[ ]+user=\S+$|^\(?pam_unix.* rhost=\S+[ ]+user=\S+$</prematch_pcre2>
+  <pcre2> rhost=(\S+)[ ]+user=(\S+)$</pcre2>
   <order>srcip, user</order>
 </decoder>
 
@@ -352,8 +367,8 @@ Sep  4 21:14:25 example sshd[18368]: Did not receive identification string from 
 
 <decoder name="sshd-exceed">
   <parent>sshd</parent>
-  <prematch_pcre2> exceeded for </prematch_pcre2>
-  <pcre2 offset="after_prematch">(\S+) from (\S+) port (\d+) </pcre2>
+  <prematch_pcre2>^(?:error: )?maximum authentication attempts exceeded for </prematch_pcre2>
+  <pcre2 offset="after_prematch">^(?:(?:invalid|illegal) user )?(.+) from (\S+) port (\d+) </pcre2>
   <order>user, srcip, srcport</order>
 </decoder>
 
@@ -703,7 +718,7 @@ Jan  8 19:32:41 tp.lan dropbear[15165]: Pubkey auth succeeded for 'root' with ke
 <decoder name="vsftpd_connect">
   <parent>vsftpd</parent>
   <prematch_pcre2 offset="after_parent">^CONNECT:</prematch_pcre2>
-  <pcre2 offset="after_parent">(CONNECT): Client "(\S+[A-Za-z0-9@_-]+?)"$</pcre2>
+  <pcre2 offset="after_parent">(CONNECT): Client "(\S+[A-Za-z0-9@_-])"$</pcre2>
   <order>action,srcip</order>
 </decoder>
 
@@ -1108,17 +1123,22 @@ Jan  8 19:32:41 tp.lan dropbear[15165]: Pubkey auth succeeded for 'root' with ke
   <order>srcip</order>
 </decoder>
 
+<!-- arg1=, from= and to= hold the address the SMTP client typed and are
+     logged before sendmail's own relay= field; the reject= text repeats it
+     after. A quoted local part such as "relay=[192.0.2.10]"@example.com must
+     not supply srcip, and neither the first nor the last relay= can be
+     trusted, so only decode the address when the line has exactly one. -->
 <decoder name="sendmail-reject-nodns">
   <parent>sendmail-reject</parent>
   <prematch_pcre2>relay=\[</prematch_pcre2>
-  <pcre2 offset="after_prematch">^(\S+)\]</pcre2>
+  <pcre2>^(?:(?!relay=).)*+relay=\[([^\]\s]+)\](?:(?!relay=).)*+$</pcre2>
   <order>srcip</order>
 </decoder>
 
 <decoder name="sendmail-reject-dns">
   <parent>sendmail-reject</parent>
   <prematch_pcre2>relay=\S+ \[</prematch_pcre2>
-  <pcre2 offset="after_prematch">^(\S+)\]</pcre2>
+  <pcre2>^(?:(?!relay=).)*+relay=\S+ \[([^\]\s]+)\](?:(?!relay=).)*+$</pcre2>
   <order>srcip</order>
 </decoder>
 
@@ -1603,7 +1623,7 @@ Jan  8 19:32:41 tp.lan dropbear[15165]: Pubkey auth succeeded for 'root' with ke
    <parent>snort</parent>
    <type>ids</type>
    <prematch_pcre2>^\[\*\*\] \[|^\[Drop\] \[\*\*\] \[|^\[</prematch_pcre2>
-   <pcre2 offset="after_prematch">(\d+:\d+:\d+)\] .+ (\S+?):?\d* -> ([^:]+)</pcre2>
+   <pcre2 offset="after_prematch">^(?:\S+\] \[){0,2}?(\d+:\d+:\d+)\] .+ (\S+?)(?::\d*)? -> ([^:]+)</pcre2>
    <order>id,srcip,dstip</order>
    <fts>name,id,srcip,dstip</fts>
 </decoder>
@@ -1721,6 +1741,13 @@ Jan  8 19:32:41 tp.lan dropbear[15165]: Pubkey auth succeeded for 'root' with ke
    Examples if log_logins is enabled (/path/to/roundcube/logs/userlogins):
  - [04-Oct-2017 16:08:01 +0200]: <lrpo6s0r> Failed login for test from 127.0.0.1 in session abcdefg (error: 0)
  - [04-Oct-2017 16:09:17 +0200]: <4bd4jqqc> Successful login for test (ID: 6) from 127.0.0.1 in session abcdefg
+
+   A failed login is logged with the user name as the client typed it. That
+   text must not choose the decoder or the address: "Successful login for" is
+   only accepted at the start of the message, and a failed login with more
+   than one " from " gets no srcip.
+ - Oct 28 19:31:08 hostname roundcube: <isj89gtf> IMAP Error: Login failed for x from 192.0.2.10. y from 127.0.0.1. AUTHENTICATE PLAIN: Authentication failed. in /var/www/html/roundcube/program/lib/Roundcube/rcube_imap.php on line 193 (POST /roundcube/?_task=login&_action=login)
+ - [04-Oct-2017 16:08:01 +0200]: <lrpo6s0r> Failed login for x Successful login for y (ID: 1) from 192.0.2.10 from 127.0.0.1 in session abcdefg (error: 0)
 -->
 
 <decoder name="roundcube">
@@ -1733,7 +1760,7 @@ Jan  8 19:32:41 tp.lan dropbear[15165]: Pubkey auth succeeded for 'root' with ke
 
 <decoder name="roundcube-success">
   <parent>roundcube</parent>
-  <prematch_pcre2> Successful login for </prematch_pcre2>
+  <prematch_pcre2>^(?:\[[^\]]+\]:? )?(?:\<\S+\> )?Successful login for </prematch_pcre2>
   <pcre2 offset="after_prematch">^(\S+) \(id \d+\) from (\S+)$|^(\S+) \(ID: \d+\) from (\S+)</pcre2>
   <order>user, srcip</order>
 </decoder>
@@ -1748,7 +1775,7 @@ Jan  8 19:32:41 tp.lan dropbear[15165]: Pubkey auth succeeded for 'root' with ke
 <decoder name="roundcube-denied-new">
   <parent>roundcube</parent>
   <prematch_pcre2>> \w+ Error: Login failed |> Failed login </prematch_pcre2>
-  <pcre2 offset="after_prematch">^for (\S+) from (\S+). |^for (\S+) from (\S+) in session </pcre2>
+  <pcre2 offset="after_prematch">^for (?!.* from .* from )(\S+) from (\S+)(?:\. | in session )</pcre2>
   <order>user, srcip</order>
 </decoder>
 
@@ -1820,6 +1847,13 @@ Jan  8 19:32:41 tp.lan dropbear[15165]: Pubkey auth succeeded for 'root' with ke
   - Examples:
   - 2009/09/15 20:55:40 [error] 63858#0: *3663 open() "/srv/www/ossec.net/robots.txt" failed (2: No such file or directory), client: 1.2.3.4, server: ossec.net, request: "GET /robots.txt HTTP/1.1", host: "www.ossec.net"
   - 2009/09/15 19:51:07 [error] 37992#0: accept() failed (53: Software caused connection abort)
+  -
+  - The message in front of nginx's ", client: " and the request, host and
+  - referrer behind it can hold text sent by the client, so srcip is taken
+  - only if ", client: " appears once, and not from a line near the 2048
+  - bytes at which nginx cuts a line (its own ", client: " may be cut off).
+  - In the basic-auth messages (user "name"...) the first one is nginx's:
+  - the name ends at the first ":", so it cannot hold ", client: ".
   -->
 <decoder name="nginx-errorlog">
   <prematch_pcre2>^20\d{2}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} \[</prematch_pcre2>
@@ -1828,22 +1862,23 @@ Jan  8 19:32:41 tp.lan dropbear[15165]: Pubkey auth succeeded for 'root' with ke
 <decoder name="nginx-errorlog-ip">
   <parent>nginx-errorlog</parent>
   <prematch_pcre2 offset="after_parent">, client: \S+, server: \S+, request: "\S+ </prematch_pcre2>
-  <pcre2 offset="after_parent">, client: (\S+), </pcre2>
+  <pcre2 offset="after_parent">(?s)^(?:\S+ \S+ \*\d+ user ".*?|(?!.{2000}|.*, client: .*, client: ).*?), client: (\S+), </pcre2>
   <order>srcip</order>
 </decoder>
 
-<!-- libmodsecurity / ModSecurity-nginx error log lines use [client IP] before ModSecurity: -->
+<!-- libmodsecurity / ModSecurity-nginx error log lines use [client IP] before ModSecurity:
+  - Only at the start of the message: further on it can be text sent by the client. -->
 <decoder name="nginx-errorlog-modsec-denied">
   <parent>nginx-errorlog</parent>
-  <prematch_pcre2 offset="after_parent">\[client \S+\] ModSecurity: Access denied</prematch_pcre2>
-  <pcre2 offset="after_parent">\[client (\S+)\] ModSecurity: Access denied with code (\d+)</pcre2>
+  <prematch_pcre2 offset="after_parent">^\S+ \S+ (?:\*\d+ )?\[client \S+\] ModSecurity: Access denied</prematch_pcre2>
+  <pcre2 offset="after_parent">^\S+ \S+ (?:\*\d+ )?\[client (\S+)\] ModSecurity: Access denied with code (\d+)</pcre2>
   <order>srcip,id</order>
 </decoder>
 
 <decoder name="nginx-errorlog-modsec-warning">
   <parent>nginx-errorlog</parent>
-  <prematch_pcre2 offset="after_parent">\[client \S+\] ModSecurity: Warning</prematch_pcre2>
-  <pcre2 offset="after_parent">\[client (\S+)\] ModSecurity: Warning</pcre2>
+  <prematch_pcre2 offset="after_parent">^\S+ \S+ (?:\*\d+ )?\[client \S+\] ModSecurity: Warning</prematch_pcre2>
+  <pcre2 offset="after_parent">^\S+ \S+ (?:\*\d+ )?\[client (\S+)\] ModSecurity: Warning</pcre2>
   <order>srcip</order>
 </decoder>
 
@@ -2104,10 +2139,19 @@ Jan  8 19:32:41 tp.lan dropbear[15165]: Pubkey auth succeeded for 'root' with ke
   <fts>name, location, system_name</fts>
 </decoder>
 
+<!-- srcip: the account, domain and workstation names a remote client
+     sends are printed before the real field, so take the last " Source
+     Network Address: " of the event, not the first. Only for the ids
+     whose text has the field (4624/4625 and the older 528-540/552 logons,
+     Terminal Services 21/22/24/25/1149): elsewhere (e.g. 4776) the only
+     occurrence would be the client's own text. The atomic group pins the
+     id to the first STATUS(id): as above, so the text cannot supply it. -->
 <decoder name="windows1">
   <type>windows</type>
   <parent>windows</parent>
-  <pcre2> Source Network Address: (\S+)</pcre2>
+  <pcre2>^(?>.+?: [A-Za-z0-9@_-]+\((?=\d+\): ))</pcre2>
+  <pcre2>(?:21|22|24|25|52[89]|53[0-79]|540|552|1149|4624|4625)\): </pcre2>
+  <pcre2>.* Source Network Address: (\S+)</pcre2>
   <order>srcip</order>
 </decoder>
 
@@ -2902,9 +2946,9 @@ Author and (c): Michael Starks, 2014 -->
 <!-- HT502: [00:0B:82:14:5B:94] Transport error (-1) for transaction 2677 -->
 
 <decoder name="grandstream-ata">
- <prematch_pcre2>^HT286: \[\w\w:\w\w:\w\w:\w\w:\w\w:\w\w\][()*+,.:;\<=>?\[\]!"'#%&$|{}-]*?.+[()*+,.:;\<=>?\[\]!"'#%&$|{}-]* |</prematch_pcre2>
- <prematch_pcre2>^HT502: \[\w\w:\w\w:\w\w:\w\w:\w\w:\w\w\][()*+,.:;\<=>?\[\]!"'#%&$|{}-]*?.+[()*+,.:;\<=>?\[\]!"'#%&$|{}-]* |</prematch_pcre2>
- <prematch_pcre2>^HT503: \[\w\w:\w\w:\w\w:\w\w:\w\w:\w\w\][()*+,.:;\<=>?\[\]!"'#%&$|{}-]*?.+[()*+,.:;\<=>?\[\]!"'#%&$|{}-]* </prematch_pcre2>
+ <prematch_pcre2>^HT286: \[\w\w:\w\w:\w\w:\w\w:\w\w:\w\w\][^ ]*(?: \[[^ \]]+\])? |</prematch_pcre2>
+ <prematch_pcre2>^HT502: \[\w\w:\w\w:\w\w:\w\w:\w\w:\w\w\][^ ]*(?: \[[^ \]]+\])? |</prematch_pcre2>
+ <prematch_pcre2>^HT503: \[\w\w:\w\w:\w\w:\w\w:\w\w:\w\w\][^ ]*(?: \[[^ \]]+\])? </prematch_pcre2>
 </decoder>
 
 <decoder name="grandstream-registration">
@@ -3057,10 +3101,19 @@ Jul 26 13:57:56 mx1.example.org outbound/smtp: 127.0.0.1 1406297159-06f4a35b4df2
   - 2014 Dec 20 14:29:48 (HME-TEST-01) 10.0.15.14->WinEvtLog 2014 Dec 20 09:29:47 WinEvtLog: Microsoft-Windows-Sysmon/Operational: INFORMATION(1): Microsoft-Windows-Sysmon: SYSTEM: NT AUTHORITY: WIN-U93G48C7BOP: Process Create:  UtcTime: 12/20/2014 2:29 PM  ProcessGuid: {00000000-87DB-5495-0000-001045F25A00}  ProcessId: 3048  Image: C:\Windows\system32\svchost.exe  CommandLine: "C:\Windows\system32\NOTEPAD.EXE" C:\Users\Administrator\Desktop\ossec.log  User: WIN-U93G48C7BOP\Administrator  LogonGuid: {00000000-84B8-5494-0000-0020CB330200}  LogonId: 0x233CB  TerminalSessionId: 1  IntegrityLevel: High  HashType: SHA1  Hash: 9FEF303BEDF8430403915951564E0D9888F6F365  ParentProcessGuid: {00000000-84B9-5494-0000-0010BE4A0200}  ParentProcessId: 848  ParentImage: C:\Windows\Explorer.EXE  ParentCommandLine: C:\Windows\Explorer.EXE 
 -->
 
+<!-- Each free-text field (Image, CommandLine, User, IntegrityLevel,
+     ParentImage) runs up to the first place where the labels that follow
+     it match, and that choice is final (atomic group): as the field takes
+     any text, a later place cannot match where the first one did not. The
+     field ends at its last non-blank, so a run of blanks is only the
+     separator. Written as ".*? [ ]*?Label: " without the groups, every way
+     to split every run of blanks was re-tried whenever a later label was
+     missing (cubic), and a crafted line ran for seconds until it hit the
+     PCRE2 match limit. -->
 <decoder name="Sysmon-EventID#1">
 <type>windows</type>
 <prematch_pcre2>INFORMATION\(1\)</prematch_pcre2>
-<pcre2 offset="after_prematch">Image: (.*?) [ ]*?CommandLine: .*? [ ]*?User: (.*?) [ ]*?LogonGuid: \S*? [ ]*?LogonId: \S*? [ ]*?TerminalSessionId: \S*? [ ]*?IntegrityLevel: .*?HashType: \S*? [ ]*?Hash: (\S*?) [ ]*?ParentProcessGuid: \S*? [ ]*?ParentProcessID: \S*? [ ]*?ParentImage: (.*?) [ ]*?ParentCommandLine:</pcre2>
+<pcre2 offset="after_prematch">^(?>.*?Image: )(?>(|.*?[^ ]) [ ]*?CommandLine: )(?>(?:|.*?[^ ]) [ ]*?User: )(?>(|.*?[^ ]) [ ]*?LogonGuid: \S*? [ ]*?LogonId: \S*? [ ]*?TerminalSessionId: \S*? [ ]*?IntegrityLevel: )(?>.*?HashType: \S*? [ ]*?Hash: (\S*?) [ ]*?ParentProcessGuid: \S*? [ ]*?ParentProcessID: \S*? [ ]*?ParentImage: )(|.*?[^ ]) [ ]*?ParentCommandLine:</pcre2>
 <order>status,user,url,data</order>
 </decoder>
 

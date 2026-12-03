@@ -197,6 +197,16 @@ jobs:
           ./src/issue_win_push_name_traversal
           make -C src -f tests/regressions/Makefile issue_win_timeout_server_blocked
           ./src/issue_win_timeout_server_blocked
+          make -C src -f tests/regressions/Makefile issue_matched_other_source
+          ./src/issue_matched_other_source
+          make -C src -f tests/regressions/Makefile issue_markgroup_dup_link
+          ./src/issue_markgroup_dup_link
+          make -C src -f tests/regressions/Makefile issue_custom_alert_token_reexpand
+          ./src/issue_custom_alert_token_reexpand
+          make -C src -f tests/regressions/Makefile issue_alerts_log_blank_line
+          ./src/issue_alerts_log_blank_line
+          make -C src -f tests/regressions/Makefile issue_rootcheck_db_index
+          ./src/issue_rootcheck_db_index
           bash src/tests/regressions/issue_control_pid_files.sh
 
   build-windows-agent:

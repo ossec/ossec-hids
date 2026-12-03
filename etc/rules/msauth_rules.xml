@@ -754,7 +754,7 @@
 
   <rule id="18250" level="12">
     <if_sid>18207,18208</if_sid>
-    <pcre2> ID:[ ]+%\{S-1-5-[ ]*21.+[ ]*-498\}| ID:[ ]+S-1-5-[ ]*21.+[ ]*-498</pcre2>
+    <pcre2> ID:[ ]+%\{S-1-5-[ ]*21.+-498\}| ID:[ ]+S-1-5-[ ]*21.+-498</pcre2>
     <description>Enterprise Read-only Domain Controllers Group Changed</description>
     <group>group_changed,win_group_changed,</group>
     <info>http://support.microsoft.com/kb/243330</info>
@@ -762,7 +762,7 @@
 
   <rule id="18251" level="12">
     <if_sid>18207,18208</if_sid>
-    <pcre2> ID:[ ]+%\{S-1-5-[ ]*21.+[ ]*-529\}| ID:[ ]+S-1-5-[ ]*21.+[ ]*-529</pcre2>
+    <pcre2> ID:[ ]+%\{S-1-5-[ ]*21.+-529\}| ID:[ ]+S-1-5-[ ]*21.+-529</pcre2>
     <description>Read-only Domain Controllers Group Changed</description>
     <group>group_changed,win_group_changed,</group>
     <info>http://support.microsoft.com/kb/243330</info>
@@ -778,7 +778,7 @@
 
   <rule id="18253" level="10">
     <if_sid>18207,18208</if_sid>
-    <pcre2> ID:[ ]+%\{S-1-5-[ ]*21.+[ ]*-571\}| ID:[ ]+S-1-5-[ ]*21.+[ ]*-571</pcre2>
+    <pcre2> ID:[ ]+%\{S-1-5-[ ]*21.+-571\}| ID:[ ]+S-1-5-[ ]*21.+-571</pcre2>
     <description>Allowed RODC Password Replication Group Changed</description>
     <group>group_changed,win_group_changed,</group>
     <info>http://support.microsoft.com/kb/243330</info>
@@ -786,7 +786,7 @@
 
   <rule id="18254" level="10">
     <if_sid>18207,18208</if_sid>
-    <pcre2> ID:[ ]+%\{S-1-5-[ ]*21.+[ ]*-572\}| ID:[ ]+S-1-5-[ ]*21.+[ ]*-572</pcre2>
+    <pcre2> ID:[ ]+%\{S-1-5-[ ]*21.+-572\}| ID:[ ]+S-1-5-[ ]*21.+-572</pcre2>
     <description>Denied RODC Password Replication Group Changed</description>
     <group>group_changed,win_group_changed,</group>
     <info>http://support.microsoft.com/kb/243330</info>

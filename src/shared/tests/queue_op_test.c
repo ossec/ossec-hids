@@ -316,6 +316,81 @@ static int test_multithread_stress(void)
     return 0;
 }
 
+static int test_slot_reservation(void)
+{
+    os_queue *queue;
+    char a[] = "a";
+    char b[] = "b";
+    char c[] = "c";
+
+    /* Capacity is size - 1 = 2 usable slots. */
+    queue = os_queue_init(3);
+    if (!queue) {
+        fprintf(stderr, "FAIL: os_queue_init reserve\n");
+        return 1;
+    }
+
+    /* Pushing without a reservation must fail. */
+    if (os_queue_push_ex_reserved(queue, a) == 0) {
+        fprintf(stderr, "FAIL: push_ex_reserved succeeded with no reservation\n");
+        os_queue_destroy(queue);
+        return 1;
+    }
+
+    /* Push 1 item and reserve the last slot: queue must now appear full. */
+    if (os_queue_push_ex(queue, a) != 0 || os_queue_reserve(queue, NULL) != 0) {
+        fprintf(stderr, "FAIL: push + reserve failed\n");
+        os_queue_destroy(queue);
+        return 1;
+    }
+    if (os_queue_push_ex(queue, c) == 0 || os_queue_reserve(queue, NULL) == 0) {
+        fprintf(stderr, "FAIL: full-with-reservation allowed extra push/reserve\n");
+        os_queue_destroy(queue);
+        return 1;
+    }
+
+    /* Release reservation with NULL: slot becomes free again. */
+    if (os_queue_push_ex_reserved(queue, NULL) != 0) {
+        fprintf(stderr, "FAIL: release reservation failed\n");
+        os_queue_destroy(queue);
+        return 1;
+    }
+    if (os_queue_reserve(queue, NULL) != 0) {
+        fprintf(stderr, "FAIL: re-reserve after release failed\n");
+        os_queue_destroy(queue);
+        return 1;
+    }
+
+    /* Commit reserved slot: must succeed and preserve FIFO order. */
+    if (os_queue_push_ex_reserved(queue, b) != 0) {
+        fprintf(stderr, "FAIL: commit reserved slot failed\n");
+        os_queue_destroy(queue);
+        return 1;
+    }
+    if (os_queue_pop_ex(queue) != a || os_queue_pop_ex(queue) != b) {
+        fprintf(stderr, "FAIL: FIFO order broken after reserved commit\n");
+        os_queue_destroy(queue);
+        return 1;
+    }
+
+    /* Reserve then shut down: commit must fail cleanly and release reservation. */
+    if (os_queue_reserve(queue, NULL) != 0) {
+        fprintf(stderr, "FAIL: reserve before shutdown failed\n");
+        os_queue_destroy(queue);
+        return 1;
+    }
+    os_queue_shutdown(queue);
+    if (os_queue_push_ex_reserved(queue, c) == 0) {
+        fprintf(stderr, "FAIL: reserved commit succeeded after shutdown\n");
+        os_queue_destroy(queue);
+        return 1;
+    }
+
+    os_queue_destroy(queue);
+    printf("PASS: os_queue slot reservation (reserve/release/commit/shutdown)\n");
+    return 0;
+}
+
 int main(void)
 {
     if (test_basic_push_pop() != 0) {
@@ -330,11 +405,14 @@ int main(void)
     if (test_reject_null_push() != 0) {
         return 1;
     }
+    if (test_slot_reservation() != 0) {
+        return 1;
+    }
     if (test_multithread_stress() != 0) {
         return 1;
     }
 
-    printf("PASS: os_queue tests (push/pop, timedwait, block, null, stress)\n");
+    printf("PASS: os_queue tests (push/pop, timedwait, block, null, reserve, stress)\n");
     return 0;
 }
 

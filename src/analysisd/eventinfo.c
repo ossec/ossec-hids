@@ -125,20 +125,13 @@ Eventinfo *Search_LastSids(Eventinfo *my_lf, RuleInfo *rule)
     if (!lf_node) {
         goto out;
     }
-    first_lf = (Eventinfo *)lf_node->data;
+    first_lf = NULL;
 
     do {
         lf = (Eventinfo *)lf_node->data;
 
         /* If time is outside the timeframe, return */
         if ((my_lf->time - lf->time) > rule->timeframe) {
-            goto out;
-        }
-
-        /* We avoid multiple triggers for the same rule
-         * or rules with a lower level.
-         */
-        else if (lf->matched >= rule->level) {
             goto out;
         }
 
@@ -208,7 +201,23 @@ Eventinfo *Search_LastSids(Eventinfo *my_lf, RuleInfo *rule)
                     continue;
                 }
             }
+        }
 
+        /* We avoid multiple triggers for the same rule
+         * or rules with a lower level. Checked only here:
+         * an event of another id, source, port, user or
+         * location must not end the search for this one.
+         */
+        if (lf->matched >= rule->level) {
+            goto out;
+        }
+
+        /* Newest of these events: marked when the rule fires */
+        if (!first_lf) {
+            first_lf = lf;
+        }
+
+        if (rule->alert_opts & SAME_EXTRAINFO) {
             /* Check for different URLs */
             if (rule->context_opts & DIFFERENT_URL) {
                 if ((!lf->url) || (!my_lf->url)) {
@@ -234,13 +243,6 @@ Eventinfo *Search_LastSids(Eventinfo *my_lf, RuleInfo *rule)
             }
 
 
-        }
-
-        /* We avoid multiple triggers for the same rule
-         * or rules with a lower level.
-         */
-        else if (lf->matched >= rule->level) {
-            goto out;
         }
 
 
@@ -304,20 +306,13 @@ Eventinfo *Search_LastGroups(Eventinfo *my_lf, RuleInfo *rule)
     if (!lf_node) {
         goto out;
     }
-    first_lf = (Eventinfo *)lf_node->data;
+    first_lf = NULL;
 
     do {
         lf = (Eventinfo *)lf_node->data;
 
         /* If time is outside the timeframe, return */
         if ((my_lf->time - lf->time) > rule->timeframe) {
-            goto out;
-        }
-
-        /* We avoid multiple triggers for the same rule
-         * or rules with a lower level.
-         */
-        else if (lf->matched >= rule->level) {
             goto out;
         }
 
@@ -387,8 +382,23 @@ Eventinfo *Search_LastGroups(Eventinfo *my_lf, RuleInfo *rule)
                     continue;
                 }
             }
+        }
 
+        /* We avoid multiple triggers for the same rule
+         * or rules with a lower level. Checked only here:
+         * an event of another id, source, port, user or
+         * location must not end the search for this one.
+         */
+        if (lf->matched >= rule->level) {
+            goto out;
+        }
 
+        /* Newest of these events: marked when the rule fires */
+        if (!first_lf) {
+            first_lf = lf;
+        }
+
+        if (rule->alert_opts & SAME_EXTRAINFO) {
             /* Check for different URLs */
             if (rule->context_opts & DIFFERENT_URL) {
                 if ((!lf->url) || (!my_lf->url)) {
@@ -415,12 +425,6 @@ Eventinfo *Search_LastGroups(Eventinfo *my_lf, RuleInfo *rule)
             }
 
 
-        }
-        /* We avoid multiple triggers for the same rule
-         * or rules with a lower level.
-         */
-        else if (lf->matched >= rule->level) {
-            goto out;
         }
 
 
@@ -480,7 +484,7 @@ Eventinfo *Search_LastEvents(Eventinfo *my_lf, RuleInfo *rule)
         return (NULL);
     }
 
-    first_lf = (Eventinfo *)eventnode_pt->event;
+    first_lf = NULL;
 
     /* Search all previous events */
     do {
@@ -488,15 +492,6 @@ Eventinfo *Search_LastEvents(Eventinfo *my_lf, RuleInfo *rule)
 
         /* If time is outside the timeframe, return */
         if ((my_lf->time - lf->time) > rule->timeframe) {
-            os_mutex_unlock(&elist->mutex);
-            os_mutex_unlock(&rule->mutex);
-            return (NULL);
-        }
-
-        /* We avoid multiple triggers for the same rule
-         * or rules with a lower level.
-         */
-        else if (lf->matched >= rule->level) {
             os_mutex_unlock(&elist->mutex);
             os_mutex_unlock(&rule->mutex);
             return (NULL);
@@ -548,6 +543,22 @@ Eventinfo *Search_LastEvents(Eventinfo *my_lf, RuleInfo *rule)
             }
         }
 
+        /* We avoid multiple triggers for the same rule
+         * or rules with a lower level. Checked only here:
+         * an event of another category, user, id or source
+         * must not end the search for this one.
+         */
+        if (lf->matched >= rule->level) {
+            os_mutex_unlock(&elist->mutex);
+            os_mutex_unlock(&rule->mutex);
+            return (NULL);
+        }
+
+        /* Newest of these events: marked when the rule fires */
+        if (!first_lf) {
+            first_lf = lf;
+        }
+
         /* Check for different urls */
         if (rule->context_opts & DIFFERENT_URL) {
             if ((!lf->url) || (!my_lf->url)) {
@@ -570,15 +581,6 @@ Eventinfo *Search_LastEvents(Eventinfo *my_lf, RuleInfo *rule)
             if (strcmp(a, b) == 0) {
                 continue;
             }
-        }
-
-        /* We avoid multiple triggers for the same rule
-         * or rules with a lower level.
-         */
-        else if (lf->matched >= rule->level) {
-            os_mutex_unlock(&elist->mutex);
-            os_mutex_unlock(&rule->mutex);
-            return (NULL);
         }
 
 
