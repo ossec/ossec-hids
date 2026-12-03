@@ -48,7 +48,7 @@ static int fim_path_missing(const char *path)
     struct stat st;
 
 #ifdef WIN32
-    if (stat(path, &st) < 0 && (errno == ENOENT || errno == ENOTDIR))
+    if (fim_win_stat(path, &st) < 0 && (errno == ENOENT || errno == ENOTDIR))
 #else
     if (lstat(path, &st) < 0 &&
             (errno == ENOENT || errno == ENOTDIR || errno == ELOOP))
