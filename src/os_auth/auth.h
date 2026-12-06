@@ -55,6 +55,16 @@ int load_cert_and_key(SSL_CTX *ctx, const char *cert, const char *key);
 int load_ca_cert(SSL_CTX *ctx, const char *ca_cert);
 int verify_callback(int ok, X509_STORE_CTX *store);
 
+/* Rate limit logging of connections and requests refused before a key is
+ * issued. Returns 1 if the caller should log the refusal, 0 if it was only
+ * counted. Invalid-password attempts use a separate bucket so unauthenticated
+ * TLS/junk floods cannot mask password guessing source addresses.
+ */
+#define AUTH_REJECT_LOG_INTERVAL 60
+#define AUTH_REJECT_LOG_BURST 20
+int auth_log_reject(void);
+int auth_log_reject_pass(void);
+
 #endif /* LIBOPENSSL_ENABLED */
 #endif /* _AUTHD_H */
 

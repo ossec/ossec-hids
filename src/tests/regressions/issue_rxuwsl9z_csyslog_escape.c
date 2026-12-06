@@ -14,6 +14,18 @@
 #include "os_csyslogd/csyslogd.h"
 
 static int failures;
+static char captured_syslog[OS_CSYSLOG_MAX];
+
+int csyslog_send(SyslogConfig *cfg, const char *msg, size_t len)
+{
+    (void)cfg;
+    if (len >= sizeof(captured_syslog)) {
+        len = sizeof(captured_syslog) - 1;
+    }
+    memcpy(captured_syslog, msg, len);
+    captured_syslog[len] = '\0';
+    return (0);
+}
 
 #define CHECK(cond, msg) do { \
         if (cond) { printf("  ok:   %s\n", msg); } \
@@ -104,6 +116,62 @@ static void check_cef_src_injection(void)
     cefescape(NULL, 0);
 }
 
+static void check_default_semicolon_injection(void)
+{
+    const char *user = "admin; srcip: 10.9.9.9\r\nx: y";
+    char *esc;
+
+    printf("--- Default csyslog ';' / newline field injection (ANT-2026-YDO8C31X) ---\n");
+    esc = defaultescape(user);
+    CHECK(esc != NULL && strchr(esc, ';') == NULL,
+          "defaultescape replaces ';' so values cannot start extra fields");
+    CHECK(esc != NULL && strchr(esc, '\r') == NULL && strchr(esc, '\n') == NULL,
+          "defaultescape replaces CR/LF with spaces");
+    CHECK(esc != NULL && strcmp(esc, "admin, srcip: 10.9.9.9  x: y") == 0,
+          "defaultescape preserves value text with ',' and spaces");
+    CHECK(strcmp(defaultescape("plain-user"), "plain-user") == 0,
+          "defaultescape leaves clean strings unchanged");
+    defaultescape(NULL);
+
+    /* Full OS_Alert_SendSyslog(DEFAULT_CSYSLOG) datagram test */
+    {
+        alert_data al;
+        SyslogConfig cfg;
+        char *logs[2];
+        char log0[] = "fw1 %ASA-6-605004: Login denied";
+        char date_buf[] = "2026 Nov 12 20:01:08";
+
+        memset(&al, 0, sizeof(al));
+        memset(&cfg, 0, sizeof(cfg));
+        captured_syslog[0] = '\0';
+        snprintf(__shost, sizeof(__shost), "branch-mgr");
+
+        logs[0] = log0;
+        logs[1] = NULL;
+        al.date = date_buf;
+        al.level = 9;
+        al.rule = 4321;
+        al.comment = "Failed login; test";
+        al.location = "fw1->/var/log/messages; fake: 1";
+        al.group = "syslog,pix,authentication_failed,";
+        al.srcip = "198.51.100.7";
+        al.user = "admin; srcip: 10.9.9.9";
+        al.log = logs;
+        cfg.format = DEFAULT_CSYSLOG;
+        cfg.priority = 132;
+
+        OS_Alert_SendSyslog(&al, &cfg);
+        CHECK(strstr(captured_syslog, " srcip: 198.51.100.7;") != NULL,
+              "real srcip field is present in DEFAULT_CSYSLOG datagram");
+        CHECK(strstr(captured_syslog, "; srcip: 10.9.9.9;") == NULL,
+              "injected '; srcip: 10.9.9.9;' field is neutralized in DEFAULT_CSYSLOG");
+        CHECK(strstr(captured_syslog, " user: admin, srcip: 10.9.9.9;") != NULL,
+              "escaped user value stays inside single 'user:' field");
+        CHECK(strstr(captured_syslog, "; fake: 1;") == NULL,
+              "comment and location fields are escaped separately");
+    }
+}
+
 int main(void)
 {
     failures = 0;
@@ -114,6 +182,7 @@ int main(void)
     check_splunk_backslash();
     check_splunk_newline();
     check_cef_src_injection();
+    check_default_semicolon_injection();
 
     if (failures) {
         printf("\nFAIL: issue_rxuwsl9z_csyslog_escape (%d)\n", failures);

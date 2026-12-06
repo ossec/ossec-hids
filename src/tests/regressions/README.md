@@ -48,7 +48,9 @@
 #   - issue_1953_xml_recursion         OS_ReadXML recursion limit
 #   - xml_attributes_recursion         OS_ReadXML iterative attributes (stack exhaustion)
 #   - issue_2100_authd_ssl             authd SSL context flags
+#   - issue_authd_reject_log           authd refused-connection & invalid-password log burst limits
 #   - getalert_empty_filename          GetAlertData empty syscheck path
+#   - getalert_skipped_record          GetAlertData skips unflagged/malformed alerts to blank line
 #   - checksum_short_message           CheckSum rejects sub-digest lengths
 #   - issue_empty_ciphertext           ReadSecMSG rejects empty/oversized body
 #   - issue_bf_partial_block           ReadSecMSG rejects Blowfish body of partial blocks

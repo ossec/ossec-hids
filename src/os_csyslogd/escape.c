@@ -159,3 +159,39 @@ char *splunkescape(const char *msg)
 
     return buffer;
 }
+
+/* Escape default csyslog " name: value;" fields: ';' terminates the field in
+ * OSSECAlert_Decoder_Exec() and allows later injected fields (e.g. "srcip:")
+ * to overwrite earlier ones (ANT-2026-YDO8C31X). Replace ';' with ',' (matching
+ * read_ossecalert()) and CR/LF with spaces on a copy so other output formats
+ * see al_data unchanged.
+ */
+char *defaultescape(const char *msg)
+{
+    static char *buffer = NULL;
+    char *buffptr;
+
+    if (buffer) {
+        os_free(buffer);
+        buffer = NULL;
+    }
+
+    if (NULL == msg) {
+        return NULL;
+    }
+
+    if (!strchr(msg, ';') && !strchr(msg, '\r') && !strchr(msg, '\n')) {
+        return (char *)msg;
+    }
+
+    os_strdup(msg, buffer);
+    for (buffptr = buffer; *buffptr != '\0'; buffptr++) {
+        if (*buffptr == ';') {
+            *buffptr = ',';
+        } else if (*buffptr == '\r' || *buffptr == '\n') {
+            *buffptr = ' ';
+        }
+    }
+
+    return buffer;
+}

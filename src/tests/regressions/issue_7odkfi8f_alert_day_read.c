@@ -196,6 +196,88 @@ static void test_init_still_tails(void)
     }
 }
 
+/* ANT-2026-6HW3Q1X2: if yesterday's file was compressed/unlinked while
+ * fileq->fp is NULL, Read_FileMon must advance to today's file instead of
+ * retrying the deleted path forever.
+ */
+static void test_day_change_with_missing_old_file(void)
+{
+    file_queue fq;
+    struct tm tm;
+    alert_data *al;
+
+    printf("--- day change when yesterday's file was removed (fp == NULL) ---\n");
+    unlink(DAY1);
+    if (write_alert(DAY2, "after monitord unlink") != 0) {
+        failures++;
+        return;
+    }
+
+    memset(&fq, 0, sizeof(fq));
+    fq.day = 1;
+    fq.year = 2021;
+    memcpy(fq.mon, "Jan", 4);
+    strncpy(fq.file_name, DAY1, MAX_FQUEUE);
+    fq.fp = NULL;
+    jan_tm(&tm, 2);
+
+    al = Read_FileMon(&fq, &tm, 0);
+    expect(al != NULL, "reader switches to today's file when yesterday's is gone");
+    if (al) {
+        expect(al->comment && strstr(al->comment, "after monitord unlink") != NULL,
+               "alert text comes from today's file");
+        FreeAlertData(al);
+    }
+    expect(fq.day == 2, "fileq->day updated to new day");
+    if (fq.fp) {
+        fclose(fq.fp);
+    }
+}
+
+/* When fileq->fp is NULL at midnight but yesterday's file still exists,
+ * Read_FileMon must open and drain yesterday's alerts before switching.
+ */
+static void test_day_change_drains_unopened_old_file(void)
+{
+    file_queue fq;
+    struct tm tm;
+    alert_data *al;
+
+    printf("--- day change drains unopened old file before switching ---\n");
+    if (write_alert(DAY1, "late yesterday") != 0 ||
+            write_alert(DAY2, "early today") != 0) {
+        failures++;
+        return;
+    }
+
+    memset(&fq, 0, sizeof(fq));
+    fq.day = 1;
+    fq.year = 2021;
+    memcpy(fq.mon, "Jan", 4);
+    strncpy(fq.file_name, DAY1, MAX_FQUEUE);
+    fq.fp = NULL;
+    jan_tm(&tm, 2);
+
+    al = Read_FileMon(&fq, &tm, 0);
+    expect(al != NULL, "late alert from yesterday is drained first");
+    if (al) {
+        expect(al->comment && strstr(al->comment, "late yesterday") != NULL,
+               "first alert is yesterday's");
+        FreeAlertData(al);
+    }
+
+    al = Read_FileMon(&fq, &tm, 0);
+    expect(al != NULL, "next call switches to today's file");
+    if (al) {
+        expect(al->comment && strstr(al->comment, "early today") != NULL,
+               "second alert is today's");
+        FreeAlertData(al);
+    }
+    if (fq.fp) {
+        fclose(fq.fp);
+    }
+}
+
 int main(void)
 {
     if (ensure_dir() != 0) {
@@ -206,6 +288,8 @@ int main(void)
     test_open_reads_existing();
     test_day_change_reads_existing();
     test_init_still_tails();
+    test_day_change_with_missing_old_file();
+    test_day_change_drains_unopened_old_file();
 
     unlink(DAY1);
     unlink(DAY2);

@@ -49,7 +49,9 @@ REGRESSION_BINS = \
 	issue_1953_xml_recursion \
 	xml_attributes_recursion \
 	issue_2100_authd_ssl \
+	issue_authd_reject_log \
 	getalert_empty_filename \
+	getalert_skipped_record \
 	issue_1o4bcxpr_createpid \
 	issue_ave66yb6_report_store \
 	issue_wi6tbpfx_cdb_value \
@@ -432,8 +434,21 @@ issue_2100_authd_ssl: tests/regressions/issue_2100_authd_ssl.c os_auth/ssl.c sha
 		-Wl,--start-group shared.a os_regex.a os_net.a os_xml.a os_zlib.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto -lz
 
+# ANT-2026-OEPSAER0: authd refused-connection logging must burst-limit.
+issue_authd_reject_log: tests/regressions/issue_authd_reject_log.c os_auth/ssl.c shared.a
+	$(CC) $(CFLAGS) -DLIBOPENSSL_ENABLED -c os_auth/ssl.c -o os_auth/ssl-rejlog.o
+	$(CC) $(CFLAGS) -DLIBOPENSSL_ENABLED -o $@ tests/regressions/issue_authd_reject_log.c os_auth/ssl-rejlog.o \
+		-Wl,--start-group shared.a os_regex.a os_net.a os_xml.a os_zlib.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto -lz
+
 getalert_empty_filename: tests/regressions/getalert_empty_filename.c shared.a
 	$(CC) $(CFLAGS) -o $@ tests/regressions/getalert_empty_filename.c \
+		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
+
+# ANT-2026-BLIRR4BJ: skipped/malformed alerts must not parse event text as headers.
+getalert_skipped_record: tests/regressions/getalert_skipped_record.c shared.a
+	$(CC) $(CFLAGS) -o $@ tests/regressions/getalert_skipped_record.c \
 		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
@@ -1104,16 +1119,21 @@ issue_sint56ko_dbd_alertid_sqli: \
 		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
-# ANT-2026-RXUWSL9Z: Splunk/CEF field escaping for csyslogd.
+# ANT-2026-RXUWSL9Z / ANT-2026-YDO8C31X: default/Splunk/CEF field escaping for csyslogd.
 issue_rxuwsl9z_csyslog_escape: \
 		tests/regressions/issue_rxuwsl9z_csyslog_escape.c \
-		os_csyslogd/escape.c shared.a
-	$(CC) $(CFLAGS) -I./os_csyslogd -I./external/cJSON \
+		os_csyslogd/escape.c os_csyslogd/alert.c os_csyslogd/csyslogd.c shared.a libcJSON.a
+	$(CC) $(CFLAGS) -ffunction-sections -fdata-sections -I./os_csyslogd -I./external/cJSON \
 		-c os_csyslogd/escape.c -o os_csyslogd/escape-rxu.o
+	$(CC) $(CFLAGS) -ffunction-sections -fdata-sections -I./os_csyslogd -I./external/cJSON \
+		-c os_csyslogd/alert.c -o os_csyslogd/alert-rxu.o
+	$(CC) $(CFLAGS) -ffunction-sections -fdata-sections -I./os_csyslogd -I./external/cJSON \
+		-c os_csyslogd/csyslogd.c -o os_csyslogd/csyslogd-rxu.o
 	$(CC) $(CFLAGS) -I./os_csyslogd -I./external/cJSON -o $@ \
 		tests/regressions/issue_rxuwsl9z_csyslog_escape.c \
-		os_csyslogd/escape-rxu.o \
-		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
+		os_csyslogd/escape-rxu.o os_csyslogd/alert-rxu.o os_csyslogd/csyslogd-rxu.o \
+		-Wl,--gc-sections \
+		-Wl,--start-group shared.a os_regex.a os_net.a libcJSON.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
 # ANT-2026-ZO60J6E9: authd.pass blank line must not disable password check.
@@ -1709,7 +1729,7 @@ clean:
 		os_execd/timeout_dup-snx.o \
 		os_execd/timeout_dup-2lg.o \
 		os_dbd/alert-sint.o os_dbd/db_op-sint.o \
-		os_csyslogd/escape-rxu.o \
+		os_csyslogd/escape-rxu.o os_csyslogd/alert-rxu.o os_csyslogd/csyslogd-rxu.o \
 		os_csyslogd/escape-grfz.o \
 		os_auth/auth_pass-zo60.o \
 		addagent/validate-5t5q.o \
@@ -1722,7 +1742,7 @@ clean:
 		analysisd/cleanevent-1814.o \
 		analysisd/cleanevent-8r0.o analysisd/eventinfo-8r0.o \
 		analysisd/eventinfo_list-8r0.o \
-		os_auth/ssl-2100.o \
+		os_auth/ssl-2100.o os_auth/ssl-rejlog.o \
 		logcollector/read_multiline-underflow.o \
 		os_crypto/shared/msgs-checksum.o \
 		os_crypto/blowfish/bf_op-checksum.o \
