@@ -18,12 +18,14 @@
 #define socklen_t win32_socklen_t
 
 typedef uint8_t BYTE, *LPBYTE;
+typedef uint16_t WCHAR, *LPWSTR;
 typedef uint32_t DWORD, *LPDWORD;
 typedef int32_t LONG;
 typedef int BOOL, *PBOOL;
 typedef char TCHAR, *LPSTR;                 /* the agent is built without -DUNICODE */
 typedef const char *LPCSTR;
 typedef void *LPVOID, *HANDLE, *HMODULE, *HKEY;
+typedef LPVOID LPSECURITY_ATTRIBUTES;
 typedef HKEY *PHKEY;
 typedef DWORD REGSAM;
 typedef intptr_t (*FARPROC)(void);
