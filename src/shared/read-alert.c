@@ -202,6 +202,13 @@ alert_data *GetAlertData(int flag, FILE *fp)
     char str[OS_MAXSTR + 2];
     int partial = 0;
 
+    /* Start of the alert currently being read. If EOF is hit mid-record,
+     * rewind here so the next call re-reads the complete record from its
+     * header rather than starting in _r == 0 inside its event text.
+     */
+    fpos_t alert_pos;
+    int alert_pos_ok = (fgetpos(fp, &alert_pos) == 0);
+
     while (fgets(str, sizeof(str), fp) != NULL) {
         /* The rest of a line that did not fit in str is event text, never a
          * header: do not let it forge "Rule:", "Src IP:", "** Alert", etc.
@@ -268,6 +275,7 @@ alert_data *GetAlertData(int flag, FILE *fp)
             }
 
             /* Do not carry a broken alert over to the next one */
+            alert_pos_ok = (fgetpos(fp, &alert_pos) == 0);
             goto l_error;
         }
 
@@ -335,6 +343,9 @@ alert_data *GetAlertData(int flag, FILE *fp)
         }
 
         if (_r < 1) {
+            if (!partial) {
+                alert_pos_ok = (fgetpos(fp, &alert_pos) == 0);
+            }
             continue;
         }
 
@@ -750,6 +761,13 @@ l_error:
     free(srcgeoip);
     free(dstgeoip);
 #endif
+
+    /* If EOF arrived inside an unfinished alert or line, rewind to its start
+     * so the next poll reads the record whole once analysisd finishes writing.
+     */
+    if ((_r != 0 || partial) && alert_pos_ok) {
+        fsetpos(fp, &alert_pos);
+    }
 
     /* We need to clean end of file before returning */
     clearerr(fp);

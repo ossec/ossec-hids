@@ -4,6 +4,10 @@
  * must stay in skip state up to its terminating blank line so "** Alert ...: mail"
  * lines inside its event text cannot start a forged mailed alert.
  *
+ * Likewise, if EOF is reached mid-record before the terminating blank line is
+ * written, GetAlertData must rewind to the start of that unfinished record so
+ * the next poll does not resume with _r == 0 inside its event text.
+ *
  * Build from src/ after a server build:
  *   make -f tests/regressions/Makefile getalert_skipped_record
  *   ./getalert_skipped_record
@@ -27,6 +31,13 @@ const char *__local_name = "getalert-skipped-record";
     "User: root\n" \
     "Nov 11 12:15:36 dc01 sshd[911]: Accepted password for root\n"
 
+#define SKIPPED \
+    "** Alert 1794399352.8: - syslog,postfix,multiple_spam,\n" \
+    "2026 Nov 11 12:15:52 web01->/var/log/messages\n" \
+    "Rule: 3352 (level 6) -> 'Multiple attempts to send e-mail.'\n" \
+    "Src IP: 203.0.113.9\n" \
+    "Nov 11 12:15:50 web01 postfix/smtpd[77]: NOQUEUE: reject\n"
+
 #define MAILED \
     "** Alert 1794399360.900: mail  - syslog,linuxkernel,promisc,\n" \
     "2026 Nov 11 12:16:00 web01->/var/log/messages\n" \
@@ -34,31 +45,60 @@ const char *__local_name = "getalert-skipped-record";
     "Nov 11 12:16:00 web01 kernel: device eth0 entered promiscuous mode\n" \
     "\n"
 
-static int run_case(const char *label, int flag, const char *text,
+static int run_case(const char *label, int flag, const char *text, size_t cut,
                     const unsigned int *rules, size_t nrules)
 {
+    char path[] = "/tmp/ossec-getalert-XXXXXX";
+    int fd;
+    FILE *out;
     FILE *fp;
     alert_data *al;
     size_t i = 0;
+    int part;
     int ok = 1;
 
-    fp = tmpfile();
-    if (!fp) {
-        perror("tmpfile");
+    fd = mkstemp(path);
+    if (fd < 0) {
+        perror("mkstemp");
         return 0;
     }
-    fputs(text, fp);
-    rewind(fp);
-
-    while ((al = GetAlertData(flag, fp)) != NULL) {
-        if (i >= nrules || al->rule != rules[i]) {
-            fprintf(stderr, "FAIL %s: alert %lu is rule %u (%s)\n", label,
-                    (unsigned long)i, al->rule, al->location);
-            ok = 0;
+    out = fdopen(fd, "w");
+    fp = fopen(path, "r");
+    unlink(path);
+    if (!out || !fp) {
+        perror(path);
+        if (out) {
+            fclose(out);
         }
-        FreeAlertData(al);
-        i++;
+        if (fp) {
+            fclose(fp);
+        }
+        return 0;
     }
+
+    for (part = 0; part < 2; part++) {
+        if (part == 0) {
+            if (cut > 0) {
+                fwrite(text, 1, cut, out);
+            } else {
+                continue;
+            }
+        } else {
+            fputs(text + cut, out);
+        }
+        fflush(out);
+
+        while ((al = GetAlertData(flag, fp)) != NULL) {
+            if (i >= nrules || al->rule != rules[i]) {
+                fprintf(stderr, "FAIL %s: alert %lu is rule %u (%s)\n", label,
+                        (unsigned long)i, al->rule, al->location);
+                ok = 0;
+            }
+            FreeAlertData(al);
+            i++;
+        }
+    }
+    fclose(out);
     fclose(fp);
 
     if (i != nrules) {
@@ -77,26 +117,12 @@ int main(void)
 
     /* 1. Unflagged record: skipped as a whole, including forged "** Alert" lines */
     ok &= run_case("mail flag", CRALERT_MAIL_SET,
-                   "** Alert 1794399352.8: - syslog,postfix,multiple_spam,\n"
-                   "2026 Nov 11 12:15:52 web01->/var/log/messages\n"
-                   "Rule: 3352 (level 6) -> 'Multiple attempts to send e-mail.'\n"
-                   "Src IP: 203.0.113.9\n"
-                   "Nov 11 12:15:50 web01 postfix/smtpd[77]: NOQUEUE: reject\n"
-                   FORGED
-                   "\n"
-                   MAILED,
+                   SKIPPED FORGED "\n" MAILED, 0,
                    only_mailed, 1);
 
     /* 2. Flag 0 (csyslogd/dbd/reportd): both real alerts returned cleanly */
     ok &= run_case("no flag", 0,
-                   "** Alert 1794399352.8: - syslog,postfix,multiple_spam,\n"
-                   "2026 Nov 11 12:15:52 web01->/var/log/messages\n"
-                   "Rule: 3352 (level 6) -> 'Multiple attempts to send e-mail.'\n"
-                   "Src IP: 203.0.113.9\n"
-                   "Nov 11 12:15:50 web01 postfix/smtpd[77]: NOQUEUE: reject\n"
-                   FORGED
-                   "\n"
-                   MAILED,
+                   SKIPPED FORGED "\n" MAILED, 0,
                    both, 2);
 
     /* 3. Malformed header missing flags field: skipped until blank line */
@@ -104,9 +130,7 @@ int main(void)
                    "** Alert 1794399352.8:\n"
                    "2026 Nov 11 12:15:52 web01->/var/log/messages\n"
                    "Rule: 3352 (level 6) -> 'Multiple attempts to send e-mail.'\n"
-                   FORGED
-                   "\n"
-                   MAILED,
+                   FORGED "\n" MAILED, 0,
                    only_mailed, 1);
 
     /* 4. Malformed header missing colon: skipped until blank line */
@@ -114,9 +138,7 @@ int main(void)
                    "** Alert 1794399352.8\n"
                    "2026 Nov 11 12:15:52 web01->/var/log/messages\n"
                    "Rule: 3352 (level 6) -> 'Multiple attempts to send e-mail.'\n"
-                   FORGED
-                   "\n"
-                   MAILED,
+                   FORGED "\n" MAILED, 0,
                    only_mailed, 1);
 
     /* 5. Alert dropped at an unparseable Rule: line (l_error): skipped to blank line */
@@ -124,10 +146,23 @@ int main(void)
                    "** Alert 1794399352.8: mail  - syslog,postfix,\n"
                    "2026 Nov 11 12:15:52 web01->/var/log/messages\n"
                    "Rule: 3352\n"
-                   FORGED
-                   "\n"
-                   MAILED,
+                   FORGED "\n" MAILED, 0,
                    only_mailed, 1);
+
+    /* 6. EOF mid-record inside skipped alert: rewound and skipped whole on next poll */
+    ok &= run_case("skipped, cut in text", CRALERT_MAIL_SET,
+                   SKIPPED FORGED "\n" MAILED, sizeof(SKIPPED) - 1,
+                   only_mailed, 1);
+
+    /* 7. EOF mid-line in header of skipped alert: rewound and skipped whole */
+    ok &= run_case("skipped, cut in header", CRALERT_MAIL_SET,
+                   SKIPPED FORGED "\n" MAILED, 12,
+                   only_mailed, 1);
+
+    /* 8. EOF mid-record inside returned alert: rewound and returned whole */
+    ok &= run_case("returned, cut in text", 0,
+                   SKIPPED FORGED "\n" MAILED, sizeof(SKIPPED) - 1,
+                   both, 2);
 
     if (!ok) {
         return 1;

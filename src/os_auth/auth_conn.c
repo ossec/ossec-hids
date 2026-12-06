@@ -245,11 +245,6 @@ void *auth_connection_worker(void *arg)
                 SSL_write(ssl, response, strlen(response));
                 sleep(1);
             } else {
-                /* Log connection INFO lines only once the request is valid so
-                 * refused peers write exclusively rate-limited lines.
-                 */
-                verbose("%s: INFO: New connection from %s", ARGV0, srcip);
-                verbose("%s: INFO: Received request for a new agent (%s) from: %s", ARGV0, agentname, srcip);
                 auth_keys_lock();
 
                 strncpy(fname, agentname, 2048);
@@ -258,7 +253,9 @@ void *auth_connection_worker(void *arg)
                     acount++;
                     if (acount > 256) {
                         auth_keys_unlock();
-                        merror("%s: ERROR: Invalid agent name %s (duplicated)", ARGV0, agentname);
+                        if (auth_log_reject()) {
+                            merror("%s: ERROR: Invalid agent name %s (duplicated) from %s", ARGV0, agentname, srcip);
+                        }
                         snprintf(response, 2048, "ERROR: Invalid agent name: %s\n\n", agentname);
                         SSL_write(ssl, response, strlen(response));
                         snprintf(response, 2048, "ERROR: Unable to add agent.\n\n");
@@ -273,7 +270,9 @@ void *auth_connection_worker(void *arg)
                     char *check_ip_address = IPExist(srcip);
                     if (check_ip_address) {
                         auth_keys_unlock();
-                        merror("%s: ERROR: Invalid IP address %s (duplicated)", ARGV0, check_ip_address);
+                        if (auth_log_reject()) {
+                            merror("%s: ERROR: Invalid IP address %s (duplicated)", ARGV0, check_ip_address);
+                        }
                         snprintf(response, 2048, "ERROR: Invalid IP address: %s\n\n", check_ip_address);
                         SSL_write(ssl, response, strlen(response));
                         snprintf(response, 2048, "ERROR: Unable to add agent.\n\n");
@@ -290,13 +289,21 @@ void *auth_connection_worker(void *arg)
                         auth_keys_unlock();
 
                         if (!finalkey) {
-                            merror("%s: ERROR: Unable to add agent: %s (internal error)", ARGV0, agentname);
+                            if (auth_log_reject()) {
+                                merror("%s: ERROR: Unable to add agent: %s (internal error)", ARGV0, agentname);
+                            }
                             snprintf(response, 2048, "ERROR: Internal manager error adding agent: %s\n\n", agentname);
                             SSL_write(ssl, response, strlen(response));
                             snprintf(response, 2048, "ERROR: Unable to add agent.\n\n");
                             SSL_write(ssl, response, strlen(response));
                             sleep(1);
                         } else {
+                            /* Emit connection INFO lines only on successful
+                             * enrollment so every rejected attempt is bounded
+                             * by auth_log_reject() / auth_log_reject_pass().
+                             */
+                            verbose("%s: INFO: New connection from %s", ARGV0, srcip);
+                            verbose("%s: INFO: Received request for a new agent (%s) from: %s", ARGV0, agentname, srcip);
                             snprintf(response, 2048, "OSSEC K:'%s'\n\n", finalkey);
                             verbose("%s: INFO: Agent key generated for %s (requested by %s)", ARGV0, agentname, srcip);
                             ret = SSL_write(ssl, response, strlen(response));
