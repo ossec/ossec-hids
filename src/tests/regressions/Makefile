@@ -168,7 +168,8 @@ REGRESSION_BINS = \
 	issue_markgroup_dup_link \
 	issue_custom_alert_token_reexpand \
 	issue_alerts_log_blank_line \
-	issue_rootcheck_db_index
+	issue_rootcheck_db_index \
+	issue_win_fim_unicode_paths
 
 .PHONY: all check clean
 
@@ -1673,6 +1674,36 @@ issue_rootcheck_db_index: \
 		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
+# Windows FIM: Unicode filenames (best-fit aliases and non-ACP chars) must not
+# collide or be silently skipped in scheduled scans, realtime, or reconcile.
+WINFIM_CFLAGS = -DCLIENT -DWIN32 -DWINFIM_STANDIN_INTERCEPT \
+		-I./tests/regressions/winfim_standin -I./syscheckd -I./headers -I./ \
+		-Wall -Wextra -DARGV0=\"ossec-syscheckd\"
+issue_win_fim_unicode_paths: \
+		tests/regressions/issue_win_fim_unicode_paths.c \
+		syscheckd/create_db.c syscheckd/run_realtime.c \
+		syscheckd/fim_dir.c syscheckd/fim_hash.c \
+		syscheckd/fim_reconcile.c syscheckd/run_check.c \
+		syscheckd/syscheck_path.c shared/win_path.c \
+		shared.a os_crypto.a os_regex.a
+	$(CC) $(WINFIM_CFLAGS) -c syscheckd/create_db.c -o syscheckd/create_db-wfu.o
+	$(CC) $(WINFIM_CFLAGS) -c syscheckd/run_realtime.c -o syscheckd/run_realtime-wfu.o
+	$(CC) $(WINFIM_CFLAGS) -c syscheckd/fim_dir.c -o syscheckd/fim_dir-wfu.o
+	$(CC) $(WINFIM_CFLAGS) -c syscheckd/fim_hash.c -o syscheckd/fim_hash-wfu.o
+	$(CC) $(WINFIM_CFLAGS) -c syscheckd/fim_reconcile.c -o syscheckd/fim_reconcile-wfu.o
+	$(CC) $(WINFIM_CFLAGS) -c syscheckd/run_check.c -o syscheckd/run_check-wfu.o
+	$(CC) $(WINFIM_CFLAGS) -c syscheckd/syscheck_path.c -o syscheckd/syscheck_path-wfu.o
+	$(CC) $(WINFIM_CFLAGS) -c shared/win_path.c -o shared/win_path-wfu.o
+	$(CC) -DCLIENT -DWIN32 -I./tests/regressions/winfim_standin \
+		-I./syscheckd -I./headers -I./ -Wall -Wextra \
+		-o $@ tests/regressions/issue_win_fim_unicode_paths.c \
+		syscheckd/create_db-wfu.o syscheckd/run_realtime-wfu.o \
+		syscheckd/fim_dir-wfu.o syscheckd/fim_hash-wfu.o \
+		syscheckd/fim_reconcile-wfu.o syscheckd/run_check-wfu.o \
+		syscheckd/syscheck_path-wfu.o shared/win_path-wfu.o \
+		-Wl,--start-group os_crypto.a shared.a os_regex.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
+
 clean:
 	rm -f $(REGRESSION_BINS) config-pund.a \
 		os_execd/timeout_dup-snx.o \
@@ -1756,4 +1787,8 @@ clean:
 		os_csyslogd/json-queue-dj9.o \
 		analysisd/alerts/log-blankline.o \
 		analysisd/cleanevent-blankline.o \
-		analysisd/decoders/rootcheck-dbidx.o
+		analysisd/decoders/rootcheck-dbidx.o \
+		syscheckd/create_db-wfu.o syscheckd/run_realtime-wfu.o \
+		syscheckd/fim_dir-wfu.o syscheckd/fim_hash-wfu.o \
+		syscheckd/fim_reconcile-wfu.o syscheckd/run_check-wfu.o \
+		syscheckd/syscheck_path-wfu.o shared/win_path-wfu.o

@@ -665,9 +665,17 @@ int fim_win_acl_read(const char *path, fim_acl_t *out)
         return (-1);
     }
 
-    rc = GetNamedSecurityInfoA((LPSTR)path, SE_FILE_OBJECT,
-                               DACL_SECURITY_INFORMATION,
-                               NULL, NULL, &pDacl, NULL, &pSD);
+    {
+        WCHAR *wpath = os_win_utf8_to_wide(path);
+        if (!wpath) {
+            fim_acl_free(out);
+            return (-1);
+        }
+        rc = GetNamedSecurityInfoW(wpath, SE_FILE_OBJECT,
+                                   DACL_SECURITY_INFORMATION,
+                                   NULL, NULL, &pDacl, NULL, &pSD);
+        free(wpath);
+    }
     if (rc != ERROR_SUCCESS) {
         fim_acl_free(out);
         return (-1);
