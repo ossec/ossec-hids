@@ -1,3 +1,29 @@
+**OSSEC changelog (4.5.1) <support@atomicorp.com>**
+
+**Release Maintainers**
+
+Scott R. Shinn (https://www.atomicorp.com)
+
+**Contributors on this release**
+
+- @mari0d
+- @atomicturtle
+
+**Release Notes**
+
+4.5.1 is a security maintenance release on the 4.5.0 baseline (this fix only).
+
+**Security Fixes**
+
+- @atomicturtle - [PR 2501](https://github.com/ossec/ossec-hids/pull/2501) - Preserve Unicode filename identity in the Windows agent FIM path. Scheduled scans used ANSI directory enumeration and realtime converted UTF-16 names with ``CP_ACP``, so on non-UTF-8 active code pages best-fit mapping (for example U+0141 to ASCII ``L``) collided distinct names in ``syscheck.fp``, and unmappable names became ``?`` and were silently skipped. Paths are now UTF-8 internally with wide Win32 APIs (``FindFirstFileW``, ``os_win_wide_to_utf8``, ``fim_win_*``); ``<nodiff>`` / ``<nodiff_regex>`` config load matches that encoding. Reported by Mario R. De Tore ([mari0d](https://github.com/mari0d)). Advisory: [GHSA-g356-8gq8-h45x](https://github.com/ossec/ossec-hids/security/advisories/GHSA-g356-8gq8-h45x) (CVE pending)
+
+**Upgrade notes**
+
+- Windows ``report_changes`` content diffs remain Unix-only; checksum/ACL alerts still fire.
+- First post-upgrade full check may re-baseline previously mangled or skipped Unicode FIM path keys (exact-byte identity; no lossless migrator). FIM maintenance mode can quiet that scan.
+
+---
+
 **OSSEC changelog (4.5.0) <support@atomicorp.com>**
 
 **Release Maintainers**

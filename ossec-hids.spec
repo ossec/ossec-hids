@@ -21,7 +21,7 @@
 Summary:     An Open Source Host-based Intrusion Detection System
 Name:        ossec-hids
 Epoch: 1
-Version:     4.5.0
+Version:     4.5.1
 Release:     1%{?dist}.art
 License:     GPL
 Group:       Applications/System
@@ -788,6 +788,10 @@ fi
 
 # Changes
 %changelog
+* Sun Dec 06 2026 Support <support@atomicorp.com> - 4.5.1-1
+- Update to 4.5.1
+- Windows FIM Unicode path identity (GHSA-g356-8gq8-h45x)
+
 * Thu Nov 12 2026 Support <support@atomicorp.com> - 4.5.0-1
 - Update to 4.5.0
 
