@@ -1052,9 +1052,13 @@ int main(void)
         os_calloc(2, sizeof(char *), syscheck.nodiff);
         syscheck.nodiff[0] = utf8_nd;
         syscheck.nodiff[1] = NULL;
-        CHECK(syscheck_path_under(p_cafe, syscheck.nodiff[0]) != 0,
-              "UTF-8 café.txt matches converted nodiff entry via syscheck_path_under");
-        CHECK(syscheck_path_under(p_latin, syscheck.nodiff[0]) == 0,
+        /* 4.5.0-era matching is prefix strncasecmp (syscheck_path_under
+         * landed later on main); exercise the same predicate here. */
+        CHECK(strncasecmp(syscheck.nodiff[0], p_cafe,
+                          strlen(syscheck.nodiff[0])) == 0,
+              "UTF-8 café.txt matches converted nodiff entry");
+        CHECK(strncasecmp(syscheck.nodiff[0], p_latin,
+                          strlen(syscheck.nodiff[0])) != 0,
               "unrelated Latin.txt does not match café.txt nodiff entry");
 
         /* Env-expanded nodiff with non-ACP U+0141 (Ł) */
