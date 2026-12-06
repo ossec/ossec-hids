@@ -71,6 +71,7 @@ REGRESSION_BINS = \
 	issue_localfile_multi_wildcard \
 	issue_xgbemx7h_glob_percent \
 	issue_nmapg_version_comma \
+	issue_snortfull_year_timestamp \
 	issue_zetcrc9n_modsec_overflow \
 	issue_ajjellsq_db_symlink \
 	issue_5z4ox04e_agent_info_symlink \
@@ -1501,6 +1502,15 @@ issue_nmapg_version_comma: \
 		tests/regressions/issue_nmapg_version_comma.c shared.a
 	$(CC) $(CFLAGS) -I./logcollector -o $@ \
 		tests/regressions/issue_nmapg_version_comma.c \
+		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
+
+# snort-full: accept MM/DD/YY- timestamps from Snort -y / show_year (mari0d).
+issue_snortfull_year_timestamp: \
+		tests/regressions/issue_snortfull_year_timestamp.c \
+		logcollector/read_snortfull.c shared.a
+	$(CC) $(CFLAGS) -I./logcollector -o $@ \
+		tests/regressions/issue_snortfull_year_timestamp.c \
 		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
