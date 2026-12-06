@@ -1038,6 +1038,55 @@ int main(void)
         }
     }
 
+    /* 7. nodiff / nodiff_regex config must store UTF-8 so runtime UTF-8
+     * paths match (same conversion path as ignore/directories). */
+    printf("7. nodiff config UTF-8 conversion:\n");
+    {
+        /* Legacy CP1252 nodiff entry for café.txt (E9) -> UTF-8 C3 A9 */
+        char *utf8_nd = os_win_ensure_utf8("C:/monitored/caf\xE9.txt");
+        OSMatch *nd_re = NULL;
+
+        CHECK(utf8_nd != NULL && strcmp(utf8_nd, p_cafe) == 0,
+              "nodiff CP1252 café.txt converts to UTF-8 runtime path");
+
+        os_calloc(2, sizeof(char *), syscheck.nodiff);
+        syscheck.nodiff[0] = utf8_nd;
+        syscheck.nodiff[1] = NULL;
+        CHECK(syscheck_path_under(p_cafe, syscheck.nodiff[0]) != 0,
+              "UTF-8 café.txt matches converted nodiff entry via syscheck_path_under");
+        CHECK(syscheck_path_under(p_latin, syscheck.nodiff[0]) == 0,
+              "unrelated Latin.txt does not match café.txt nodiff entry");
+
+        /* Env-expanded nodiff with non-ACP U+0141 (Ł) */
+        {
+            char exp[256];
+            char *store_lbar = NULL;
+
+            CHECK(os_win_expand_env_utf8("%LBAR%/secret.txt", exp, sizeof(exp)) == 0,
+                  "nodiff env expand preserves U+0141 in %LBAR%");
+            store_lbar = os_win_ensure_utf8(exp);
+            CHECK(store_lbar != NULL &&
+                  strcmp(store_lbar, "C:\\\xC5\x81" "atin/secret.txt") == 0,
+                  "nodiff env+ensure yields UTF-8 path with U+0141");
+            free(store_lbar);
+        }
+
+        /* nodiff_regex compiled from UTF-8 pattern matches UTF-8 path */
+        os_calloc(1, sizeof(OSMatch), nd_re);
+        CHECK(OSMatch_Compile(p_cafe, nd_re, 0) != 0,
+              "nodiff_regex compiles UTF-8 café pattern");
+        CHECK(OSMatch_Execute(p_cafe, strlen(p_cafe), nd_re) != 0,
+              "nodiff_regex UTF-8 pattern matches café.txt runtime path");
+        CHECK(OSMatch_Execute(p_latin, strlen(p_latin), nd_re) == 0,
+              "nodiff_regex UTF-8 café pattern does not match Latin.txt");
+        OSMatch_FreePattern(nd_re);
+        free(nd_re);
+
+        free(syscheck.nodiff[0]);
+        free(syscheck.nodiff);
+        syscheck.nodiff = NULL;
+    }
+
     snprintf(rm_cmd, sizeof(rm_cmd), "rm -rf '%s'", vfs_tmpdir);
     if (system(rm_cmd) != 0) {
         /* best effort cleanup */
