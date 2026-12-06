@@ -910,15 +910,28 @@ int Read_Syscheck(XML_NODE node, void *configp, __attribute__((unused)) void *ma
             unsigned int nodiff_size = 0;
 
 #ifdef WIN32
-            /* For Windows, we attempt to expand environment variables */
-            char *new_nodiff = NULL;
-            os_calloc(2048, sizeof(char), new_nodiff);
+            /* Expand env vars in UTF-16, then store UTF-8 (same as directories).
+             * Narrow ExpandEnvironmentStrings would best-fit / '?'-mangle
+             * non-ACP nodiff paths under ACP 1252. */
+            {
+                char expanded[2048];
+                char *new_nodiff = NULL;
 
-            ExpandEnvironmentStrings(node[i]->content, new_nodiff, 2047);
-            os_normalize_path(new_nodiff);
-
-            free(node[i]->content);
-            node[i]->content = new_nodiff;
+                if (os_win_expand_env_utf8(node[i]->content, expanded,
+                                           sizeof(expanded)) == 0) {
+                    os_strdup(expanded, new_nodiff);
+                } else {
+                    char *utf8_raw = os_win_ensure_utf8(node[i]->content);
+                    if (utf8_raw) {
+                        new_nodiff = utf8_raw;
+                    } else {
+                        os_strdup(node[i]->content, new_nodiff);
+                    }
+                }
+                os_normalize_path(new_nodiff);
+                free(node[i]->content);
+                node[i]->content = new_nodiff;
+            }
 #endif
             /* Add if regex */
             if (node[i]->attributes && node[i]->values) {
@@ -942,13 +955,29 @@ int Read_Syscheck(XML_NODE node, void *configp, __attribute__((unused)) void *ma
                     }
                     os_calloc(1, sizeof(OSMatch),
                               syscheck->nodiff_regex[nodiff_size]);
-                    debug1("Found nodiff regex node %s", node[i]->content);
-                    if (!OSMatch_Compile(node[i]->content,
-                                         syscheck->nodiff_regex[nodiff_size], 0)) {
-                        mt_pt = (OSMatch *)syscheck->nodiff_regex[nodiff_size];
-                        merror(REGEX_COMPILE, __local_name, node[i]->content,
-                               mt_pt->error);
-                        return (0);
+                    {
+#ifdef WIN32
+                        char *utf8_re = os_win_ensure_utf8(node[i]->content);
+                        const char *compile_re = utf8_re ? utf8_re : node[i]->content;
+#else
+                        const char *compile_re = node[i]->content;
+#endif
+                        debug1("Found nodiff regex node %s", compile_re);
+                        if (!OSMatch_Compile(compile_re,
+                                             syscheck->nodiff_regex[nodiff_size], 0)) {
+                            mt_pt = (OSMatch *)syscheck->nodiff_regex[nodiff_size];
+                            merror(REGEX_COMPILE, __local_name, compile_re,
+                                   mt_pt->error);
+                            free(syscheck->nodiff_regex[nodiff_size]);
+                            syscheck->nodiff_regex[nodiff_size] = NULL;
+#ifdef WIN32
+                            free(utf8_re);
+#endif
+                            return (OS_INVALID);
+                        }
+#ifdef WIN32
+                        free(utf8_re);
+#endif
                     }
                     if (node[i]->content != NULL) {
                         debug1("Found nodiff regex node %s OK?", node[i]->content);
@@ -963,22 +992,33 @@ int Read_Syscheck(XML_NODE node, void *configp, __attribute__((unused)) void *ma
             }
 
             /* Add if simple entry -- check for duplicates */
-            else if (!os_IsStrOnArray(node[i]->content, syscheck->nodiff)) {
-                if (!syscheck->nodiff) {
-                    os_calloc(2, sizeof(char *), syscheck->nodiff);
-                    syscheck->nodiff[0] = NULL;
-                    syscheck->nodiff[1] = NULL;
-                } else {
-                    while (syscheck->nodiff[nodiff_size] != NULL) {
-                        nodiff_size++;
-                    }
+            else {
+#ifdef WIN32
+                char *utf8_nd = os_win_ensure_utf8(node[i]->content);
+                const char *store_nd = utf8_nd ? utf8_nd : node[i]->content;
+#else
+                const char *store_nd = node[i]->content;
+#endif
+                if (!os_IsStrOnArray(store_nd, syscheck->nodiff)) {
+                    if (!syscheck->nodiff) {
+                        os_calloc(2, sizeof(char *), syscheck->nodiff);
+                        syscheck->nodiff[0] = NULL;
+                        syscheck->nodiff[1] = NULL;
+                    } else {
+                        while (syscheck->nodiff[nodiff_size] != NULL) {
+                            nodiff_size++;
+                        }
 
-                    os_realloc(syscheck->nodiff,
-                               sizeof(char *) * (nodiff_size + 2),
-                               syscheck->nodiff);
-                    syscheck->nodiff[nodiff_size + 1] = NULL;
+                        os_realloc(syscheck->nodiff,
+                                   sizeof(char *) * (nodiff_size + 2),
+                                   syscheck->nodiff);
+                        syscheck->nodiff[nodiff_size + 1] = NULL;
+                    }
+                    os_strdup(store_nd, syscheck->nodiff[nodiff_size]);
                 }
-                os_strdup(node[i]->content, syscheck->nodiff[nodiff_size]);
+#ifdef WIN32
+                free(utf8_nd);
+#endif
             }
         } else if (strcmp(node[i]->element, xml_auto_ignore) == 0) {
             /* auto_ignore is not read here */
