@@ -49,7 +49,9 @@ REGRESSION_BINS = \
 	issue_1953_xml_recursion \
 	xml_attributes_recursion \
 	issue_2100_authd_ssl \
+	issue_authd_reject_log \
 	getalert_empty_filename \
+	getalert_skipped_record \
 	issue_1o4bcxpr_createpid \
 	issue_ave66yb6_report_store \
 	issue_wi6tbpfx_cdb_value \
@@ -71,6 +73,7 @@ REGRESSION_BINS = \
 	issue_localfile_multi_wildcard \
 	issue_xgbemx7h_glob_percent \
 	issue_nmapg_version_comma \
+	issue_snortfull_year_timestamp \
 	issue_zetcrc9n_modsec_overflow \
 	issue_ajjellsq_db_symlink \
 	issue_5z4ox04e_agent_info_symlink \
@@ -169,7 +172,8 @@ REGRESSION_BINS = \
 	issue_markgroup_dup_link \
 	issue_custom_alert_token_reexpand \
 	issue_alerts_log_blank_line \
-	issue_rootcheck_db_index
+	issue_rootcheck_db_index \
+	issue_win_fim_unicode_paths
 
 .PHONY: all check clean
 
@@ -434,8 +438,21 @@ issue_2100_authd_ssl: tests/regressions/issue_2100_authd_ssl.c os_auth/ssl.c sha
 		-Wl,--start-group shared.a os_regex.a os_net.a os_xml.a os_zlib.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto -lz
 
+# ANT-2026-OEPSAER0: authd refused-connection logging must burst-limit.
+issue_authd_reject_log: tests/regressions/issue_authd_reject_log.c os_auth/ssl.c shared.a
+	$(CC) $(CFLAGS) -DLIBOPENSSL_ENABLED -c os_auth/ssl.c -o os_auth/ssl-rejlog.o
+	$(CC) $(CFLAGS) -DLIBOPENSSL_ENABLED -o $@ tests/regressions/issue_authd_reject_log.c os_auth/ssl-rejlog.o \
+		-Wl,--start-group shared.a os_regex.a os_net.a os_xml.a os_zlib.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto -lz
+
 getalert_empty_filename: tests/regressions/getalert_empty_filename.c shared.a
 	$(CC) $(CFLAGS) -o $@ tests/regressions/getalert_empty_filename.c \
+		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
+
+# ANT-2026-BLIRR4BJ: skipped/malformed alerts must not parse event text as headers.
+getalert_skipped_record: tests/regressions/getalert_skipped_record.c shared.a
+	$(CC) $(CFLAGS) -o $@ tests/regressions/getalert_skipped_record.c \
 		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
@@ -1117,16 +1134,21 @@ issue_sint56ko_dbd_alertid_sqli: \
 		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
-# ANT-2026-RXUWSL9Z: Splunk/CEF field escaping for csyslogd.
+# ANT-2026-RXUWSL9Z / ANT-2026-YDO8C31X: default/Splunk/CEF field escaping for csyslogd.
 issue_rxuwsl9z_csyslog_escape: \
 		tests/regressions/issue_rxuwsl9z_csyslog_escape.c \
-		os_csyslogd/escape.c shared.a
-	$(CC) $(CFLAGS) -I./os_csyslogd -I./external/cJSON \
+		os_csyslogd/escape.c os_csyslogd/alert.c os_csyslogd/csyslogd.c shared.a libcJSON.a
+	$(CC) $(CFLAGS) -ffunction-sections -fdata-sections -I./os_csyslogd -I./external/cJSON \
 		-c os_csyslogd/escape.c -o os_csyslogd/escape-rxu.o
+	$(CC) $(CFLAGS) -ffunction-sections -fdata-sections -I./os_csyslogd -I./external/cJSON \
+		-c os_csyslogd/alert.c -o os_csyslogd/alert-rxu.o
+	$(CC) $(CFLAGS) -ffunction-sections -fdata-sections -I./os_csyslogd -I./external/cJSON \
+		-c os_csyslogd/csyslogd.c -o os_csyslogd/csyslogd-rxu.o
 	$(CC) $(CFLAGS) -I./os_csyslogd -I./external/cJSON -o $@ \
 		tests/regressions/issue_rxuwsl9z_csyslog_escape.c \
-		os_csyslogd/escape-rxu.o \
-		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
+		os_csyslogd/escape-rxu.o os_csyslogd/alert-rxu.o os_csyslogd/csyslogd-rxu.o \
+		-Wl,--gc-sections \
+		-Wl,--start-group shared.a os_regex.a os_net.a libcJSON.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
 # ANT-2026-ZO60J6E9: authd.pass blank line must not disable password check.
@@ -1517,6 +1539,15 @@ issue_nmapg_version_comma: \
 		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
+# snort-full: accept MM/DD/YY- timestamps from Snort -y / show_year (mari0d).
+issue_snortfull_year_timestamp: \
+		tests/regressions/issue_snortfull_year_timestamp.c \
+		logcollector/read_snortfull.c shared.a
+	$(CC) $(CFLAGS) -I./logcollector -o $@ \
+		tests/regressions/issue_snortfull_year_timestamp.c \
+		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
+
 # ANT-2026-ZETCRC9N: keep modsec-audit transaction id bound across cache overflow.
 issue_zetcrc9n_modsec_overflow: \
 		tests/regressions/issue_zetcrc9n_modsec_overflow.c shared.a
@@ -1689,12 +1720,42 @@ issue_rootcheck_db_index: \
 		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
+# Windows FIM: Unicode filenames (best-fit aliases and non-ACP chars) must not
+# collide or be silently skipped in scheduled scans, realtime, or reconcile.
+WINFIM_CFLAGS = -DCLIENT -DWIN32 -DWINFIM_STANDIN_INTERCEPT \
+		-I./tests/regressions/winfim_standin -I./syscheckd -I./headers -I./ \
+		-Wall -Wextra -DARGV0=\"ossec-syscheckd\"
+issue_win_fim_unicode_paths: \
+		tests/regressions/issue_win_fim_unicode_paths.c \
+		syscheckd/create_db.c syscheckd/run_realtime.c \
+		syscheckd/fim_dir.c syscheckd/fim_hash.c \
+		syscheckd/fim_reconcile.c syscheckd/run_check.c \
+		syscheckd/syscheck_path.c shared/win_path.c \
+		shared.a os_crypto.a os_regex.a
+	$(CC) $(WINFIM_CFLAGS) -c syscheckd/create_db.c -o syscheckd/create_db-wfu.o
+	$(CC) $(WINFIM_CFLAGS) -c syscheckd/run_realtime.c -o syscheckd/run_realtime-wfu.o
+	$(CC) $(WINFIM_CFLAGS) -c syscheckd/fim_dir.c -o syscheckd/fim_dir-wfu.o
+	$(CC) $(WINFIM_CFLAGS) -c syscheckd/fim_hash.c -o syscheckd/fim_hash-wfu.o
+	$(CC) $(WINFIM_CFLAGS) -c syscheckd/fim_reconcile.c -o syscheckd/fim_reconcile-wfu.o
+	$(CC) $(WINFIM_CFLAGS) -c syscheckd/run_check.c -o syscheckd/run_check-wfu.o
+	$(CC) $(WINFIM_CFLAGS) -c syscheckd/syscheck_path.c -o syscheckd/syscheck_path-wfu.o
+	$(CC) $(WINFIM_CFLAGS) -c shared/win_path.c -o shared/win_path-wfu.o
+	$(CC) -DCLIENT -DWIN32 -I./tests/regressions/winfim_standin \
+		-I./syscheckd -I./headers -I./ -Wall -Wextra \
+		-o $@ tests/regressions/issue_win_fim_unicode_paths.c \
+		syscheckd/create_db-wfu.o syscheckd/run_realtime-wfu.o \
+		syscheckd/fim_dir-wfu.o syscheckd/fim_hash-wfu.o \
+		syscheckd/fim_reconcile-wfu.o syscheckd/run_check-wfu.o \
+		syscheckd/syscheck_path-wfu.o shared/win_path-wfu.o \
+		-Wl,--start-group os_crypto.a shared.a os_regex.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
+
 clean:
 	rm -f $(REGRESSION_BINS) config-pund.a \
 		os_execd/timeout_dup-snx.o \
 		os_execd/timeout_dup-2lg.o \
 		os_dbd/alert-sint.o os_dbd/db_op-sint.o \
-		os_csyslogd/escape-rxu.o \
+		os_csyslogd/escape-rxu.o os_csyslogd/alert-rxu.o os_csyslogd/csyslogd-rxu.o \
 		os_csyslogd/escape-grfz.o \
 		os_auth/auth_pass-zo60.o \
 		addagent/validate-5t5q.o \
@@ -1707,7 +1768,7 @@ clean:
 		analysisd/cleanevent-1814.o \
 		analysisd/cleanevent-8r0.o analysisd/eventinfo-8r0.o \
 		analysisd/eventinfo_list-8r0.o \
-		os_auth/ssl-2100.o \
+		os_auth/ssl-2100.o os_auth/ssl-rejlog.o \
 		logcollector/read_multiline-underflow.o \
 		os_crypto/shared/msgs-checksum.o \
 		os_crypto/blowfish/bf_op-checksum.o \
@@ -1772,4 +1833,8 @@ clean:
 		os_csyslogd/json-queue-dj9.o \
 		analysisd/alerts/log-blankline.o \
 		analysisd/cleanevent-blankline.o \
-		analysisd/decoders/rootcheck-dbidx.o
+		analysisd/decoders/rootcheck-dbidx.o \
+		syscheckd/create_db-wfu.o syscheckd/run_realtime-wfu.o \
+		syscheckd/fim_dir-wfu.o syscheckd/fim_hash-wfu.o \
+		syscheckd/fim_reconcile-wfu.o syscheckd/run_check-wfu.o \
+		syscheckd/syscheck_path-wfu.o shared/win_path-wfu.o

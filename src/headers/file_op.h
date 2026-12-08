@@ -15,6 +15,10 @@
 #include <stdio.h>
 #include <time.h>
 #include <stdbool.h>
+#ifdef WIN32
+#include <winsock2.h>
+#include <windows.h>
+#endif
 #define OS_PIDFILE "/var/run"
 
 /* Set the program name - must be done before *anything* else */
@@ -133,9 +137,36 @@ int os_win_sysnative_rewrite(const char *in, char *out, size_t n);
 #ifdef WIN32
 /* 1 when this process is 32-bit on a 64-bit Windows host (WoW64). */
 int os_win_is_wow64(void);
+
+/* Convert a NUL-terminated UTF-8 path to a heap-allocated UTF-16 WCHAR string.
+ * Falls back to CP_ACP when s is not valid UTF-8 (legacy ANSI ossec.conf).
+ * Caller frees the returned buffer with free(). Returns NULL on error.
+ */
+WCHAR *os_win_utf8_to_wide(const char *s);
+
+/* Convert UTF-16 w (wlen WCHARs, or NUL-terminated when wlen < 0) to
+ * NUL-terminated UTF-8 in out[0..out_sz-1] using WC_ERR_INVALID_CHARS.
+ * Returns UTF-8 byte length (excluding NUL) on success, or -1 on error.
+ */
+int os_win_wide_to_utf8(const WCHAR *w, int wlen, char *out, size_t out_sz);
+
+/* Return a heap-allocated UTF-8 copy of s. If s is already valid UTF-8,
+ * duplicates s as-is; otherwise decodes s via CP_ACP and re-encodes as UTF-8.
+ * Caller frees the returned string with free(). Returns NULL on error.
+ */
+char *os_win_ensure_utf8(const char *s);
+
+/* Expand %VAR% references in src using ExpandEnvironmentStringsW and write
+ * the UTF-8 result into out[0..out_sz-1]. Returns 0 on success, -1 on error.
+ */
+int os_win_expand_env_utf8(const char *src, char *out, size_t out_sz);
 #endif
 
 void remove_control_characters(char *str);
+
+/* Replace C0 control characters and DEL in place with replacement (keeps
+ * string length intact so preceding escape backslashes remain paired). */
+void replace_control_characters(char *str, char replacement);
 
 /* When preserve_nl is non-zero, '\\n' and '\\t' are kept (syscheck
  * report_changes / ACL framing). Other C0 and DEL are still removed. */

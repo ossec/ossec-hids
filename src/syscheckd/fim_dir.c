@@ -315,26 +315,185 @@ FILE *fim_fopen_monitored(const char *path, int follow_leaf)
 
 #else /* WIN32 */
 
+static size_t fim_wlen(const WCHAR *w)
+{
+    size_t n = 0;
+
+    while (w[n] != 0) {
+        n++;
+    }
+    return (n);
+}
+
+int fim_win_stat(const char *path, struct stat *st)
+{
+    WCHAR *wpath;
+    size_t len;
+    int rc;
+    int saved;
+
+    if (path == NULL || st == NULL) {
+        errno = EINVAL;
+        return (-1);
+    }
+
+    wpath = os_win_utf8_to_wide(path);
+    if (wpath == NULL) {
+        errno = EINVAL;
+        return (-1);
+    }
+
+    /* MSVCRT _wstat fails with ENOENT on trailing separators for non-root
+     * directories (e.g. "C:/dir/"); strip them while preserving "C:/" and "/". */
+    len = fim_wlen(wpath);
+    while (len > 1 && (wpath[len - 1] == (WCHAR)'/' || wpath[len - 1] == (WCHAR)'\\')) {
+        if (wpath[len - 2] == (WCHAR)':') {
+            break;
+        }
+        wpath[--len] = 0;
+    }
+
+#if defined(_FILE_OFFSET_BITS) && (_FILE_OFFSET_BITS == 64) && defined(__MINGW32__)
+    rc = _wstati64(wpath, st);
+#elif defined(__MINGW32__)
+    rc = wstat(wpath, st);
+#else
+    rc = _wstat(wpath, st);
+#endif
+    saved = errno;
+    free(wpath);
+    errno = saved;
+    return (rc);
+}
+
+int fim_win_open(const char *path, int flags)
+{
+    WCHAR *wpath;
+    int fd;
+    int saved;
+
+    if (path == NULL) {
+        errno = EINVAL;
+        return (-1);
+    }
+
+    wpath = os_win_utf8_to_wide(path);
+    if (wpath == NULL) {
+        errno = EINVAL;
+        return (-1);
+    }
+
+    fd = _wopen(wpath, flags);
+    saved = errno;
+    free(wpath);
+    errno = saved;
+    return (fd);
+}
+
+FILE *fim_win_fopen(const char *path, const char *mode)
+{
+    WCHAR *wpath;
+    WCHAR wmode[16];
+    size_t i;
+    FILE *fp;
+    int saved;
+
+    if (path == NULL || mode == NULL) {
+        errno = EINVAL;
+        return (NULL);
+    }
+
+    for (i = 0; mode[i] != '\0'; i++) {
+        if (i + 1 >= sizeof(wmode) / sizeof(wmode[0]) ||
+                (unsigned char)mode[i] >= 0x80) {
+            errno = EINVAL;
+            return (NULL);
+        }
+        wmode[i] = (WCHAR)(unsigned char)mode[i];
+    }
+    wmode[i] = 0;
+
+    wpath = os_win_utf8_to_wide(path);
+    if (wpath == NULL) {
+        errno = EINVAL;
+        return (NULL);
+    }
+
+    fp = _wfopen(wpath, wmode);
+    saved = errno;
+    free(wpath);
+    errno = saved;
+    return (fp);
+}
+
+DWORD fim_win_get_file_attributes(const char *path)
+{
+    WCHAR *wpath;
+    DWORD attrs;
+    DWORD err;
+
+    if (path == NULL) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return (INVALID_FILE_ATTRIBUTES);
+    }
+
+    wpath = os_win_utf8_to_wide(path);
+    if (wpath == NULL) {
+        return (INVALID_FILE_ATTRIBUTES);
+    }
+
+    attrs = GetFileAttributesW(wpath);
+    err = GetLastError();
+    free(wpath);
+    SetLastError(err);
+    return (attrs);
+}
+
+HANDLE fim_win_create_file(const char *path, DWORD access, DWORD share,
+                           LPSECURITY_ATTRIBUTES sa, DWORD disp, DWORD flags,
+                           HANDLE tmpl)
+{
+    WCHAR *wpath;
+    HANDLE h;
+    DWORD err;
+
+    if (path == NULL) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return (INVALID_HANDLE_VALUE);
+    }
+
+    wpath = os_win_utf8_to_wide(path);
+    if (wpath == NULL) {
+        return (INVALID_HANDLE_VALUE);
+    }
+
+    h = CreateFileW(wpath, access, share, sa, disp, flags, tmpl);
+    err = GetLastError();
+    free(wpath);
+    SetLastError(err);
+    return (h);
+}
+
 int fim_lstat_entry(DIR *parent, const char *name, const char *path,
                     struct stat *st)
 {
     (void)parent;
     (void)name;
-    return (stat(path, st));
+    return (fim_win_stat(path, st));
 }
 
 int fim_open_entry(DIR *parent, const char *name, const char *path, int flags)
 {
     (void)parent;
     (void)name;
-    return (open(path, flags));
+    return (fim_win_open(path, flags));
 }
 
 int fim_open_entry_follow(DIR *parent, const char *name, const char *path)
 {
     (void)parent;
     (void)name;
-    return (open(path, O_RDONLY));
+    return (fim_win_open(path, O_RDONLY));
 }
 
 DIR *fim_opendir_entry(DIR *parent, const char *name, const char *path)
@@ -346,13 +505,13 @@ DIR *fim_opendir_entry(DIR *parent, const char *name, const char *path)
 
 int fim_lstat_monitored(const char *path, struct stat *st)
 {
-    return (stat(path, st));
+    return (fim_win_stat(path, st));
 }
 
 FILE *fim_fopen_monitored(const char *path, int follow_leaf)
 {
     (void)follow_leaf;
-    return (fopen(path, "rb"));
+    return (fim_win_fopen(path, "rb"));
 }
 
 #endif /* WIN32 */

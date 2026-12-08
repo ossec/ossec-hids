@@ -340,6 +340,87 @@ int load_ca_cert(SSL_CTX *ctx, const char *ca_cert)
     return 1;
 }
 
+typedef struct _auth_reject_bucket {
+#ifndef WIN32
+    pthread_mutex_t mutex;
+#endif
+    time_t last;
+    unsigned int count;
+} auth_reject_bucket;
+
+static int auth_log_bucket(auth_reject_bucket *b, const char *what)
+{
+    unsigned int skipped = 0;
+    int log_it;
+    time_t now = time(NULL);
+
+#ifndef WIN32
+    os_mutex_lock(&b->mutex);
+#endif
+
+    /* Backward clock jumps restart the window so logging is not suppressed
+     * until wall time catches up to a previous timestamp.
+     */
+    if (b->last == 0 ||
+        now < b->last ||
+        now - b->last >= AUTH_REJECT_LOG_INTERVAL) {
+        if (b->count > AUTH_REJECT_LOG_BURST) {
+            skipped = b->count - AUTH_REJECT_LOG_BURST;
+        }
+        b->last = now;
+        b->count = 0;
+    }
+
+    b->count++;
+    log_it = (b->count <= AUTH_REJECT_LOG_BURST);
+
+#ifndef WIN32
+    os_mutex_unlock(&b->mutex);
+#endif
+
+    if (skipped) {
+        merror("%s: WARN: %u more messages about %s were not logged "
+               "(limit %d every %d seconds).",
+               ARGV0, skipped, what,
+               AUTH_REJECT_LOG_BURST, AUTH_REJECT_LOG_INTERVAL);
+    }
+
+    return (log_it);
+}
+
+/* Anyone who can reach port 1515 can have a connection, certificate, or
+ * malformed request refused, so logging every refusal lets them flood
+ * ossec.log (ANT-2026-OEPSAER0).
+ */
+int auth_log_reject(void)
+{
+    static auth_reject_bucket reject_bucket = {
+#ifndef WIN32
+        PTHREAD_MUTEX_INITIALIZER,
+#endif
+        0, 0
+    };
+
+    return (auth_log_bucket(&reject_bucket,
+                            "refused connections or requests"));
+}
+
+/* Separate bucket for invalid passwords so unauthenticated junk/TLS floods
+ * cannot hide password brute-force source addresses.
+ */
+int auth_log_reject_pass(void)
+{
+    static auth_reject_bucket pass_bucket = {
+#ifndef WIN32
+        PTHREAD_MUTEX_INITIALIZER,
+#endif
+        0, 0
+    };
+
+    return (auth_log_bucket(&pass_bucket,
+                            "invalid password attempts"));
+}
+
 /* No extra verification is done here. This function provides more
  * information in the case that certificate verification fails
  * for any reason.
@@ -348,7 +429,7 @@ int verify_callback(int ok, X509_STORE_CTX *store)
 {
     char data[256];
 
-    if (!ok) {
+    if (!ok && auth_log_reject()) {
         X509 *cert = X509_STORE_CTX_get_current_cert(store);
         int depth = X509_STORE_CTX_get_error_depth(store);
         int err = X509_STORE_CTX_get_error(store);

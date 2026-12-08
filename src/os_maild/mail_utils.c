@@ -173,3 +173,36 @@ void mail_escape_body_dots(const char *src, char *dst, size_t dst_size, int smtp
     }
     dst[j] = '\0';
 }
+
+void mail_fold_body_lines(const char *src, char *dst, size_t dst_size)
+{
+    size_t j = 0;
+    size_t line_len = 0;
+
+    if (!dst || dst_size == 0) {
+        return;
+    }
+
+    if (!src) {
+        dst[0] = '\0';
+        return;
+    }
+
+    while (src[0] && j < dst_size - 1) {
+        if (line_len >= MAIL_BODY_LINE_MAX && src[0] != '\n' &&
+            !(src[0] == '\r' && src[1] == '\n')) {
+            /* Never emit the fold break without the byte that follows it */
+            if (j + 4 > dst_size - 1) {
+                break;
+            }
+            dst[j++] = '\r';
+            dst[j++] = '\n';
+            dst[j++] = ' ';
+            line_len = 1;
+        }
+        dst[j++] = src[0];
+        line_len = (src[0] == '\n') ? 0 : line_len + 1;
+        src++;
+    }
+    dst[j] = '\0';
+}

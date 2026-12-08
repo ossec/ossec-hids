@@ -450,7 +450,9 @@ int main(int argc, char **argv)
                     if (thread_pool_try_submit(auth_pool, auth_connection_worker, conn) != 0) {
                         free(conn);
                         close(client_sock);
-                        merror("%s: ERROR: Unable to queue auth connection from %s", ARGV0, srcip);
+                        if (auth_log_reject()) {
+                            merror("%s: ERROR: Unable to queue auth connection from %s", ARGV0, srcip);
+                        }
                     }
                 }
             } /* if active socket */

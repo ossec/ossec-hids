@@ -363,9 +363,12 @@ static void ExecdStart(int q)
 
         /* The message is only split on spaces and its pieces end up in
          * the logs: no argument may carry a newline or another control
-         * character
+         * character. Replace it in place rather than deleting it: a file
+         * name arrives shell-escaped, and deleting the tab of "\<tab>\ "
+         * would leave its backslash to pair with the one protecting the
+         * space (ANT-2026-0Y2ZV0AC).
          */
-        remove_control_characters(buffer);
+        replace_control_characters(buffer, '_');
 
         /* Current time */
         curr_time = time(0);

@@ -110,6 +110,41 @@ int main(void)
            strcmp(args[2], "next") == 0,
            "an escaped backslash leaves the following space as a separator");
 
+    /* ANT-2026-0Y2ZV0AC: tab before space or shell metacharacter must not
+     * unpair its preceding escape backslash when ExecdStart sanitizes buffer.
+     */
+    {
+        char *escaped = os_shell_escape("/srv/uploads/y\t /etc/shadow");
+        expect(escaped != NULL, "os_shell_escape handled tab+space name");
+        if (escaped) {
+            snprintf(request, sizeof(request), "syscheck %s", escaped);
+            replace_control_characters(request, '_');
+            n = split_request(request, args, 8);
+            expect(n == 2 &&
+                   strcmp(args[0], "syscheck") == 0 &&
+                   strcmp(args[1], "/srv/uploads/y\\_\\ /etc/shadow") == 0,
+                   "tab before space stays inside a single argument after replace_control_characters");
+            free(escaped);
+        }
+
+        escaped = os_shell_escape("/srv/uploads/d\t;/srv/uploads/att");
+        expect(escaped != NULL, "os_shell_escape handled tab+semicolon name");
+        if (escaped) {
+            snprintf(request, sizeof(request), "syscheck %s", escaped);
+            replace_control_characters(request, '_');
+            n = split_request(request, args, 8);
+            expect(n == 2 &&
+                   strcmp(args[1], "/srv/uploads/d\\_\\;/srv/uploads/att") == 0,
+                   "tab before ';' leaves ';' backslash-protected");
+            free(escaped);
+        }
+
+        snprintf(request, sizeof(request), "a\x01" "b\tc\x7f" "d");
+        replace_control_characters(request, '\n'); /* control replacement falls back to '_' */
+        expect(strlen(request) == 7 && strcmp(request, "a_b_c_d") == 0,
+               "replace_control_characters preserves length and rejects control replacement");
+    }
+
     if (failures) {
         printf("FAIL: %d filename split check(s)\n", failures);
         return 1;

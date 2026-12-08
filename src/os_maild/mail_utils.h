@@ -14,6 +14,10 @@
 
 /* RFC 5322: header lines must be at most 998 octets excluding CRLF. */
 #define MAIL_HEADER_LINE_MAX 998
+/* RFC 5321 4.5.3.1.6 / RFC 5322 2.1.1: body lines have the same 998-octet limit. */
+#define MAIL_BODY_LINE_MAX   MAIL_HEADER_LINE_MAX
+/* Buffer size (including NUL) for n octets after mail_fold_body_lines(). */
+#define MAIL_FOLDED_SIZE(n)  ((n) + 3 * ((n) / (MAIL_BODY_LINE_MAX - 1)) + 1)
 #define MAIL_CC_PREFIX_LEN   4 /* "Cc: " */
 #define MAIL_CC_VALUE_MAX    (MAIL_HEADER_LINE_MAX - MAIL_CC_PREFIX_LEN)
 
@@ -51,5 +55,10 @@ void mail_subject_host_restore(char *cut);
  * holding only a '.' (unless run with -i) and strips nothing; that line
  * becomes ". ". */
 void mail_escape_body_dots(const char *src, char *dst, size_t dst_size, int smtp);
+
+/* Copy a message body into dst (dst_size bytes; MAIL_FOLDED_SIZE(strlen(src))
+ * always fits) so no line exceeds MAIL_BODY_LINE_MAX octets (ANT-2026-QDLTHEIB).
+ * Over-long lines continue on the next line after CRLF and a leading space. */
+void mail_fold_body_lines(const char *src, char *dst, size_t dst_size);
 
 #endif /* MAIL_UTILS_H */

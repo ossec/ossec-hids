@@ -11,6 +11,7 @@
 #include "shared.h"
 #include "monitord.h"
 #include "os_net/os_net.h"
+#include "os_maild/mail_utils.h"
 
 #ifdef USE_SMTP_CURL
 #include <curl/curl.h>
@@ -19,6 +20,8 @@ struct custom_payload_ctx {
     char *header;
     size_t header_pos;
     FILE *body_fp;
+    size_t line_len;
+    const char *fold;
 };
 
 static size_t custom_payload_source(void *ptr, size_t size, size_t nmemb, void *userp)
@@ -27,6 +30,7 @@ static size_t custom_payload_source(void *ptr, size_t size, size_t nmemb, void *
     char *buf = (char *)ptr;
     size_t buffer_size;
     size_t total_read = 0;
+    int c;
 
     if (size == 0 || nmemb > (size_t)-1 / size) {
         return 0;
@@ -45,10 +49,32 @@ static size_t custom_payload_source(void *ptr, size_t size, size_t nmemb, void *
         total_read += to_copy;
     }
 
-    /* Then send body from file */
-    if (buffer_size > 0 && upload_ctx->body_fp) {
-        size_t read_bytes = fread(buf, 1, buffer_size, upload_ctx->body_fp);
-        total_read += read_bytes;
+    /* Then send body from file, folding lines over MAIL_BODY_LINE_MAX octets. */
+    while (buffer_size > 0 && upload_ctx->body_fp) {
+        if (upload_ctx->fold[0] != '\0') {
+            c = *upload_ctx->fold++;
+        } else if ((c = getc(upload_ctx->body_fp)) == EOF) {
+            break;
+        } else if (upload_ctx->line_len >= MAIL_BODY_LINE_MAX && c != '\n') {
+            int next = (c == '\r') ? getc(upload_ctx->body_fp) : EOF;
+
+            if (next != EOF) {
+                ungetc(next, upload_ctx->body_fp);
+            }
+            if (next != '\n') {
+                if (c == '\r') {
+                    upload_ctx->fold = "\n \r";
+                } else {
+                    ungetc(c, upload_ctx->body_fp);
+                    upload_ctx->fold = "\n ";
+                }
+                c = '\r';
+            }
+        }
+        *buf++ = (char)c;
+        buffer_size--;
+        total_read++;
+        upload_ctx->line_len = (c == '\n') ? 0 : upload_ctx->line_len + 1;
     }
 
     return total_read;
@@ -238,6 +264,8 @@ int OS_SendCustomEmail2(char **to, char *subject, char *fname, monitor_config *m
 
     upload_ctx.header = header_buf;
     upload_ctx.header_pos = 0;
+    upload_ctx.line_len = 0;
+    upload_ctx.fold = "";
 
     /* Build URL */
     int port = mail->smtp_port;
@@ -611,9 +639,19 @@ legacy_path:
     /* No line of the report may be taken for the end of the message: SMTP
      * wants a leading dot doubled (RFC 5321 4.5.2); a sendmail-like program
      * stops at a line holding only a dot unless run with -i. fgets() may
-     * split a long line, so carry the line start across chunks. */
+     * split a long line, so carry the line start across chunks.
+     * Fold lines exceeding MAIL_BODY_LINE_MAX octets (ANT-2026-QDLTHEIB). */
     line_start = 1;
-    while (fgets(buffer, 2048, fp) != NULL) {
+    while (fgets(buffer, line_start ? MAIL_BODY_LINE_MAX + 1 : MAIL_BODY_LINE_MAX,
+                 fp) != NULL) {
+        if (!line_start && buffer[0] != '\n' &&
+            !(buffer[0] == '\r' && buffer[1] == '\n')) {
+            if (sendmail) {
+                fprintf(sendmail, "\r\n ");
+            } else {
+                OS_SendTCP(smtp_socket, "\r\n ");
+            }
+        }
         if (sendmail) {
             if (line_start && buffer[0] == '.' &&
                 (buffer[1] == '\r' || buffer[1] == '\n' || buffer[1] == '\0')) {

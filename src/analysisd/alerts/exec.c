@@ -123,7 +123,12 @@ void OS_Exec(int execq, int arq, const Eventinfo *lf, const active_response *ar)
             return;
         }
 
+        /* Escape first so a control character becomes "\_" (distinct from a
+         * literal '_' in argv), then replace raw controls in place so
+         * downstream unpatched agents also never split on "\<tab>\ ".
+         */
         filename = os_shell_escape(lf->filename);
+        replace_control_characters(filename, '_');
     }
 
     /* Active Response on the server

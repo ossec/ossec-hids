@@ -140,6 +140,45 @@ static void test_escape_body_dots(void)
     assert(dst[0] == '\0');
 }
 
+static void test_fold_body_lines(void)
+{
+    char src[3 * MAIL_BODY_LINE_MAX];
+    char dst[MAIL_FOLDED_SIZE(sizeof(src))];
+    char small[MAIL_BODY_LINE_MAX + 4];
+    const char *line;
+    size_t n;
+
+    /* Lines within 998 octets are copied unchanged (CRLF or bare LF) */
+    memset(src, 'a', MAIL_BODY_LINE_MAX);
+    strcpy(src + MAIL_BODY_LINE_MAX, "\r\nb\n.\r\n");
+    mail_fold_body_lines(src, dst, sizeof(dst));
+    assert(strcmp(dst, src) == 0);
+
+    /* Over-long lines continue after CRLF + space across multiple folds */
+    memset(src, 'a', sizeof(src) - 1);
+    strcpy(src + sizeof(src) - 3, "\r\n");
+    mail_fold_body_lines(src, dst, sizeof(dst));
+    assert(strlen(dst) == strlen(src) + 2 * 3);
+    for (line = dst, n = 0; line[0]; line += strcspn(line, "\n") + 1, n++) {
+        assert(strcspn(line, "\r") <= MAIL_BODY_LINE_MAX);
+        assert(n == 0 || line[0] == ' ');
+    }
+    assert(n == 3);
+
+    /* Bare CR counts toward line length like any other octet */
+    memset(src, 'a', MAIL_BODY_LINE_MAX);
+    strcpy(src + MAIL_BODY_LINE_MAX, "\rb\r\n");
+    mail_fold_body_lines(src, dst, sizeof(dst));
+    assert(strcmp(dst + MAIL_BODY_LINE_MAX, "\r\n \rb\r\n") == 0);
+
+    /* Never emit a truncated fold sequence without its following byte */
+    mail_fold_body_lines(src, small, sizeof(small));
+    assert(strlen(small) == MAIL_BODY_LINE_MAX);
+
+    mail_fold_body_lines(NULL, dst, sizeof(dst));
+    assert(dst[0] == '\0');
+}
+
 int main(void)
 {
     test_cc_guard_sms_only_null_to();
@@ -151,6 +190,7 @@ int main(void)
     test_append_address_bounds();
     test_append_address_rejects_crlf();
     test_escape_body_dots();
+    test_fold_body_lines();
 
     printf("mail_utils_test: OK\n");
     return (0);

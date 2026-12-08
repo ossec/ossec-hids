@@ -145,9 +145,15 @@ alert_data *Read_FileMon(file_queue *fileq, const struct tm *p, unsigned int tim
     /* If the file queue is not available, try to access it.
      * Read from the start: this file is newer than the reader (it did
      * not exist on the last attempt). Flag 0 seeks to the end and drops
-     * alerts already written. Init_FileQueue() still tails on startup. */
+     * alerts already written. Init_FileQueue() still tails on startup.
+     * Only retry while still on fileq->day: once midnight passes and
+     * monitord compresses/unlinks yesterday's log, fall through to the
+     * day-change block below so the reader switches to today's file
+     * instead of polling the deleted path forever (ANT-2026-6HW3Q1X2).
+     */
     if (!fileq->fp) {
-        if (Handle_Queue(fileq, CRALERT_READ_ALL) != 1) {
+        if (Handle_Queue(fileq, CRALERT_READ_ALL) != 1 &&
+                p->tm_mday == fileq->day) {
             if (timeout > 0) {
                 file_sleep();
             }
@@ -158,7 +164,7 @@ alert_data *Read_FileMon(file_queue *fileq, const struct tm *p, unsigned int tim
     /* Get current file */
     if (p->tm_mday != fileq->day) {
         /* If the day changes, get all remaining alerts */
-        al_data = GetAlertData(fileq->flags, fileq->fp);
+        al_data = fileq->fp ? GetAlertData(fileq->flags, fileq->fp) : NULL;
         if (!al_data) {
             fileq->day = p->tm_mday;
             fileq->year = p->tm_year + 1900;
