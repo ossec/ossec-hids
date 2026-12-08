@@ -25,6 +25,7 @@ void *read_multiline_indented(int pos, int *rc, int drop_it) {
     fpos_t fp_pos;
     fpos_t buffer_start;
     int have_buffer_start = 0;
+    int buffer_lines = 0;
     int wait_more = 0;
     /* Zero buffer and str */
     buffer[0] = '\0';
@@ -46,13 +47,18 @@ void *read_multiline_indented(int pos, int *rc, int drop_it) {
     for (;;) {
         fgetpos(logff[pos].fp, &fp_pos);
         if (logr_fgets(str, OS_MAXSTR - OS_LOG_HEADER, pos, drop_it) == NULL) {
+            /* Rewind an open record only when it can fit in the next visit
+             * (ANT-2026-C0RC0VNH).
+             */
             if (logr_budget_exhausted() && have_buffer_start &&
+                    buffer_lines < max_lines &&
                     !(need_clear && clear_was_full)) {
                 fsetpos(logff[pos].fp, &buffer_start);
                 wait_more = 1;
             }
             break;
         }
+        buffer_lines++;
 
         /* Get buffer size */
         str_len = strlen(str);
@@ -106,54 +112,74 @@ void *read_multiline_indented(int pos, int *rc, int drop_it) {
                   }
               }
               buffer[0] = '\0';
+              have_buffer_start = 0;
+              buffer_lines = 0;
             }
             continue;
         }
 
-        /* Look for lines starting with indents */
-        if ((str_len > 2) && (buffer[0] != '\0') &&
-                 ((str[0] == ' ') || (str[0] == '\t'))) {
-            /* Size of the buffer */
-            size_t buffer_len = strlen(buffer);
-
-            p = str + 1;
-
-            /* Remove extra spaces and tabs */
+        /* An indented line belongs to the open record. A line that is
+         * only an indent must not start a new one (ANT-2026-UHNKW0CN).
+         * An indented line that still has text, and no open record, is
+         * forwarded on its own: the record it continues may already have
+         * been sent on the previous poll.
+         */
+        if ((str[0] == ' ') || (str[0] == '\t')) {
+            p = str;
             while (*p == ' ' || *p == '\t') {
                 p++;
             }
-
-            /* Add additional message to the saved buffer */
-            if (sizeof(buffer) - buffer_len > str_len + 256) {
-                /* Here we make sure that the size of the buffer
-                 * minus what was used (strlen) is greater than
-                 * the length of the received message.
-                 */
-                buffer[buffer_len] = ' ';
-                buffer[buffer_len + 1] = '\0';
-                strncat(buffer, str, str_len + 3);
+            /* A line of only spaces or tabs is not a record. */
+            if (*p == '\0') {
+                continue;
             }
-        /* Look for lines not starting with indents */
-        } else if ((str[0] != ' ') || (str[0] != '\t')) {
-            /* Flush previous messages */
             if (buffer[0] != '\0') {
-              if (drop_it == 0 && SendMSG(logr_queue, buffer, logff[pos].file, LOCALFILE_MQ) < 0) {
-                  merror(QUEUE_SEND, ARGV0);
-                  if ((logr_queue = StartMQ(DEFAULTQPATH, WRITE)) < 0) {
-                      ErrorExit(QUEUE_FATAL, ARGV0, DEFAULTQPATH);
-                  }
-              }
-              buffer[0] = '\0';
-              have_buffer_start = 0;
+                size_t buffer_len = strlen(buffer);
+
+                p = str + 1;
+
+                /* Remove extra spaces and tabs */
+                while (*p == ' ' || *p == '\t') {
+                    p++;
+                }
+
+                /* Add additional message to the saved buffer */
+                if (sizeof(buffer) - buffer_len > str_len + 256) {
+                    /* Here we make sure that the size of the buffer
+                     * minus what was used (strlen) is greater than
+                     * the length of the received message.
+                     */
+                    buffer[buffer_len] = ' ';
+                    buffer[buffer_len + 1] = '\0';
+                    strncat(buffer, str, str_len + 3);
+                }
+            } else {
+                strncpy(buffer, str, str_len + 2);
+                buffer_start = fp_pos;
+                buffer_lines = 1;
+                have_buffer_start = 1;
             }
-            strncpy(buffer, str, str_len + 2);
-            buffer_start = fp_pos;
-            have_buffer_start = 1;
             continue;
-       /* Error handling for buffer[0] being '\0' when indents are present */
-       } else {
-           // messages or retries
-       }
+        }
+
+        /* Look for lines not starting with indents */
+        /* Flush previous messages */
+        if (buffer[0] != '\0') {
+          if (drop_it == 0 && SendMSG(logr_queue, buffer, logff[pos].file, LOCALFILE_MQ) < 0) {
+              merror(QUEUE_SEND, ARGV0);
+              if ((logr_queue = StartMQ(DEFAULTQPATH, WRITE)) < 0) {
+                  ErrorExit(QUEUE_FATAL, ARGV0, DEFAULTQPATH);
+              }
+          }
+          buffer[0] = '\0';
+          have_buffer_start = 0;
+          buffer_lines = 0;
+        }
+        strncpy(buffer, str, str_len + 2);
+        buffer_start = fp_pos;
+        buffer_lines = 1;
+        have_buffer_start = 1;
+        continue;
 
     }
 

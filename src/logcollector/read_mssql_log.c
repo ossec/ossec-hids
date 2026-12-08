@@ -39,6 +39,7 @@ void *read_mssql_log(int pos, int *rc, int drop_it)
     fpos_t fp_pos;
     fpos_t buffer_start;
     int have_buffer_start = 0;
+    int buffer_lines = 0;
     int wait_more = 0;
 
     /* Zero buffer and str */
@@ -61,14 +62,19 @@ void *read_mssql_log(int pos, int *rc, int drop_it)
     for (;;) {
         fgetpos(logff[pos].fp, &fp_pos);
         if (logr_fgets(str, OS_MAXSTR - OS_LOG_HEADER, pos, drop_it) == NULL) {
-            /* Do not rewind over a mid-line discard; skip_to_nl resumes it. */
+            /* Do not rewind over a mid-line discard; skip_to_nl resumes it.
+             * Rewind an open record only when it can fit in the next visit
+             * (ANT-2026-C0RC0VNH).
+             */
             if (logr_budget_exhausted() && have_buffer_start &&
+                    buffer_lines < max_lines &&
                     !(need_clear && clear_was_full)) {
                 fsetpos(logff[pos].fp, &buffer_start);
                 wait_more = 1;
             }
             break;
         }
+        buffer_lines++;
         /* Get buffer size */
         str_len = strlen(str);
 
@@ -142,6 +148,7 @@ void *read_mssql_log(int pos, int *rc, int drop_it)
             if (buffer[0] == '\0') {
                 strncpy(buffer, str, OS_MAXSTR);
                 buffer_start = fp_pos;
+                buffer_lines = 1;
                 have_buffer_start = 1;
                 continue;
             }
@@ -153,6 +160,7 @@ void *read_mssql_log(int pos, int *rc, int drop_it)
                 /* Store current one at the buffer */
                 strncpy(buffer, str, OS_MAXSTR);
                 buffer_start = fp_pos;
+                buffer_lines = 1;
                 have_buffer_start = 1;
             }
         }
@@ -160,9 +168,22 @@ void *read_mssql_log(int pos, int *rc, int drop_it)
         /* Query logs can be in multiple lines
          * They always start with a tab in the additional lines
          */
-        else if ((str_len > 2) && (buffer[0] != '\0')) {
+        else if (str_len > 2) {
             /* Size of the buffer */
-            size_t buffer_len = strlen(buffer);
+            size_t buffer_len;
+
+            /* Same as postgresql_log: a continuation after a budget flush
+             * has no open record, and is forwarded rather than dropped.
+             */
+            if (buffer[0] == '\0') {
+                strncpy(buffer, str, OS_MAXSTR);
+                buffer_start = fp_pos;
+                buffer_lines = 1;
+                have_buffer_start = 1;
+                continue;
+            }
+
+            buffer_len = strlen(buffer);
 
             p = str;
 

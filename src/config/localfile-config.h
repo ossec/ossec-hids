@@ -18,6 +18,8 @@
 /* For ino_t and uint64_t */
 #include <sys/types.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <time.h>
 
 /* Logreader config */
 typedef struct _logreader {
@@ -51,6 +53,25 @@ typedef struct _logreader {
 
     void *ptr;
     FILE *fp;
+    /* The two streams replaced most recently. Read until each has been
+     * quiet for an hour, so a writer that still has the old file open is
+     * not dropped, and a second rotation does not close the first one
+     * (ANT-2026-TVEOTHXH, ANT-2026-2VJFZW9W). rotated_name / older_name
+     * are the locations those lines were written under; a date-name
+     * change replaces logreader.file before the old stream goes quiet.
+     */
+    FILE *rotated_fp;
+    char rotated_skip;
+    time_t rotated_idle;
+    char *rotated_name;
+    FILE *older_fp;
+    char older_skip;
+    time_t older_idle;
+    char *older_name;
+    /* A rotation open failed. The next try reads from the start, so lines
+     * written while the new file could not be opened are not skipped.
+     */
+    char reopen_head;
 } logreader;
 
 typedef struct _logreader_config {

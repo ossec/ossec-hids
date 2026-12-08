@@ -81,6 +81,20 @@ FILE *fopen_regular(const char *path) __attribute__((nonnull));
  * cannot redirect the copy at a root-only file (ANT-2026-2138NB95).
  */
 FILE *fopen_regular_nofollow(const char *path) __attribute__((nonnull));
+
+/* Open path with oflags. A symbolic link is followed only when root alone
+ * can have placed it, or the file it ends at belongs to the account that
+ * can have. A refused link fails with ELOOP. The descriptor is close-on-exec.
+ */
+int open_safelinks(const char *path, int oflags) __attribute__((nonnull));
+
+/* fopen_regular() with open_safelinks(). A file on /proc or /sys is refused
+ * (errno EINVAL): those pass S_ISREG but a read need not return.
+ */
+FILE *fopen_regular_safelinks(const char *path) __attribute__((nonnull));
+
+/* 1 if fd is on a kernel filesystem whose read() can block (Linux /proc, /sys). */
+int os_pseudofs_fd(int fd);
 #endif
 
 /* Checks for Windows Vista */

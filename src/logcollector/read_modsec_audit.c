@@ -163,18 +163,21 @@ void *read_modsec_audit(int pos, int *rc, int drop_it)
     txn_clear(&txn);
     *rc = 0;
 
-    offset = ftell(logff[pos].fp);
-    if (offset < 0) {
-        merror(FTELL_ERROR, ARGV0, logff[pos].file, errno, strerror(errno));
-        return NULL;
-    }
-
     if (logff[pos].skip_to_nl) {
         if (logr_fdrain_to_newline(pos, drop_it)) {
             logff[pos].skip_to_nl = 0;
         } else {
             return NULL;
         }
+    }
+
+    /* After the drain, so a short line cannot seek back into the discarded
+     * over-long line (ANT-2026-QC8GKSJF).
+     */
+    offset = ftell(logff[pos].fp);
+    if (offset < 0) {
+        merror(FTELL_ERROR, ARGV0, logff[pos].file, errno, strerror(errno));
+        return NULL;
     }
 
     while (logr_fgets(buffer, OS_MAXSTR, pos, drop_it)) {
@@ -285,6 +288,11 @@ void *read_modsec_audit(int pos, int *rc, int drop_it)
         modsec_free_cache(cache, icache);
         if (txn_start >= 0 && fseek(logff[pos].fp, txn_start, SEEK_SET) < 0) {
             merror(FSEEK_ERROR, ARGV0, logff[pos].file, errno, strerror(errno));
+        } else if (txn_start >= 0) {
+            /* The position is the -A-- line again, not the middle of the
+             * over-long line that set this flag.
+             */
+            logff[pos].skip_to_nl = 0;
         }
     }
 

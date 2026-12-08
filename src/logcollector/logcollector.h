@@ -32,6 +32,29 @@ int handle_file(int i, int do_fseek, int do_log);
 /* Raise RLIMIT_NOFILE to cover nfiles plus a reserve for the queue and log. */
 void logcollector_raise_nofile(int nfiles);
 
+/* Read what is already written, one line budget at a time.
+ * Returns 1 when the stream is caught up or made no forward progress,
+ * 0 when the budget stopped it with more bytes still unread.
+ */
+int logcollector_read_remaining(int i);
+
+#ifndef WIN32
+/* Keep the open stream across a rotation. A pipe is closed instead.
+ * Returns 0 when the oldest parked stream still has unread lines, and
+ * the open file was left in place.
+ */
+int logcollector_park_stream(int i);
+
+/* One reader visit on each parked stream. Closes one after an hour of quiet. */
+void logcollector_read_parked(int i);
+
+/* 1 if the name now refers to a different inode than the open stream. */
+int logcollector_name_replaced(int i);
+
+/* 1 if the open file shrank below the last recorded size or the read offset. */
+int logcollector_file_shrunk(int i);
+#endif
+
 /* Per-visit line budget for file readers (logcollector.max_lines). */
 void logr_begin_read(void);
 int logr_consume_line(int drop_it);

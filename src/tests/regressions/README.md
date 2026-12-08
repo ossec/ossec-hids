@@ -51,6 +51,12 @@
 #   - issue_authd_reject_log           authd refused-connection & invalid-password log burst limits
 #   - getalert_empty_filename          GetAlertData empty syscheck path
 #   - getalert_skipped_record          GetAlertData skips unflagged/malformed alerts to blank line
+#   - issue_v1et38ca_queue_cloexec     queue sockets and fopen_regular logs are close-on-exec
+#   - issue_7gfaz6g7_link_owner        logcollector does not follow a user-controlled log link
+#   - issue_uhnk_indent_split          multi-line_indented keeps a tab-only line in the record
+#   - issue_c0rc0vnh_budget_rewind     postgresql_log sends a record that fills max_lines
+#   - issue_qc8gksjf_modsec_skip       modsec rewind clears skip_to_nl
+#   - issue_logcollector_rotation      rotated stream kept; regrown file counts as truncated
 #   - checksum_short_message           CheckSum rejects sub-digest lengths
 #   - issue_empty_ciphertext           ReadSecMSG rejects empty/oversized body
 #   - issue_bf_partial_block           ReadSecMSG rejects Blowfish body of partial blocks

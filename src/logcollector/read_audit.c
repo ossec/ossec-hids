@@ -60,12 +60,7 @@ void *read_audit(int pos, int *rc, int drop_it) {
     char *id;
     char *p;
     size_t z;
-    long offset = ftell(logff[pos].fp);
-
-    if (offset < 0) {
-        merror(FTELL_ERROR, ARGV0, logff[pos].file, errno, strerror(errno));
-        return NULL;
-    }
+    long offset;
 
     *rc = 0;
 
@@ -75,6 +70,15 @@ void *read_audit(int pos, int *rc, int drop_it) {
         } else {
             return NULL;
         }
+    }
+
+    /* After the drain, so a short line cannot seek back into the discarded
+     * over-long line (ANT-2026-QC8GKSJF).
+     */
+    offset = ftell(logff[pos].fp);
+    if (offset < 0) {
+        merror(FTELL_ERROR, ARGV0, logff[pos].file, errno, strerror(errno));
+        return NULL;
     }
 
     while (logr_fgets(buffer, OS_MAXSTR, pos, drop_it)) {
