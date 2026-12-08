@@ -168,9 +168,22 @@ void *read_mssql_log(int pos, int *rc, int drop_it)
         /* Query logs can be in multiple lines
          * They always start with a tab in the additional lines
          */
-        else if ((str_len > 2) && (buffer[0] != '\0')) {
+        else if (str_len > 2) {
             /* Size of the buffer */
-            size_t buffer_len = strlen(buffer);
+            size_t buffer_len;
+
+            /* Same as postgresql_log: a continuation after a budget flush
+             * has no open record, and is forwarded rather than dropped.
+             */
+            if (buffer[0] == '\0') {
+                strncpy(buffer, str, OS_MAXSTR);
+                buffer_start = fp_pos;
+                buffer_lines = 1;
+                have_buffer_start = 1;
+                continue;
+            }
+
+            buffer_len = strlen(buffer);
 
             p = str;
 

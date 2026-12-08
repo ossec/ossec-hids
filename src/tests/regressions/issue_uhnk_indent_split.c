@@ -108,6 +108,27 @@ int main(void)
     }
     fclose(fp);
 
+    n_events = 0;
+    fp = tmpfile();
+    if (fp == NULL) {
+        perror("tmpfile");
+        return (1);
+    }
+    fputs("  \n\t\t\n note\n", fp);
+    rewind(fp);
+    logff[0].fp = fp;
+    logr_begin_read();
+    read_multiline_indented(0, &rc, 0);
+    if (n_events == 1 && events[0] && strstr(events[0], "note") &&
+            strstr(events[0], "  ") == NULL) {
+        printf("  ok:   whitespace-only line is not a record\n");
+    } else {
+        printf("  FAIL: whitespace events=%d\n", n_events);
+        fclose(fp);
+        return (1);
+    }
+    fclose(fp);
+
     printf("PASS\n");
     return (0);
 }

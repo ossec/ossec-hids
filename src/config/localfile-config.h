@@ -68,6 +68,10 @@ typedef struct _logreader {
     char older_skip;
     time_t older_idle;
     char *older_name;
+    /* A rotation open failed. The next try reads from the start, so lines
+     * written while the new file could not be opened are not skipped.
+     */
+    char reopen_head;
 } logreader;
 
 typedef struct _logreader_config {

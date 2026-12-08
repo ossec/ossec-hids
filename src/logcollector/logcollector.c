@@ -388,7 +388,9 @@ void LogCollectorStart()
                      * previous one do not count against it.
                      */
                     logff[i].ign = 0;
-                    handle_file(i, 0, 1);
+                    if (handle_file(i, 0, 1) < 0) {
+                        logff[i].reopen_head = 1;
+                    }
                 } else if (!logff[i].fp && logff[i].ign < 999) {
                     /* The file is not open yet. Read from the start so the
                      * first lines of a newly created date file are kept.
@@ -402,6 +404,19 @@ void LogCollectorStart()
                 }
             }
 
+#ifndef WIN32
+            /* The new file could not be opened on the rotation poll.
+             * Retry from the start. The generic retry further down seeks
+             * to the end and would drop lines already written there.
+             */
+            if (!logff[i].fp && logff[i].reopen_head && logff[i].ign < 999) {
+                if (handle_file(i, 0, 0) == 0) {
+                    logff[i].reopen_head = 0;
+                } else {
+                    logff[i].ign++;
+                }
+            }
+#endif
             if (!logff[i].fp) {
                 /* Run periodic commands on the configured frequency. */
                 if (logff[i].read && logff[i].command && (f_check % 2)) {
@@ -430,13 +445,16 @@ void LogCollectorStart()
                 if (logcollector_name_replaced(i)) {
                     char msg_alert[512 + 1];
 
-                    snprintf(msg_alert, sizeof(msg_alert),
-                             "ossec: File rotated (inode changed): '%s'.",
-                             logff[i].file);
-                    logcollector_queue_send(msg_alert, "ossec-logcollector");
-                    logcollector_park_stream(i);
-                    logcollector_read_parked(i);
-                    handle_file(i, 0, 1);
+                    if (logcollector_park_stream(i)) {
+                        snprintf(msg_alert, sizeof(msg_alert),
+                                 "ossec: File rotated (inode changed): '%s'.",
+                                 logff[i].file);
+                        logcollector_queue_send(msg_alert, "ossec-logcollector");
+                        logcollector_read_parked(i);
+                        if (handle_file(i, 0, 1) < 0) {
+                            logff[i].reopen_head = 1;
+                        }
+                    }
                 } else if (logcollector_file_shrunk(i)) {
                     char msg_alert[512 + 1];
 
@@ -446,7 +464,9 @@ void LogCollectorStart()
                     logcollector_queue_send(msg_alert, "ossec-logcollector");
                     fclose(logff[i].fp);
                     logff[i].fp = NULL;
-                    handle_file(i, 0, 1);
+                    if (handle_file(i, 0, 1) < 0) {
+                        logff[i].reopen_head = 1;
+                    }
                 }
             }
             if (!logff[i].fp) {
@@ -631,7 +651,9 @@ void LogCollectorStart()
                            ARGV0, logff[i].file);
 
 #ifndef WIN32
-                    logcollector_park_stream(i);
+                    if (!logcollector_park_stream(i)) {
+                        continue;
+                    }
                     logcollector_read_parked(i);
 #else
                     fclose(logff[i].fp);
@@ -641,7 +663,9 @@ void LogCollectorStart()
 #endif
 
                     /* File rotated: read from start */
-                    handle_file(i, 0, 1);
+                    if (handle_file(i, 0, 1) < 0) {
+                        logff[i].reopen_head = 1;
+                    }
                     continue;
                 }
 #ifdef WIN32
@@ -771,9 +795,13 @@ int update_fname(int i)
 
 #ifndef WIN32
         /* Park while file still names the stream being replaced, so
-         * lines read from it later keep that location.
+         * lines read from it later keep that location. If an older
+         * parked file still has unread lines, leave this name in place
+         * and try again next poll.
          */
-        logcollector_park_stream(i);
+        if (!logcollector_park_stream(i)) {
+            return (0);
+        }
 #else
         if (logff[i].fp) {
             fclose(logff[i].fp);
@@ -977,6 +1005,7 @@ int handle_file(int i, int do_fseek, int do_log)
     /* Set ignore to zero; drop mid-line skip state — it applies only to the
      * previous open of this path (ANT-2026-RNCE3SO7). */
     logff[i].ign = 0;
+    logff[i].reopen_head = 0;
     logff[i].skip_to_nl = 0;
     return (0);
 }

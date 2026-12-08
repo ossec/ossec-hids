@@ -11,7 +11,7 @@
 /* How long a parked file may sit with no new line before it is closed. */
 #define ROTATED_KEEP 3600
 
-void logcollector_read_remaining(int i)
+int logcollector_read_remaining(int i)
 {
     struct stat st;
     off_t limit = 0;
@@ -21,13 +21,14 @@ void logcollector_read_remaining(int i)
     int spins;
     int cap;
     int have_limit = 0;
+    int finished = 1;
 
     if (!logff[i].fp || !logff[i].read) {
-        return;
+        return (1);
     }
 
-    /* Stop at the size from this moment. A file that keeps growing would
-     * hold the daemon here. max_lines is the same per-visit cap.
+    /* One visit. A file that keeps growing must not hold the daemon here.
+     * The caller keeps the stream when this returns 0 and tries again.
      */
     if (fstat(fileno(logff[i].fp), &st) == 0) {
         limit = st.st_size;
@@ -43,17 +44,26 @@ void logcollector_read_remaining(int i)
             break;
         }
         logff[i].read(i, &rc, 0);
+        now = ftell(logff[i].fp);
         if (logr_budget_exhausted()) {
+            /* More captured bytes remain. A reader that rewound (now <= prev)
+             * is not making progress; closing is the caller's choice then.
+             */
+            if (now > prev && (!have_limit || (off_t)now < limit)) {
+                finished = 0;
+            }
             break;
         }
-        now = ftell(logff[i].fp);
         if (now < 0 || now <= prev || (have_limit && (off_t)now >= limit)) {
             break;
         }
         prev = now;
     }
 
-    logff[i].skip_to_nl = 0;
+    if (finished) {
+        logff[i].skip_to_nl = 0;
+    }
+    return (finished);
 }
 
 #ifndef WIN32
@@ -116,17 +126,19 @@ static void visit_hold(int i, FILE **hold_fp, char *hold_skip, time_t *hold_idle
     }
 }
 
-/* Bytes already in the oldest stream are read under its saved name, then
- * the descriptor is closed to make room for the newest rotation.
+/* One visit of the oldest stream, under its saved name. Returns 1 when
+ * that stream is caught up and has been closed. Returns 0 when a line
+ * budget left bytes unread; the descriptor stays open for the next poll.
  */
-static void drain_hold(int i, FILE **hold_fp, char *hold_skip, char **hold_name)
+static int drain_hold(int i, FILE **hold_fp, char *hold_skip, char **hold_name)
 {
     FILE *cur;
     char cur_skip;
     char *cur_name;
+    int done;
 
     if (!hold_fp || !*hold_fp) {
-        return;
+        return (1);
     }
 
     cur = logff[i].fp;
@@ -137,7 +149,15 @@ static void drain_hold(int i, FILE **hold_fp, char *hold_skip, char **hold_name)
     if (hold_name && *hold_name) {
         logff[i].file = *hold_name;
     }
-    logcollector_read_remaining(i);
+    done = logcollector_read_remaining(i);
+    *hold_skip = logff[i].skip_to_nl;
+    if (!done) {
+        *hold_fp = logff[i].fp;
+        logff[i].fp = cur;
+        logff[i].skip_to_nl = cur_skip;
+        logff[i].file = cur_name;
+        return (0);
+    }
     fclose(logff[i].fp);
     logff[i].fp = cur;
     logff[i].skip_to_nl = cur_skip;
@@ -148,20 +168,26 @@ static void drain_hold(int i, FILE **hold_fp, char *hold_skip, char **hold_name)
         os_free(*hold_name);
         *hold_name = NULL;
     }
+    return (1);
 }
 
-void logcollector_park_stream(int i)
+int logcollector_park_stream(int i)
 {
     if (is_syslog_pipe(i)) {
         if (logff[i].fp) {
             fclose(logff[i].fp);
             logff[i].fp = NULL;
         }
-        return;
+        return (1);
     }
 
-    /* Two replaced files stay open. A third is drained and closed. */
-    drain_hold(i, &logff[i].older_fp, &logff[i].older_skip, &logff[i].older_name);
+    /* Two replaced files stay open. A third is closed only after the
+     * bytes already in it have been read. Until then the open file stays.
+     */
+    if (!drain_hold(i, &logff[i].older_fp, &logff[i].older_skip,
+                    &logff[i].older_name)) {
+        return (0);
+    }
     if (logff[i].rotated_fp) {
         logff[i].older_fp = logff[i].rotated_fp;
         logff[i].older_skip = logff[i].rotated_skip;
@@ -173,7 +199,7 @@ void logcollector_park_stream(int i)
     }
 
     if (!logff[i].fp) {
-        return;
+        return (1);
     }
 
     if (logff[i].file) {
@@ -184,6 +210,7 @@ void logcollector_park_stream(int i)
     logff[i].rotated_idle = time(NULL);
     logff[i].fp = NULL;
     logff[i].skip_to_nl = 0;
+    return (1);
 }
 
 void logcollector_read_parked(int i)

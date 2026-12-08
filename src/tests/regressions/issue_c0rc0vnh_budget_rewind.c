@@ -83,12 +83,42 @@ int main(void)
 
     if (saw("FIRST-RECORD") && saw("SECOND-RECORD")) {
         printf("  ok:   both records were forwarded\n");
-        printf("PASS\n");
+    } else {
+        printf("  FAIL: first=%d second=%d events=%d\n",
+               saw("FIRST-RECORD"), saw("SECOND-RECORD"), n_events);
         fclose(fp);
-        return (0);
+        return (1);
     }
-    printf("  FAIL: first=%d second=%d events=%d\n",
-           saw("FIRST-RECORD"), saw("SECOND-RECORD"), n_events);
     fclose(fp);
-    return (1);
+
+    /* max_lines cuts the record after the header and one continuation.
+     * The next continuation must still be forwarded.
+     */
+    n_events = 0;
+    max_lines = 2;
+    fp = tmpfile();
+    if (fp == NULL) {
+        perror("tmpfile");
+        return (1);
+    }
+    fputs("[2026-01-01 00:00:02 UTC] 10.0.0.1:db THIRD-RECORD\n"
+          "\tkeep one\n"
+          "\tkeep two\n", fp);
+    rewind(fp);
+    logff[0].fp = fp;
+    logr_begin_read();
+    read_postgresql_log(0, &rc, 0);
+    logr_begin_read();
+    read_postgresql_log(0, &rc, 0);
+    if (saw("THIRD-RECORD") && saw("keep two")) {
+        printf("  ok:   continuation after the budget flush is forwarded\n");
+    } else {
+        printf("  FAIL: third=%d tail=%d events=%d\n",
+               saw("THIRD-RECORD"), saw("keep two"), n_events);
+        fclose(fp);
+        return (1);
+    }
+    fclose(fp);
+    printf("PASS\n");
+    return (0);
 }

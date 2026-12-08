@@ -125,7 +125,15 @@ void *read_multiline_indented(int pos, int *rc, int drop_it) {
          * been sent on the previous poll.
          */
         if ((str[0] == ' ') || (str[0] == '\t')) {
-            if ((str_len > 2) && (buffer[0] != '\0')) {
+            p = str;
+            while (*p == ' ' || *p == '\t') {
+                p++;
+            }
+            /* A line of only spaces or tabs is not a record. */
+            if (*p == '\0') {
+                continue;
+            }
+            if (buffer[0] != '\0') {
                 size_t buffer_len = strlen(buffer);
 
                 p = str + 1;
@@ -145,7 +153,7 @@ void *read_multiline_indented(int pos, int *rc, int drop_it) {
                     buffer[buffer_len + 1] = '\0';
                     strncat(buffer, str, str_len + 3);
                 }
-            } else if ((str_len > 2) && (buffer[0] == '\0')) {
+            } else {
                 strncpy(buffer, str, str_len + 2);
                 buffer_start = fp_pos;
                 buffer_lines = 1;

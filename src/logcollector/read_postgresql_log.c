@@ -163,10 +163,23 @@ void *read_postgresql_log(int pos, int *rc, int drop_it)
         /* Query logs can be in multiple lines
          * They always start with a tab in the additional ones
          */
-        else if ((str_len > 2) && (buffer[0] != '\0') &&
-                 (str[0] == '\t')) {
+        else if ((str_len > 2) && (str[0] == '\t')) {
             /* Size of the buffer */
-            size_t buffer_len = strlen(buffer);
+            size_t buffer_len;
+
+            /* A continuation that arrives after the open record was sent
+             * (the record used the whole line budget) is its own event.
+             * Dropping it loses the rest of the query.
+             */
+            if (buffer[0] == '\0') {
+                strncpy(buffer, str, str_len + 2);
+                buffer_start = fp_pos;
+                buffer_lines = 1;
+                have_buffer_start = 1;
+                continue;
+            }
+
+            buffer_len = strlen(buffer);
 
             p = str + 1;
 
