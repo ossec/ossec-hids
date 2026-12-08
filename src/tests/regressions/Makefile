@@ -173,7 +173,13 @@ REGRESSION_BINS = \
 	issue_custom_alert_token_reexpand \
 	issue_alerts_log_blank_line \
 	issue_rootcheck_db_index \
-	issue_win_fim_unicode_paths
+	issue_win_fim_unicode_paths \
+	issue_v1et38ca_queue_cloexec \
+	issue_7gfaz6g7_link_owner \
+	issue_uhnk_indent_split \
+	issue_c0rc0vnh_budget_rewind \
+	issue_qc8gksjf_modsec_skip \
+	issue_logcollector_rotation
 
 .PHONY: all check clean
 
@@ -638,14 +644,16 @@ issue_r3zy7cwm_field_null_decoder: \
 # ANT-2026-YGX1KKKT: read a date-based log before its name changes.
 issue_ygx1kkkt_dated_log_tail: \
 		tests/regressions/issue_ygx1kkkt_dated_log_tail.c \
-		logcollector/logcollector.c logcollector/logr_fgets.c shared.a
+		logcollector/logcollector.c logcollector/rotate.c logcollector/logr_fgets.c shared.a
 	$(CC) $(CFLAGS) -ffunction-sections -fdata-sections -I./logcollector \
 		-c logcollector/logcollector.c -o logcollector/logcollector-ygx.o
+	$(CC) $(CFLAGS) -I./logcollector \
+		-c logcollector/rotate.c -o logcollector/rotate-ygx.o
 	$(CC) $(CFLAGS) -I./logcollector \
 		-c logcollector/logr_fgets.c -o logcollector/logr_fgets-ygx.o
 	$(CC) $(CFLAGS) -I./logcollector -o $@ \
 		tests/regressions/issue_ygx1kkkt_dated_log_tail.c \
-		logcollector/logcollector-ygx.o logcollector/logr_fgets-ygx.o \
+		logcollector/logcollector-ygx.o logcollector/rotate-ygx.o logcollector/logr_fgets-ygx.o \
 		-Wl,--gc-sections \
 		-Wl,--start-group shared.a os_regex.a os_net.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
@@ -893,6 +901,50 @@ issue_1yeqlyn9_journald_field_bounds: \
 		-I./tests/regressions/stubs -o $@ \
 		tests/regressions/issue_1yeqlyn9_journald_field_bounds.c \
 		logcollector/read_journald.c logcollector/logr_fgets.c $(BASIC_LIBS)
+
+# ANT-2026-V1ET38CA: command monitors must not inherit the queue or open logs.
+issue_v1et38ca_queue_cloexec: tests/regressions/issue_v1et38ca_queue_cloexec.c os_net.a shared.a
+	$(CC) $(CFLAGS) -o $@ tests/regressions/issue_v1et38ca_queue_cloexec.c \
+		-Wl,--start-group shared.a os_regex.a os_net.a os_xml.a os_zlib.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lz -lssl -lcrypto
+
+# ANT-2026-7GFAZ6G7, ANT-2026-3NCANKLN: do not follow a user-controlled log link.
+issue_7gfaz6g7_link_owner: tests/regressions/issue_7gfaz6g7_link_owner.c shared.a
+	$(CC) $(CFLAGS) -o $@ tests/regressions/issue_7gfaz6g7_link_owner.c \
+		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
+
+# ANT-2026-UHNKW0CN: a tab-only line stays inside the indented record.
+issue_uhnk_indent_split: \
+		tests/regressions/issue_uhnk_indent_split.c \
+		logcollector/read_multiline_indented.c logcollector/logr_fgets.c shared.a
+	$(CC) $(CFLAGS) -I./logcollector -o $@ \
+		tests/regressions/issue_uhnk_indent_split.c \
+		logcollector/read_multiline_indented.c logcollector/logr_fgets.c $(BASIC_LIBS)
+
+# ANT-2026-C0RC0VNH: a record that fills max_lines is sent, not rewound forever.
+issue_c0rc0vnh_budget_rewind: \
+		tests/regressions/issue_c0rc0vnh_budget_rewind.c \
+		logcollector/read_postgresql_log.c logcollector/logr_fgets.c shared.a
+	$(CC) $(CFLAGS) -I./logcollector -o $@ \
+		tests/regressions/issue_c0rc0vnh_budget_rewind.c \
+		logcollector/read_postgresql_log.c logcollector/logr_fgets.c $(BASIC_LIBS)
+
+# ANT-2026-QC8GKSJF: modsec rewind clears skip_to_nl.
+issue_qc8gksjf_modsec_skip: \
+		tests/regressions/issue_qc8gksjf_modsec_skip.c \
+		logcollector/read_modsec_audit.c logcollector/logr_fgets.c shared.a
+	$(CC) $(CFLAGS) -I./logcollector -o $@ \
+		tests/regressions/issue_qc8gksjf_modsec_skip.c \
+		logcollector/read_modsec_audit.c logcollector/logr_fgets.c $(BASIC_LIBS)
+
+# ANT-2026-TVEOTHXH, ANT-2026-2VJFZW9W, ANT-2026-WMYZM11A
+issue_logcollector_rotation: \
+		tests/regressions/issue_logcollector_rotation.c \
+		logcollector/rotate.c logcollector/logr_fgets.c shared.a
+	$(CC) $(CFLAGS) -I./logcollector -o $@ \
+		tests/regressions/issue_logcollector_rotation.c \
+		logcollector/rotate.c logcollector/logr_fgets.c $(BASIC_LIBS)
 
 # ANT-2026-54AZKAI7: one file must not starve the others in a single visit.
 issue_54azkai7_max_lines: \
@@ -1813,6 +1865,7 @@ clean:
 		os_csyslogd/csyslogd-id0.o \
 		os_csyslogd/json-queue-nceh.o \
 		logcollector/logcollector-ygx.o \
+		logcollector/rotate-ygx.o \
 		logcollector/logr_fgets-ygx.o \
 		addagent/validate-m5jt0jcl.o \
 		addagent/validate-bkswap.o \

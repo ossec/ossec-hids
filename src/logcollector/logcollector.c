@@ -364,18 +364,31 @@ void LogCollectorStart()
 
         /* Check which file is available */
         for (i = 0; i <= max_file; i++) {
+#ifndef WIN32
+            /* The inode behind the name is compared on every poll, not only
+             * every VCHECK_FILES passes. A file rotated twice inside that
+             * slower window was never opened (ANT-2026-TVEOTHXH).
+             */
+            logcollector_read_parked(i);
+#endif
             /* Date-based names must rotate every poll (e.g. %M), not only
              * on the slower VCHECK_FILES pass.
              */
             if (logff[i].file && logff[i].ffile) {
                 if (update_fname(i)) {
+#ifndef WIN32
+                    /* Keep the old stream. A writer can still append to it
+                     * after the name has moved (ANT-2026-2VJFZW9W).
+                     */
+                    logcollector_park_stream(i);
+                    logcollector_read_parked(i);
+#else
                     if (logff[i].fp) {
                         fclose(logff[i].fp);
-#ifdef WIN32
                         CloseHandle(logff[i].h);
-#endif
                     }
                     logff[i].fp = NULL;
+#endif
 
                     /* A new name is a new file: the errors of the
                      * previous one do not count against it.
@@ -415,6 +428,37 @@ void LogCollectorStart()
 #endif
                 continue;
             }
+
+#ifndef WIN32
+            if (logff[i].file && logff[i].fp &&
+                    (!logff[i].logformat ||
+                     strcmp(logff[i].logformat, "syslog-pipe") != 0)) {
+                if (logcollector_name_replaced(i)) {
+                    char msg_alert[512 + 1];
+
+                    snprintf(msg_alert, sizeof(msg_alert),
+                             "ossec: File rotated (inode changed): '%s'.",
+                             logff[i].file);
+                    logcollector_queue_send(msg_alert, "ossec-logcollector");
+                    logcollector_park_stream(i);
+                    logcollector_read_parked(i);
+                    handle_file(i, 0, 1);
+                } else if (logcollector_file_shrunk(i)) {
+                    char msg_alert[512 + 1];
+
+                    snprintf(msg_alert, sizeof(msg_alert),
+                             "ossec: File size reduced (inode remained): '%s'.",
+                             logff[i].file);
+                    logcollector_queue_send(msg_alert, "ossec-logcollector");
+                    fclose(logff[i].fp);
+                    logff[i].fp = NULL;
+                    handle_file(i, 0, 1);
+                }
+            }
+            if (!logff[i].fp) {
+                continue;
+            }
+#endif
 
             /* Windows with IIS logs is very strange.
              * For some reason it always returns 0 (not EOF)
@@ -592,15 +636,17 @@ void LogCollectorStart()
                     debug1("%s: DEBUG: File inode changed. %s",
                            ARGV0, logff[i].file);
 
+#ifndef WIN32
+                    logcollector_park_stream(i);
+                    logcollector_read_parked(i);
+#else
                     fclose(logff[i].fp);
-
-#ifdef WIN32
                     CloseHandle(logff[i].h);
                     CloseHandle(h1);
+                    logff[i].fp = NULL;
 #endif
 
                     /* File rotated: read from start */
-                    logff[i].fp = NULL;
                     handle_file(i, 0, 1);
                     continue;
                 }
@@ -707,60 +753,6 @@ void LogCollectorStart()
     }
 }
 
-/* Read lines appended since the last poll before a date-based name is
- * replaced. One reader call can return after a single record, so repeat
- * until the file position stops moving. logff[i].file is still the old
- * name, which is the location analysisd records.
- */
-static void read_remaining(int i)
-{
-    struct stat st;
-    off_t limit = 0;
-    long prev;
-    long now;
-    int rc = 0;
-    int spins;
-    int cap;
-    int have_limit = 0;
-
-    if (!logff[i].fp || !logff[i].read) {
-        return;
-    }
-
-    /* Stop at the size from this moment. A file that keeps growing
-     * would hold the daemon here, and bytes appended after this point
-     * stay in the old file when it is closed. max_lines is the same
-     * per-visit cap the normal poll uses.
-     */
-    if (fstat(fileno(logff[i].fp), &st) == 0) {
-        limit = st.st_size;
-        have_limit = 1;
-    }
-
-    clearerr(logff[i].fp);
-    logr_begin_read();
-    prev = ftell(logff[i].fp);
-    cap = (max_lines > 0) ? max_lines : 100000;
-    for (spins = 0; spins < cap; spins++) {
-        if (prev < 0 || (have_limit && (off_t)prev >= limit)) {
-            break;
-        }
-        logff[i].read(i, &rc, 0);
-        if (logr_budget_exhausted()) {
-            break;
-        }
-        now = ftell(logff[i].fp);
-        if (now < 0 || now <= prev || (have_limit && (off_t)now >= limit)) {
-            break;
-        }
-        prev = now;
-    }
-
-    /* An over-long line left this set for the next read of the same
-     * file. The next read is a different file. */
-    logff[i].skip_to_nl = 0;
-}
-
 int update_fname(int i)
 {
     struct tm *p;
@@ -781,7 +773,7 @@ int update_fname(int i)
 
     /* Update the filename */
     if (strcmp(lfile, logff[i].file) != 0) {
-        read_remaining(i);
+        logcollector_read_remaining(i);
 
         os_free(logff[i].file);
 
@@ -809,7 +801,8 @@ void logcollector_raise_nofile(int nfiles)
     if (nfiles < 0) {
         nfiles = 0;
     }
-    need = (rlim_t)nfiles + 128;
+    /* A rotated file keeps a second descriptor until it goes quiet. */
+    need = (rlim_t)nfiles * 2 + 128;
     if (getrlimit(RLIMIT_NOFILE, &rl) < 0) {
         return;
     }
@@ -857,30 +850,39 @@ int handle_file(int i, int do_fseek, int do_log)
      * time of change from it.
      */
 #ifndef WIN32
-    /* Non-pipe formats use fopen_regular() (O_NONBLOCK|O_NOCTTY, then
-     * S_ISREG) so a FIFO or device planted in place of a log cannot stall
-     * the daemon in open() or steal a controlling tty. syslog-pipe keeps
-     * a blocking fopen() by design.
+    /* Non-pipe formats accept only a regular file, so a FIFO or device
+     * planted in place of a log cannot stall the daemon in open() or steal
+     * a controlling tty. syslog-pipe keeps a blocking open by design.
+     * Both go through open_safelinks(): the daemon reads as root, so the
+     * account that owns the log's directory must not choose a different
+     * file by leaving a symbolic link (ANT-2026-7GFAZ6G7).
      */
     if (is_pipe) {
-        /* Blocking open (pipe may wait for a writer), but still O_NOCTTY
-         * so a mis-pointed TTY cannot become the controlling terminal.
-         */
         int oflags = O_RDONLY;
 #ifdef O_NOCTTY
         oflags |= O_NOCTTY;
 #endif
-        fd = open(logff[i].file, oflags);
+        fd = open_safelinks(logff[i].file, oflags);
         logff[i].fp = NULL;
+        if (fd >= 0 && os_pseudofs_fd(fd)) {
+            close(fd);
+            fd = -1;
+            errno = EINVAL;
+        }
         if (fd >= 0 && (logff[i].fp = fdopen(fd, "r")) == NULL) {
             close(fd);
         }
     } else {
-        logff[i].fp = fopen_regular(logff[i].file);
+        logff[i].fp = fopen_regular_safelinks(logff[i].file);
     }
     if (!logff[i].fp) {
         if (do_log == 1) {
-            if (!is_pipe && errno == EINVAL) {
+            if (errno == ELOOP) {
+                merror("%s: ERROR: Not following a symbolic link for '%s': "
+                       "an account that does not own the target can change "
+                       "the link.",
+                       ARGV0, logff[i].file);
+            } else if (!is_pipe && errno == EINVAL) {
                 merror("%s: ERROR: Not a regular file, ignoring it: '%s' "
                        "(a FIFO needs log_format 'syslog-pipe').",
                        ARGV0, logff[i].file);

@@ -25,6 +25,7 @@ void *read_multiline_indented(int pos, int *rc, int drop_it) {
     fpos_t fp_pos;
     fpos_t buffer_start;
     int have_buffer_start = 0;
+    int buffer_lines = 0;
     int wait_more = 0;
     /* Zero buffer and str */
     buffer[0] = '\0';
@@ -46,13 +47,18 @@ void *read_multiline_indented(int pos, int *rc, int drop_it) {
     for (;;) {
         fgetpos(logff[pos].fp, &fp_pos);
         if (logr_fgets(str, OS_MAXSTR - OS_LOG_HEADER, pos, drop_it) == NULL) {
+            /* Rewind an open record only when it can fit in the next visit
+             * (ANT-2026-C0RC0VNH).
+             */
             if (logr_budget_exhausted() && have_buffer_start &&
+                    buffer_lines < max_lines &&
                     !(need_clear && clear_was_full)) {
                 fsetpos(logff[pos].fp, &buffer_start);
                 wait_more = 1;
             }
             break;
         }
+        buffer_lines++;
 
         /* Get buffer size */
         str_len = strlen(str);
@@ -106,6 +112,8 @@ void *read_multiline_indented(int pos, int *rc, int drop_it) {
                   }
               }
               buffer[0] = '\0';
+              have_buffer_start = 0;
+              buffer_lines = 0;
             }
             continue;
         }
@@ -134,7 +142,7 @@ void *read_multiline_indented(int pos, int *rc, int drop_it) {
                 strncat(buffer, str, str_len + 3);
             }
         /* Look for lines not starting with indents */
-        } else if ((str[0] != ' ') || (str[0] != '\t')) {
+        } else if ((str[0] != ' ') && (str[0] != '\t')) {
             /* Flush previous messages */
             if (buffer[0] != '\0') {
               if (drop_it == 0 && SendMSG(logr_queue, buffer, logff[pos].file, LOCALFILE_MQ) < 0) {
@@ -148,9 +156,12 @@ void *read_multiline_indented(int pos, int *rc, int drop_it) {
             }
             strncpy(buffer, str, str_len + 2);
             buffer_start = fp_pos;
+            buffer_lines = 1;
             have_buffer_start = 1;
             continue;
-       /* Error handling for buffer[0] being '\0' when indents are present */
+       /* An indent with no open record is not a record of its own
+        * (ANT-2026-UHNKW0CN).
+        */
        } else {
            // messages or retries
        }

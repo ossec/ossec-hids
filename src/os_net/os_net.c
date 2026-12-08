@@ -319,6 +319,14 @@ int OS_BindUnixDomain(const char *path, mode_t mode, int max_msg_size)
         return (OS_SOCKTERR);
     }
 
+    /* The bound queue stays with this process. A program it runs must not
+     * inherit a socket that bypasses the path permissions.
+     */
+    if (fcntl(ossock, F_SETFD, FD_CLOEXEC) < 0) {
+        OS_CloseSocket(ossock);
+        return (OS_SOCKTERR);
+    }
+
     /* Create the socket node with its final mode (ANT-2026-1EAZN37N).
      * chmod(path) after bind() follows symlinks; queue dirs are
      * group-writable and execd binds as root, so a raced link could
@@ -372,6 +380,15 @@ int OS_ConnectUnixDomain(const char *path, int max_msg_size)
     strncpy(n_us.sun_path, path, sizeof(n_us.sun_path) - 1);
 
     if ((ossock = socket(PF_UNIX, SOCK_DGRAM, 0)) < 0) {
+        return (OS_SOCKTERR);
+    }
+
+    /* A connected datagram socket is usable whatever the permissions of
+     * its path, including after the program has given up root. Command
+     * monitors and other children must not inherit it (ANT-2026-V1ET38CA).
+     */
+    if (fcntl(ossock, F_SETFD, FD_CLOEXEC) < 0) {
+        OS_CloseSocket(ossock);
         return (OS_SOCKTERR);
     }
 

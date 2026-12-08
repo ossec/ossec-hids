@@ -213,6 +213,18 @@ jobs:
           ./src/issue_rootcheck_db_index
           make -C src -f tests/regressions/Makefile issue_ghsa_p82h_execd_srcip
           ./src/issue_ghsa_p82h_execd_srcip
+          make -C src -f tests/regressions/Makefile issue_v1et38ca_queue_cloexec
+          ./src/issue_v1et38ca_queue_cloexec
+          make -C src -f tests/regressions/Makefile issue_7gfaz6g7_link_owner
+          ./src/issue_7gfaz6g7_link_owner
+          make -C src -f tests/regressions/Makefile issue_uhnk_indent_split
+          ./src/issue_uhnk_indent_split
+          make -C src -f tests/regressions/Makefile issue_c0rc0vnh_budget_rewind
+          ./src/issue_c0rc0vnh_budget_rewind
+          make -C src -f tests/regressions/Makefile issue_qc8gksjf_modsec_skip
+          ./src/issue_qc8gksjf_modsec_skip
+          make -C src -f tests/regressions/Makefile issue_logcollector_rotation
+          ./src/issue_logcollector_rotation
           bash src/tests/regressions/issue_ghsa_p82h_ip_customblock.sh
           make -C src -f tests/regressions/Makefile issue_win_fim_unicode_paths
           ./src/issue_win_fim_unicode_paths
