@@ -53,14 +53,21 @@ typedef struct _logreader {
 
     void *ptr;
     FILE *fp;
-    /* Stream replaced by a rotation or a date-name change. Read until it
-     * has been quiet for an hour, so a writer that still has the old file
-     * open is not dropped, and a file that is rotated twice between the
-     * slow file check is not skipped (ANT-2026-TVEOTHXH, ANT-2026-2VJFZW9W).
+    /* The two streams replaced most recently. Read until each has been
+     * quiet for an hour, so a writer that still has the old file open is
+     * not dropped, and a second rotation does not close the first one
+     * (ANT-2026-TVEOTHXH, ANT-2026-2VJFZW9W). rotated_name / older_name
+     * are the locations those lines were written under; a date-name
+     * change replaces logreader.file before the old stream goes quiet.
      */
     FILE *rotated_fp;
     char rotated_skip;
     time_t rotated_idle;
+    char *rotated_name;
+    FILE *older_fp;
+    char older_skip;
+    time_t older_idle;
+    char *older_name;
 } logreader;
 
 typedef struct _logreader_config {

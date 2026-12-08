@@ -323,6 +323,11 @@ int open_safelinks(const char *path, int oflags)
                     !(dst.st_mode & S_ISVTX)) {
                 goto refuse;
             }
+            /* A root-owned link does not replace an account already
+             * noted. An application-owned link to a root-owned link to a
+             * root-only file stays refused: author is still the
+             * application uid when the final file is checked.
+             */
             if (dst.st_uid != 0) {
                 if (author != 0 && author != dst.st_uid) {
                     goto refuse;

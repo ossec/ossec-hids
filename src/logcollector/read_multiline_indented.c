@@ -118,53 +118,60 @@ void *read_multiline_indented(int pos, int *rc, int drop_it) {
             continue;
         }
 
-        /* Look for lines starting with indents */
-        if ((str_len > 2) && (buffer[0] != '\0') &&
-                 ((str[0] == ' ') || (str[0] == '\t'))) {
-            /* Size of the buffer */
-            size_t buffer_len = strlen(buffer);
+        /* An indented line belongs to the open record. A line that is
+         * only an indent must not start a new one (ANT-2026-UHNKW0CN).
+         * An indented line that still has text, and no open record, is
+         * forwarded on its own: the record it continues may already have
+         * been sent on the previous poll.
+         */
+        if ((str[0] == ' ') || (str[0] == '\t')) {
+            if ((str_len > 2) && (buffer[0] != '\0')) {
+                size_t buffer_len = strlen(buffer);
 
-            p = str + 1;
+                p = str + 1;
 
-            /* Remove extra spaces and tabs */
-            while (*p == ' ' || *p == '\t') {
-                p++;
-            }
+                /* Remove extra spaces and tabs */
+                while (*p == ' ' || *p == '\t') {
+                    p++;
+                }
 
-            /* Add additional message to the saved buffer */
-            if (sizeof(buffer) - buffer_len > str_len + 256) {
-                /* Here we make sure that the size of the buffer
-                 * minus what was used (strlen) is greater than
-                 * the length of the received message.
-                 */
-                buffer[buffer_len] = ' ';
-                buffer[buffer_len + 1] = '\0';
-                strncat(buffer, str, str_len + 3);
+                /* Add additional message to the saved buffer */
+                if (sizeof(buffer) - buffer_len > str_len + 256) {
+                    /* Here we make sure that the size of the buffer
+                     * minus what was used (strlen) is greater than
+                     * the length of the received message.
+                     */
+                    buffer[buffer_len] = ' ';
+                    buffer[buffer_len + 1] = '\0';
+                    strncat(buffer, str, str_len + 3);
+                }
+            } else if ((str_len > 2) && (buffer[0] == '\0')) {
+                strncpy(buffer, str, str_len + 2);
+                buffer_start = fp_pos;
+                buffer_lines = 1;
+                have_buffer_start = 1;
             }
-        /* Look for lines not starting with indents */
-        } else if ((str[0] != ' ') && (str[0] != '\t')) {
-            /* Flush previous messages */
-            if (buffer[0] != '\0') {
-              if (drop_it == 0 && SendMSG(logr_queue, buffer, logff[pos].file, LOCALFILE_MQ) < 0) {
-                  merror(QUEUE_SEND, ARGV0);
-                  if ((logr_queue = StartMQ(DEFAULTQPATH, WRITE)) < 0) {
-                      ErrorExit(QUEUE_FATAL, ARGV0, DEFAULTQPATH);
-                  }
-              }
-              buffer[0] = '\0';
-              have_buffer_start = 0;
-            }
-            strncpy(buffer, str, str_len + 2);
-            buffer_start = fp_pos;
-            buffer_lines = 1;
-            have_buffer_start = 1;
             continue;
-       /* An indent with no open record is not a record of its own
-        * (ANT-2026-UHNKW0CN).
-        */
-       } else {
-           // messages or retries
-       }
+        }
+
+        /* Look for lines not starting with indents */
+        /* Flush previous messages */
+        if (buffer[0] != '\0') {
+          if (drop_it == 0 && SendMSG(logr_queue, buffer, logff[pos].file, LOCALFILE_MQ) < 0) {
+              merror(QUEUE_SEND, ARGV0);
+              if ((logr_queue = StartMQ(DEFAULTQPATH, WRITE)) < 0) {
+                  ErrorExit(QUEUE_FATAL, ARGV0, DEFAULTQPATH);
+              }
+          }
+          buffer[0] = '\0';
+          have_buffer_start = 0;
+          buffer_lines = 0;
+        }
+        strncpy(buffer, str, str_len + 2);
+        buffer_start = fp_pos;
+        buffer_lines = 1;
+        have_buffer_start = 1;
+        continue;
 
     }
 

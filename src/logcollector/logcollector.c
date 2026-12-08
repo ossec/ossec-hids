@@ -377,17 +377,11 @@ void LogCollectorStart()
             if (logff[i].file && logff[i].ffile) {
                 if (update_fname(i)) {
 #ifndef WIN32
-                    /* Keep the old stream. A writer can still append to it
-                     * after the name has moved (ANT-2026-2VJFZW9W).
+                    /* update_fname parked the old stream under the name
+                     * it had before the date change. Read it once now;
+                     * later polls read it at the top of the loop.
                      */
-                    logcollector_park_stream(i);
                     logcollector_read_parked(i);
-#else
-                    if (logff[i].fp) {
-                        fclose(logff[i].fp);
-                        CloseHandle(logff[i].h);
-                    }
-                    logff[i].fp = NULL;
 #endif
 
                     /* A new name is a new file: the errors of the
@@ -775,6 +769,19 @@ int update_fname(int i)
     if (strcmp(lfile, logff[i].file) != 0) {
         logcollector_read_remaining(i);
 
+#ifndef WIN32
+        /* Park while file still names the stream being replaced, so
+         * lines read from it later keep that location.
+         */
+        logcollector_park_stream(i);
+#else
+        if (logff[i].fp) {
+            fclose(logff[i].fp);
+            CloseHandle(logff[i].h);
+        }
+        logff[i].fp = NULL;
+#endif
+
         os_free(logff[i].file);
 
         os_strdup(lfile, logff[i].file);
@@ -801,8 +808,8 @@ void logcollector_raise_nofile(int nfiles)
     if (nfiles < 0) {
         nfiles = 0;
     }
-    /* A rotated file keeps a second descriptor until it goes quiet. */
-    need = (rlim_t)nfiles * 2 + 128;
+    /* A rotated file keeps up to two extra descriptors until they go quiet. */
+    need = (rlim_t)nfiles * 3 + 128;
     if (getrlimit(RLIMIT_NOFILE, &rl) < 0) {
         return;
     }

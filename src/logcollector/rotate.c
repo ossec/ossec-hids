@@ -64,11 +64,94 @@ static int is_syslog_pipe(int i)
             strcmp(logff[i].logformat, "syslog-pipe") == 0);
 }
 
-void logcollector_park_stream(int i)
+/* Read hold_fp as this slot's file for one visit. The location is the
+ * name saved when the stream was parked, not the name the slot has now.
+ */
+static void visit_hold(int i, FILE **hold_fp, char *hold_skip, time_t *hold_idle,
+                       char **hold_name)
 {
     FILE *cur;
     char cur_skip;
+    char *cur_name;
+    long before;
+    long after;
+    int rc = 0;
+    time_t now;
 
+    if (!hold_fp || !*hold_fp) {
+        return;
+    }
+
+    cur = logff[i].fp;
+    cur_skip = logff[i].skip_to_nl;
+    cur_name = logff[i].file;
+    logff[i].fp = *hold_fp;
+    logff[i].skip_to_nl = *hold_skip;
+    if (hold_name && *hold_name) {
+        logff[i].file = *hold_name;
+    }
+    before = ftell(logff[i].fp);
+    clearerr(logff[i].fp);
+    if (logff[i].read) {
+        logr_begin_read();
+        logff[i].read(i, &rc, 0);
+    }
+    after = ftell(logff[i].fp);
+    *hold_skip = logff[i].skip_to_nl;
+    *hold_fp = logff[i].fp;
+    logff[i].fp = cur;
+    logff[i].skip_to_nl = cur_skip;
+    logff[i].file = cur_name;
+
+    now = time(NULL);
+    if (before >= 0 && after > before) {
+        *hold_idle = now;
+    } else if (*hold_idle != 0 && now - *hold_idle >= ROTATED_KEEP) {
+        fclose(*hold_fp);
+        *hold_fp = NULL;
+        if (hold_name && *hold_name) {
+            os_free(*hold_name);
+            *hold_name = NULL;
+        }
+    }
+}
+
+/* Bytes already in the oldest stream are read under its saved name, then
+ * the descriptor is closed to make room for the newest rotation.
+ */
+static void drain_hold(int i, FILE **hold_fp, char *hold_skip, char **hold_name)
+{
+    FILE *cur;
+    char cur_skip;
+    char *cur_name;
+
+    if (!hold_fp || !*hold_fp) {
+        return;
+    }
+
+    cur = logff[i].fp;
+    cur_skip = logff[i].skip_to_nl;
+    cur_name = logff[i].file;
+    logff[i].fp = *hold_fp;
+    logff[i].skip_to_nl = *hold_skip;
+    if (hold_name && *hold_name) {
+        logff[i].file = *hold_name;
+    }
+    logcollector_read_remaining(i);
+    fclose(logff[i].fp);
+    logff[i].fp = cur;
+    logff[i].skip_to_nl = cur_skip;
+    logff[i].file = cur_name;
+    *hold_fp = NULL;
+    *hold_skip = 0;
+    if (hold_name && *hold_name) {
+        os_free(*hold_name);
+        *hold_name = NULL;
+    }
+}
+
+void logcollector_park_stream(int i)
+{
     if (is_syslog_pipe(i)) {
         if (logff[i].fp) {
             fclose(logff[i].fp);
@@ -77,25 +160,25 @@ void logcollector_park_stream(int i)
         return;
     }
 
-    /* Only one parked stream. Drain the previous one before dropping it,
-     * so a second rotation does not discard a file that still had lines.
-     */
+    /* Two replaced files stay open. A third is drained and closed. */
+    drain_hold(i, &logff[i].older_fp, &logff[i].older_skip, &logff[i].older_name);
     if (logff[i].rotated_fp) {
-        cur = logff[i].fp;
-        cur_skip = logff[i].skip_to_nl;
-        logff[i].fp = logff[i].rotated_fp;
-        logff[i].skip_to_nl = logff[i].rotated_skip;
-        logcollector_read_remaining(i);
-        fclose(logff[i].fp);
-        logff[i].fp = cur;
-        logff[i].skip_to_nl = cur_skip;
+        logff[i].older_fp = logff[i].rotated_fp;
+        logff[i].older_skip = logff[i].rotated_skip;
+        logff[i].older_idle = logff[i].rotated_idle;
+        logff[i].older_name = logff[i].rotated_name;
         logff[i].rotated_fp = NULL;
+        logff[i].rotated_name = NULL;
+        logff[i].rotated_skip = 0;
     }
 
     if (!logff[i].fp) {
         return;
     }
 
+    if (logff[i].file) {
+        os_strdup(logff[i].file, logff[i].rotated_name);
+    }
     logff[i].rotated_fp = logff[i].fp;
     logff[i].rotated_skip = logff[i].skip_to_nl;
     logff[i].rotated_idle = time(NULL);
@@ -105,41 +188,10 @@ void logcollector_park_stream(int i)
 
 void logcollector_read_parked(int i)
 {
-    FILE *cur;
-    char cur_skip;
-    long before;
-    long after;
-    int rc = 0;
-    time_t now;
-
-    if (!logff[i].rotated_fp) {
-        return;
-    }
-
-    cur = logff[i].fp;
-    cur_skip = logff[i].skip_to_nl;
-    logff[i].fp = logff[i].rotated_fp;
-    logff[i].skip_to_nl = logff[i].rotated_skip;
-    before = ftell(logff[i].fp);
-    clearerr(logff[i].fp);
-    if (logff[i].read) {
-        logr_begin_read();
-        logff[i].read(i, &rc, 0);
-    }
-    after = ftell(logff[i].fp);
-    logff[i].rotated_skip = logff[i].skip_to_nl;
-    logff[i].rotated_fp = logff[i].fp;
-    logff[i].fp = cur;
-    logff[i].skip_to_nl = cur_skip;
-
-    now = time(NULL);
-    if (before >= 0 && after > before) {
-        logff[i].rotated_idle = now;
-    } else if (logff[i].rotated_idle != 0 &&
-               now - logff[i].rotated_idle >= ROTATED_KEEP) {
-        fclose(logff[i].rotated_fp);
-        logff[i].rotated_fp = NULL;
-    }
+    visit_hold(i, &logff[i].rotated_fp, &logff[i].rotated_skip,
+               &logff[i].rotated_idle, &logff[i].rotated_name);
+    visit_hold(i, &logff[i].older_fp, &logff[i].older_skip,
+               &logff[i].older_idle, &logff[i].older_name);
 }
 
 int logcollector_name_replaced(int i)

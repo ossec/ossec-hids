@@ -642,6 +642,8 @@ issue_r3zy7cwm_field_null_decoder: \
 		-lpcre2-8 -lm -lpthread -lz -lssl -lcrypto
 
 # ANT-2026-YGX1KKKT: read a date-based log before its name changes.
+# logcollector.c calls the rotate helpers, so this target links rotate.c too.
+# No other regression target compiles logcollector.c.
 issue_ygx1kkkt_dated_log_tail: \
 		tests/regressions/issue_ygx1kkkt_dated_log_tail.c \
 		logcollector/logcollector.c logcollector/rotate.c logcollector/logr_fgets.c shared.a

@@ -23,15 +23,16 @@ logreader *logff;
 
 static logreader readers[1];
 static char *events[8];
+static char *locs[8];
 static int n_events;
 
 int SendMSG(int queue, const char *message, const char *locmsg, char loc)
 {
     (void)queue;
-    (void)locmsg;
     (void)loc;
     if (n_events < 8) {
         os_strdup(message, events[n_events]);
+        os_strdup(locmsg, locs[n_events]);
     }
     n_events++;
     return (0);
@@ -50,7 +51,7 @@ static void *read_line(int pos, int *rc, int drop_it)
 
     *rc = 0;
     if (logr_fgets(buf, (int)sizeof(buf), pos, drop_it) != NULL) {
-        SendMSG(0, buf, "log", 0);
+        SendMSG(0, buf, logff[pos].file, 0);
     }
     return (NULL);
 }
@@ -136,15 +137,68 @@ int main(void)
             }
             close(afd);
         }
+        logff[0].file = "new.log";
         logcollector_read_parked(0);
-        if (saw("late-line")) {
-            printf("  ok:   line written after rotation is read\n");
+        if (saw("late-line") && n_events > 0 && locs[n_events - 1] &&
+                strstr(locs[n_events - 1], "access.log")) {
+            printf("  ok:   line written after rotation is read under the old name\n");
         } else {
-            printf("  FAIL: late line was not read\n");
+            printf("  FAIL: late line was not read under the old name\n");
             failures++;
         }
-        fclose(logff[0].rotated_fp);
-        logff[0].rotated_fp = NULL;
+
+        /* A second rotation must keep the first parked stream. */
+        {
+            FILE *mid;
+            char moved2[160];
+            int bfd;
+
+            snprintf(moved2, sizeof(moved2), "%s/access.log.2", dir);
+            mid = fopen(path, "w+");
+            if (mid == NULL) {
+                perror("fopen middle");
+                return (1);
+            }
+            fputs("middle\n", mid);
+            fflush(mid);
+            fseek(mid, 0, SEEK_END);
+            logff[0].fp = mid;
+            logff[0].file = path;
+            if (rename(path, moved2) != 0) {
+                perror("rename middle");
+                return (1);
+            }
+            neu = fopen(path, "w");
+            if (neu) {
+                fclose(neu);
+            }
+            logcollector_park_stream(0);
+            bfd = open(moved, O_WRONLY | O_APPEND);
+            if (bfd < 0 || write(bfd, "from-first\n", 11) != 11) {
+                printf("  FAIL: could not append to the first parked file\n");
+                failures++;
+            }
+            if (bfd >= 0) {
+                close(bfd);
+            }
+            logff[0].file = "newest.log";
+            logcollector_read_parked(0);
+            if (saw("from-first")) {
+                printf("  ok:   first parked file survives a second rotation\n");
+            } else {
+                printf("  FAIL: first parked file was closed on the second rotation\n");
+                failures++;
+            }
+            if (logff[0].rotated_fp) {
+                fclose(logff[0].rotated_fp);
+                logff[0].rotated_fp = NULL;
+            }
+            if (logff[0].older_fp) {
+                fclose(logff[0].older_fp);
+                logff[0].older_fp = NULL;
+            }
+            unlink(moved2);
+        }
     }
 
     /* Recorded size is behind the offset. Cut and regrow past that size. */

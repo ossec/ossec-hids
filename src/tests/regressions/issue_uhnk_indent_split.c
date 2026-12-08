@@ -65,6 +65,7 @@ int main(void)
     logff[0].fp = fp;
     logff[0].file = "postgres.log";
 
+    logr_begin_read();
     read_multiline_indented(0, &rc, 0);
 
     for (i = 0; i < n_events && i < 8; i++) {
@@ -76,15 +77,37 @@ int main(void)
 
     if (n_events == 1 && saw_both) {
         printf("  ok:   one event contains the statement and the continuation\n");
-        printf("PASS\n");
+    } else {
+        printf("  FAIL: events=%d combined=%d\n", n_events, saw_both);
+        for (i = 0; i < n_events && i < 8; i++) {
+            printf("    [%s]\n", events[i]);
+        }
         fclose(fp);
-        return (0);
-    }
-
-    printf("  FAIL: events=%d combined=%d\n", n_events, saw_both);
-    for (i = 0; i < n_events && i < 8; i++) {
-        printf("    [%s]\n", events[i]);
+        return (1);
     }
     fclose(fp);
-    return (1);
+
+    /* A continuation that arrives after the record was sent is not dropped. */
+    n_events = 0;
+    fp = tmpfile();
+    if (fp == NULL) {
+        perror("tmpfile");
+        return (1);
+    }
+    fputs("\tat com.example.Main.main(Main.java:1)\n", fp);
+    rewind(fp);
+    logff[0].fp = fp;
+    logr_begin_read();
+    read_multiline_indented(0, &rc, 0);
+    if (n_events == 1 && events[0] && strstr(events[0], "com.example.Main")) {
+        printf("  ok:   indented line with no open record is forwarded\n");
+    } else {
+        printf("  FAIL: orphan indent events=%d\n", n_events);
+        fclose(fp);
+        return (1);
+    }
+    fclose(fp);
+
+    printf("PASS\n");
+    return (0);
 }

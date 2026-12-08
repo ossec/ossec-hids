@@ -72,6 +72,14 @@ int main(void)
     snprintf(linkpath, sizeof(linkpath), "%s/to-passwd", dir);
     unlink(linkpath);
     CHECK(symlink("/etc/passwd", linkpath) == 0, "symlink to /etc/passwd");
+    /* As root, /etc/passwd is the same owner as the process. The directory
+     * and the link have to belong to someone else before this is the
+     * different-owner case the check is for.
+     */
+    if (geteuid() == 0) {
+        CHECK(chown(dir, 65534, 65534) == 0, "directory owner is not root");
+        CHECK(lchown(linkpath, 65534, 65534) == 0, "link owner is not root");
+    }
     errno = 0;
     fp = fopen_regular_safelinks(linkpath);
     CHECK(fp == NULL && errno == ELOOP,

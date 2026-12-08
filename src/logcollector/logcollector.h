@@ -39,7 +39,7 @@ void logcollector_read_remaining(int i);
 /* Keep the open stream across a rotation. A pipe is closed instead. */
 void logcollector_park_stream(int i);
 
-/* One reader visit on the parked stream. Closes it after an hour of quiet. */
+/* One reader visit on each parked stream. Closes one after an hour of quiet. */
 void logcollector_read_parked(int i);
 
 /* 1 if the name now refers to a different inode than the open stream. */
