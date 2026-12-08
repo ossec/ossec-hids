@@ -181,6 +181,8 @@ check: all
 		echo "=== $$bin ==="; \
 		./$$bin || failed=1; \
 	done; \
+	echo "=== issue_ghsa_p82h_ip_customblock.sh ==="; \
+	sh tests/regressions/issue_ghsa_p82h_ip_customblock.sh || failed=1; \
 	if [ $$failed -ne 0 ]; then \
 		echo "FAIL: one or more regression tests failed"; \
 		exit 1; \

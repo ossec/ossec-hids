@@ -36,12 +36,20 @@ park_blocks()
     done
 }
 
-cleanup()
+restore_failed=0
+
+# Put parked names back. A failed move keeps ${T} so the original is not
+# deleted with the scratch directory.
+restore_blocks()
 {
+    restore_failed=0
     for name in ${BLOCK_NAMES}; do
         if [ -e "${T}/keep-${name}" ] || [ -L "${T}/keep-${name}" ]; then
             rm -f "/ipblock/${name}"
-            mv "${T}/keep-${name}" "/ipblock/${name}"
+            if ! mv "${T}/keep-${name}" "/ipblock/${name}"; then
+                echo "FAIL: could not restore /ipblock/${name}; backup kept in ${T}" >&2
+                restore_failed=1
+            fi
         elif [ ! -e "${T}/leave-${name}" ]; then
             rm -f "/ipblock/${name}"
         fi
@@ -49,9 +57,24 @@ cleanup()
     if [ "${had_block}" = 0 ]; then
         rmdir /ipblock 2>/dev/null
     fi
-    rm -rf "${T}"
 }
-trap cleanup EXIT
+
+finish()
+{
+    trap - EXIT
+    restore_blocks
+    if [ "${restore_failed}" -ne 0 ]; then
+        exit 1
+    fi
+    rm -rf "${T}"
+    if [ "${failures}" -ne 0 ]; then
+        echo "FAIL: issue_ghsa_p82h_ip_customblock (${failures})"
+        exit 1
+    fi
+    echo "PASS: issue_ghsa_p82h_ip_customblock"
+    exit 0
+}
+trap finish EXIT
 park_blocks
 
 relpath()
@@ -98,9 +121,4 @@ if grep -q "Invalid ip/hostname entry" "${T}/host.out"; then
     fail "refused a host name"
 fi
 
-if [ "${failures}" -ne 0 ]; then
-    echo "FAIL: issue_ghsa_p82h_ip_customblock (${failures})"
-    exit 1
-fi
-echo "PASS: issue_ghsa_p82h_ip_customblock"
 exit 0
