@@ -55,6 +55,12 @@ void FreeTimeoutEntry(timeout_data *timeout_entry);
  */
 int CanonicalIP(const char *ip, char *dst, size_t dstlen);
 
+/* 1 if the execq address field may be handed to an active-response script.
+ * "-" is the placeholder. Anything else must be one literal address or host
+ * name, never a path (GHSA-p82h-q6hf-cmc9).
+ */
+int ExecdSafeSrcip(const char *ip);
+
 /* Start "delete" for entries that have timed out. An entry stays on the
  * list, with delete_pid set, until that child is reaped.
  */

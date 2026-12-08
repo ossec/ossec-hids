@@ -207,6 +207,9 @@ jobs:
           ./src/issue_alerts_log_blank_line
           make -C src -f tests/regressions/Makefile issue_rootcheck_db_index
           ./src/issue_rootcheck_db_index
+          make -C src -f tests/regressions/Makefile issue_ghsa_p82h_execd_srcip
+          ./src/issue_ghsa_p82h_execd_srcip
+          bash src/tests/regressions/issue_ghsa_p82h_ip_customblock.sh
           bash src/tests/regressions/issue_control_pid_files.sh
 
   build-windows-agent:

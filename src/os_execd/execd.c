@@ -447,11 +447,21 @@ static void ExecdStart(int q)
             cmd_args[3] = timeout_args[3];
         }
 
-        /* Check if this command was already executed (or incomplete). */
-        added_before = ExecdTimeoutDupCheck(timeout_list, timeout_args,
-                                            timeout_value,
-                                            curr_time, repeated_hash,
-                                            &childcount);
+        /* Refuse a path before ExecCmd and before it is stored for the
+         * timeout delete. The script-side check is not the only barrier:
+         * a direct writer of the execq socket never passes through analysisd.
+         */
+        if (timeout_args[3] && !ExecdSafeSrcip(timeout_args[3])) {
+            merror("%s: Active response not executed: address is not an IP or host name.",
+                   ARGV0);
+            added_before = 1;
+        } else {
+            /* Check if this command was already executed (or incomplete). */
+            added_before = ExecdTimeoutDupCheck(timeout_list, timeout_args,
+                                                timeout_value,
+                                                curr_time, repeated_hash,
+                                                &childcount);
+        }
 
         /* If it wasn't added before, do it now */
         if (!added_before) {
