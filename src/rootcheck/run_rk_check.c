@@ -101,6 +101,9 @@ void run_rk_check()
     rk_sys_file[rk_sys_count] = NULL;
     rk_sys_name[rk_sys_count] = NULL;
 
+    /* One hash budget and one content-read set for this scan. */
+    rk_scan_reset();
+
     /* Send scan start message */
     notify_rk(ALERT_POLICY_VIOLATION, "Starting rootcheck scan.");
     if (rootcheck.notify == QUEUE) {

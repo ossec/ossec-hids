@@ -141,6 +141,11 @@ int rk_check_dir(const char *dir, const char *file, char *pattern)
         return (-1);
     }
 #endif
+    /* A second policy directory must walk even if an earlier one
+     * entered the same inodes. The seen set stops a rename cycle
+     * inside this one walk (ANT-2026-01ZBFGGU).
+     */
+    rk_dir_seen_reset();
     return (_rk_check_dir(NULL, NULL, dir, file, pattern));
 }
 
@@ -183,6 +188,21 @@ static int _rk_check_dir(DIR *parent, const char *name, const char *dir,
     if (!dp) {
         return (0);
     }
+
+#ifndef WIN32
+    {
+        struct stat ds;
+
+        /* dirfd stays on this directory if the path is renamed over
+         * with a link. An inode we already entered is a cycle.
+         */
+        if (fstat(dirfd(dp), &ds) == 0 && S_ISDIR(ds.st_mode) &&
+                rk_dir_seen(ds.st_dev, ds.st_ino)) {
+            closedir(dp);
+            return (0);
+        }
+    }
+#endif
 
     while ((entry = readdir(dp)) != NULL) {
         int sub;
@@ -305,7 +325,34 @@ static int _rk_check_file(char *file, char *pattern, int is_list)
             /* Check for content in the file */
             debug1("checking file: %s", file);
 #ifndef WIN32
-            fp = fopen_regular(file);
+            {
+                int kind = RK_PATH_NONE;
+                int fd = rk_open_nofollow(file, &kind);
+                struct stat st;
+
+                fp = NULL;
+                /* A symlink is the name the policy asked about. Do not
+                 * open what it points at: that is how a FIFO or a FUSE
+                 * file stalls this scan (ANT-2026-RHFTB8ID).
+                 */
+                if (kind != RK_PATH_LINK && fd >= 0 &&
+                        fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
+                        !os_pseudofs_fd(fd) &&
+                        !rk_content_seen(st.st_dev, st.st_ino, pattern)) {
+                    int fl = fcntl(fd, F_GETFL, 0);
+
+                    if (fl >= 0) {
+                        (void)fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);
+                    }
+                    fp = fdopen(fd, "r");
+                    if (fp != NULL) {
+                        fd = -1;
+                    }
+                }
+                if (fd >= 0) {
+                    close(fd);
+                }
+            }
 #else
             fp = fopen(file, "r");
 #endif
@@ -427,6 +474,44 @@ void rk_append_file_hash(const char *file_path, char *dest, size_t dest_size)
         return;
     }
 
+#ifndef WIN32
+    {
+        int kind = RK_PATH_NONE;
+        int fd = rk_open_nofollow(file_path, &kind);
+        int ok = 0;
+
+        /* Same rule as the content read: hash the file we opened, not
+         * the target of a symlink a local user planted on the path.
+         */
+        if (kind != RK_PATH_LINK && fd >= 0 &&
+                fstat(fd, &statbuf) == 0 && S_ISREG(statbuf.st_mode) &&
+                !os_pseudofs_fd(fd) &&
+                rk_hash_charge(statbuf.st_dev, statbuf.st_ino,
+                               statbuf.st_size)) {
+            int fl = fcntl(fd, F_GETFL, 0);
+            FILE *hfp;
+
+            if (fl >= 0) {
+                (void)fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);
+            }
+            hfp = fdopen(fd, "r");
+            if (hfp != NULL) {
+                ok = (OS_MD5_SHA1_SHA256_Fp(hfp, md5, sha1, sha256,
+                                            rootcheck.file_max_size) == 0);
+                fclose(hfp);
+                fd = -1;
+            }
+        }
+        if (fd >= 0) {
+            close(fd);
+        }
+        snprintf(dest + used, dest_size - used,
+                 " MD5=%s SHA1=%s SHA256=%s",
+                 ok ? md5    : "n/a",
+                 ok ? sha1   : "n/a",
+                 ok ? sha256 : "n/a");
+    }
+#else
     if (stat(file_path, &statbuf) == 0 && S_ISREG(statbuf.st_mode) &&
             (rootcheck.file_max_size == 0 || statbuf.st_size <= 0 ||
              (size_t)statbuf.st_size <= rootcheck.file_max_size)) {
@@ -442,6 +527,7 @@ void rk_append_file_hash(const char *file_path, char *dest, size_t dest_size)
         snprintf(dest + used, dest_size - used,
                  " MD5=n/a SHA1=n/a SHA256=n/a");
     }
+#endif
 }
 
 /* Check if the pattern is all negate values */
@@ -473,6 +559,59 @@ int pt_check_negate(const char *pattern)
     debug1("pattern: %s is fill_negate", pattern);
     free(mypattern);
     return (1);
+}
+
+/* One policy file repeats the same r: clause on every line. Compiling it
+ * each time is most of a scan that walks hard links (ANT-2026-QC3W35O8).
+ */
+#define RK_RE_CACHE 4
+
+struct rk_re_slot {
+    char pat[OS_PATTERN_MAXSIZE];
+    OSRegex reg;
+    int used;
+    int ok;
+};
+
+static struct rk_re_slot rk_re_cache[RK_RE_CACHE];
+static int rk_re_next;
+
+static int rk_regex_match(const char *pattern, const char *str)
+{
+    int i;
+    size_t n;
+
+    if (pattern == NULL || str == NULL) {
+        return (0);
+    }
+    for (i = 0; i < RK_RE_CACHE; i++) {
+        if (rk_re_cache[i].used &&
+                strcmp(rk_re_cache[i].pat, pattern) == 0) {
+            if (!rk_re_cache[i].ok) {
+                return (0);
+            }
+            return (OSRegex_Execute(str, &rk_re_cache[i].reg) != NULL);
+        }
+    }
+
+    i = rk_re_next % RK_RE_CACHE;
+    rk_re_next++;
+    if (rk_re_cache[i].used && rk_re_cache[i].ok) {
+        OSRegex_FreePattern(&rk_re_cache[i].reg);
+    }
+    memset(&rk_re_cache[i], 0, sizeof(rk_re_cache[i]));
+    n = strlen(pattern);
+    if (n >= OS_PATTERN_MAXSIZE) {
+        return (0);
+    }
+    memcpy(rk_re_cache[i].pat, pattern, n + 1);
+    rk_re_cache[i].used = 1;
+    rk_re_cache[i].ok = OSRegex_Compile(rk_re_cache[i].pat,
+                                        &rk_re_cache[i].reg, 0);
+    if (!rk_re_cache[i].ok) {
+        return (0);
+    }
+    return (OSRegex_Execute(str, &rk_re_cache[i].reg) != NULL);
 }
 
 /* Checks if the specific pattern is present on str.
@@ -525,7 +664,7 @@ int pt_matches(const char *str, char *pattern)
             }
         } else if (strncasecmp(pattern, "r:", 2) == 0) {
             pattern += 2;
-            if (OS_Regex(pattern, str)) {
+            if (rk_regex_match(pattern, str)) {
                 debug1("pattern: %s matches %s.", pattern, str);
                 ret_code = 1;
             }
@@ -660,6 +799,24 @@ int is_file(char *file_name)
     char *file_basename;
 
     curr_dir[1023] = '\0';
+
+    /* Any symlink on the path is enough to say the name exists, and
+     * enough to stop. chdir and stat follow a directory component, so
+     * a link to a FUSE filesystem hangs there even though the final
+     * open uses O_NONBLOCK (ANT-2026-4MHCCRPX). A path with no symlink
+     * still falls through to the stat/open/chdir checks below.
+     */
+    {
+        int kind = RK_PATH_NONE;
+        int nfd = rk_open_nofollow(file_name, &kind);
+
+        if (nfd >= 0) {
+            close(nfd);
+        }
+        if (kind == RK_PATH_LINK) {
+            return (1);
+        }
+    }
 
     if (!getcwd(curr_dir, 1022)) {
         return (0);

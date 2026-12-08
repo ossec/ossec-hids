@@ -275,6 +275,13 @@ static int read_sys_dir(DIR *parent, const char *name,
         return (-1);
     }
 
+    /* renameat2(RENAME_EXCHANGE) can put a directory we already walked
+     * back on the path. Depth alone does not notice (ANT-2026-01ZBFGGU).
+     */
+    if (rk_dir_seen(statbuf.st_dev, statbuf.st_ino)) {
+        return (0);
+    }
+
 #ifndef WIN32
     /* Check if the do_read is valid for this directory */
     while (dirs_to_doread[i]) {
@@ -464,6 +471,7 @@ void check_rc_sys(const char *basedir)
     _sys_netpath_refused = 0;
 #endif
     did = 0; /* device id */
+    rk_dir_seen_reset();
 
     snprintf(file_path, OS_SIZE_1024, "%s", basedir);
 

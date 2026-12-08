@@ -147,6 +147,65 @@ void check_rc_pids(void);
 /* Cap PID-scan pauses per rootcheck pass (ANT-2026-AE2I21JQ). */
 int rk_pid_budget_take(int *paused, int limit);
 
+/* Milliseconds of ps(1) stall charged to one rootcheck scan. A call that
+ * returns faster than a fifth of a second is not charged.
+ */
+#define RK_PS_BUDGET_MS 30000
+
+/* rk_open_nofollow() */
+#define RK_PATH_NONE 0
+#define RK_PATH_OPEN 1
+#define RK_PATH_LINK 2
+
+/* Forget directories already entered. Each policy directory and the
+ * syscheck-style rootcheck walk call this before they start, so a second
+ * directory is still scanned (ANT-2026-01ZBFGGU).
+ */
+void rk_dir_seen_reset(void);
+
+/* 1 if this directory inode was already entered in the current walk. */
+int rk_dir_seen(dev_t dev, ino_t ino);
+
+/* New scan: content-read dedup and the hash byte budget. */
+void rk_scan_reset(void);
+
+/* 1 if this inode was already read for this pattern. A different pattern
+ * reads it again (ANT-2026-4MM2JARN).
+ */
+int rk_content_seen(dev_t dev, ino_t ino, const char *pattern);
+
+/* 1 if this file may be hashed now. A repeated inode, or bytes past the
+ * scan cap, are not hashed (ANT-2026-R2QFLFC3).
+ */
+int rk_hash_charge(dev_t dev, ino_t ino, off_t size);
+
+/* Mark ports whose decimal form appears in one netstat -an line for proto.
+ * ports is 65536 bytes. The match is the old grep: the line starts with
+ * proto, and the port digits are not part of a longer number.
+ */
+void rk_netstat_note(const char *line, const char *proto, char *ports);
+
+#ifndef WIN32
+/* Open path without following a symlink. A symlink component is not
+ * opened: *kind is RK_PATH_LINK and the return is -1. A successful open
+ * is O_NOFOLLOW|O_NONBLOCK and *kind is RK_PATH_OPEN.
+ */
+int rk_open_nofollow(const char *path, int *kind);
+
+/* Run `ps -p pid` with no shell. 1 if it exited 0, 0 if it ran and did
+ * not, -1 if it was killed or the budget was already spent. Slow calls
+ * subtract their wall time from *budget_ms (ANT-2026-A2E6NWZB).
+ */
+int rk_run_ps(const char *ps, int pid, char *out, size_t out_size,
+              int *budget_ms);
+
+/* exec argv with no shell and pass each stdout line to on_line.
+ * 0 if the process exited 0 within timeout_ms, -1 otherwise.
+ */
+int rk_exec_lines(const char *path, char *const argv[], int timeout_ms,
+                  void (*on_line)(const char *line, void *ctx), void *ctx);
+#endif
+
 /* Verify if "pid" is in the proc directory */
 int check_rc_readproc(int pid);
 

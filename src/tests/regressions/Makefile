@@ -159,6 +159,8 @@ REGRESSION_BINS = \
 	issue_cdykrrho_comma_dir \
 	issue_w5qjuux2_symlink_race \
 	issue_ae2i21jq_pid_sleep \
+	issue_a2e6nwzb_ps_budget \
+	issue_rootcheck_scan_bounds \
 	issue_b5y9piu1_policy_owner \
 	issue_x2iu8bsu_maild_donotgroup \
 	issue_czg2brko_maild_gran_split \
@@ -779,12 +781,13 @@ issue_8sti0q1e_syscheck_linear_miss: \
 # Rebuild common.c with a tiny limit so a short tree can prove the cap.
 issue_6wl10qqz_dir_depth: \
 		tests/regressions/issue_6wl10qqz_dir_depth.c \
-		rootcheck/common.c shared.a os_crypto.a
+		rootcheck/common.c rootcheck/rk_limits.c shared.a os_crypto.a
 	$(CC) $(CFLAGS) -DMAX_DIR_DEPTH=8 -I./rootcheck \
 		-c rootcheck/common.c -o rootcheck/common-6wl.o
 	$(CC) $(CFLAGS) -DMAX_DIR_DEPTH=8 -I./rootcheck -o $@ \
 		tests/regressions/issue_6wl10qqz_dir_depth.c \
 		rootcheck/common-6wl.o \
+		rootcheck/rk_limits.c \
 		-Wl,--start-group shared.a os_regex.a os_crypto.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
@@ -1103,10 +1106,10 @@ issue_9uqvlix8_ifconfig_inject: \
 # ANT-2026-CDYKRRHO: readdir paths must not be split at commas.
 issue_cdykrrho_comma_dir: \
 		tests/regressions/issue_cdykrrho_comma_dir.c \
-		rootcheck/common.c shared.a os_crypto.a
+		rootcheck/common.c rootcheck/rk_limits.c shared.a os_crypto.a
 	$(CC) $(CFLAGS) -I./rootcheck -o $@ \
 		tests/regressions/issue_cdykrrho_comma_dir.c \
-		rootcheck/common.c \
+		rootcheck/common.c rootcheck/rk_limits.c \
 		-Wl,--start-group shared.a os_regex.a os_crypto.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
@@ -1116,10 +1119,10 @@ issue_cdykrrho_comma_dir: \
 # the walker or hang it.
 issue_w5qjuux2_symlink_race: \
 		tests/regressions/issue_w5qjuux2_symlink_race.c \
-		rootcheck/common.c shared.a os_crypto.a
+		rootcheck/common.c rootcheck/rk_limits.c shared.a os_crypto.a
 	$(CC) $(CFLAGS) -I./rootcheck -o $@ \
 		tests/regressions/issue_w5qjuux2_symlink_race.c \
-		rootcheck/common.c \
+		rootcheck/common.c rootcheck/rk_limits.c \
 		-Wl,--start-group shared.a os_regex.a os_crypto.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
@@ -1130,6 +1133,27 @@ issue_ae2i21jq_pid_sleep: \
 	$(CC) $(CFLAGS) -I./rootcheck -o $@ \
 		tests/regressions/issue_ae2i21jq_pid_sleep.c \
 		rootcheck/rk_pid_budget.c
+
+# ANT-2026-A2E6NWZB: half-second ps stalls must spend a real time budget.
+issue_a2e6nwzb_ps_budget: \
+		tests/regressions/issue_a2e6nwzb_ps_budget.c \
+		rootcheck/unix-process.c rootcheck/common.c rootcheck/rk_limits.c
+	$(CC) $(CFLAGS) -I./rootcheck -o $@ \
+		tests/regressions/issue_a2e6nwzb_ps_budget.c \
+		rootcheck/unix-process.c rootcheck/common.c rootcheck/rk_limits.c \
+		-Wl,--start-group shared.a os_regex.a os_crypto.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
+
+# Rootcheck scan bounds: symlink lookup, directory inode set, regex match,
+# netstat line parse, and one hash per inode.
+issue_rootcheck_scan_bounds: \
+		tests/regressions/issue_rootcheck_scan_bounds.c \
+		rootcheck/common.c rootcheck/rk_limits.c
+	$(CC) $(CFLAGS) -I./rootcheck -o $@ \
+		tests/regressions/issue_rootcheck_scan_bounds.c \
+		rootcheck/common.c rootcheck/rk_limits.c \
+		-Wl,--start-group shared.a os_regex.a os_crypto.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
 # ANT-2026-1HUE1BMJ: ossecalert must drain every alert in one poll.
 issue_1hue1bmj_ossecalert_drain: \
