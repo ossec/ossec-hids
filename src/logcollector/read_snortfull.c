@@ -19,6 +19,40 @@ static inline void snort_append(char *dst, const char *src, size_t dst_max)
     }
 }
 
+/* Snort alert_full date line: MM/DD-HH:MM:SS… or with -y / show_year MM/DD/YY-HH:MM:SS… */
+static int snort_full_date_line(char *str, char **after_ts)
+{
+    size_t n;
+    char *q;
+
+    if (str == NULL) {
+        return (0);
+    }
+
+    n = strlen(str);
+    if (n < 6 || str[2] != '/') {
+        return (0);
+    }
+
+    if (str[5] == '-') {
+        /* MM/DD-… */
+    } else if (n >= 9 && str[5] == '/' && str[8] == '-') {
+        /* MM/DD/YY-… */
+    } else {
+        return (0);
+    }
+
+    q = strchr(str, ' ');
+    if (q == NULL) {
+        return (0);
+    }
+
+    if (after_ts != NULL) {
+        *after_ts = q;
+    }
+    return (1);
+}
+
 /* Read snort_full files */
 void *read_snortfull(int pos, int *rc, int drop_it)
 {
@@ -76,7 +110,7 @@ void *read_snortfull(int pos, int *rc, int drop_it)
                 /* If it is a preprocessor message, it will not have
                  * the classification.
                  */
-                else if ((str[2] == '/') && (str[5] == '-') && (q = strchr(str, ' '))) {
+                else if (snort_full_date_line(str, &q)) {
                     snort_append(f_msg, "[Classification: Preprocessor] "
                             "[Priority: 3] ", OS_MAXSTR);
                     snort_append(f_msg, ++q, OS_MAXSTR);
@@ -102,8 +136,8 @@ void *read_snortfull(int pos, int *rc, int drop_it)
                     goto file_error;
                 }
             } else if (p == two) {
-                /* Third line has the 01/13-15 (date) */
-                if ((str[2] == '/') && (str[5] == '-') && (q = strchr(str, ' '))) {
+                /* Third line has the 01/13-15 (date), or 01/13/26-15 with year */
+                if (snort_full_date_line(str, &q)) {
                     snort_append(f_msg, ++q, OS_MAXSTR);
                     p = NULL;
                     have_alert_start = 0;
