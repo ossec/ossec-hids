@@ -24,10 +24,11 @@ if [ "x${IP}" = "x" ]; then
    exit 1;
 fi
 
-# Address or host name characters only: the value becomes a file name
-# under /ipblock and must not be a path to anywhere else.
+# One path component under /ipblock. A slash or ".." walks out of that
+# directory. Those patterns are literal so a locale range is not the only
+# bar (GHSA-p82h-q6hf-cmc9).
 case "${IP}" in
-    -*|.|..|*[!A-Za-z0-9.:_@-]*)
+    ""|-*|.*|*.|*/*|*..*|*[!0-9A-Za-z.:_@-]*)
         echo "`date` Invalid ip/hostname entry."
         exit 1
         ;;
@@ -39,9 +40,9 @@ if [ "x${ACTION}" = "xadd" ]; then
     if [ ! -d /ipblock ]; then
        mkdir /ipblock
     fi
-    touch "/ipblock/${IP}"
+    touch -- "/ipblock/${IP}"
 elif [ "x${ACTION}" = "xdelete" ]; then   
-    rm -f "/ipblock/${IP}"
+    rm -f -- "/ipblock/${IP}"
 
 # Invalid action   
 else

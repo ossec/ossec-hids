@@ -84,6 +84,9 @@
 #   - issue_fim_registry_empty_key            empty registry keys are baselined
 #   - issue_fim_wow64_sysnative               WoW64 System32 remaps to Sysnative
 #   - issue_nnt5qozk_execd_permanent_timeout  AR timeout check maintains permanent blocks and max timeout
+#   - issue_ghsa_p82h_execd_srcip             execq address is an IP or host name, not a path
+#   - issue_ghsa_p82h_ip_customblock.sh       ip-customblock.sh stays inside /ipblock
+#                                            (shell script, run by make check)
 #   - issue_authd_name_traversal              OS_IsValidName rejects .. / .hidden
 #
 # Also invoked from `make regression` (own Makefiles):

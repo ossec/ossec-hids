@@ -158,6 +158,13 @@ void WinExecdRun(char *exec_msg)
         cmd_ip = canon;
     }
 
+    /* Same address rule as Unix execd: do not run or store a path. */
+    if (!ExecdSafeSrcip(cmd_ip)) {
+        merror("%s: Active response not executed: address is not an IP or host name.",
+               ARGV0);
+        return;
+    }
+
     /* Get the command to execute (valid name) */
     command = GetCommandbyName(name, &timeout_value);
     if (!command) {

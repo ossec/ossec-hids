@@ -151,6 +151,7 @@ REGRESSION_BINS = \
 	issue_snxgrhga_execd_null_deref \
 	issue_2lgojr12_execd_user_dup \
 	issue_nnt5qozk_execd_permanent_timeout \
+	issue_ghsa_p82h_execd_srcip \
 	issue_u9risggm_fopen_regular \
 	issue_kzajsoet_syscheck_fifo \
 	issue_1hue1bmj_ossecalert_drain \
@@ -184,6 +185,8 @@ check: all
 		echo "=== $$bin ==="; \
 		./$$bin || failed=1; \
 	done; \
+	echo "=== issue_ghsa_p82h_ip_customblock.sh ==="; \
+	sh tests/regressions/issue_ghsa_p82h_ip_customblock.sh || failed=1; \
 	if [ $$failed -ne 0 ]; then \
 		echo "FAIL: one or more regression tests failed"; \
 		exit 1; \
@@ -996,15 +999,26 @@ issue_2lgojr12_execd_user_dup: \
 		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
+# GHSA-p82h-q6hf-cmc9: execq address must be one IP or host name, not a path.
+issue_ghsa_p82h_execd_srcip: \
+		tests/regressions/issue_ghsa_p82h_execd_srcip.c \
+		os_execd/srcip.c shared.a
+	$(CC) $(CFLAGS) -I./os_execd -o $@ \
+		tests/regressions/issue_ghsa_p82h_execd_srcip.c \
+		os_execd/srcip.c \
+		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
+
 # ANT-2026-NNT5QOZK: AR timeout check must maintain permanent blocks and longest timeout.
 issue_nnt5qozk_execd_permanent_timeout: \
 		tests/regressions/issue_nnt5qozk_execd_permanent_timeout.c \
-		os_execd/execd.c os_execd/timeout_dup.c shared.a
+		os_execd/execd.c os_execd/srcip.c os_execd/timeout_dup.c shared.a
 	$(CC) $(CFLAGS) -Dmain=execd_main -c os_execd/execd.c -o os_execd/execd-nnt.o
 	$(CC) $(CFLAGS) -o $@ \
 		tests/regressions/issue_nnt5qozk_execd_permanent_timeout.c \
 		os_execd/execd-nnt.o \
 		os_execd/exec.c os_execd/config.c os_execd/timeout_dup.c \
+		os_execd/srcip.c \
 		shared/string_op.c \
 		-Wl,--start-group shared.a os_regex.a os_net.a os_xml.a os_crypto.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
@@ -1561,12 +1575,13 @@ issue_see999rq_srcip_quote: \
 # ANT-2026-PTTDW7PW: two spellings of one IPv6 address are one block.
 issue_pttdw7pw_ipv6_case: \
 		tests/regressions/issue_pttdw7pw_ipv6_case.c \
-		os_execd/execd.c shared.a
+		os_execd/execd.c os_execd/srcip.c shared.a
 	$(CC) $(CFLAGS) -Dmain=execd_main -c os_execd/execd.c -o os_execd/execd-ptt.o
 	$(CC) $(CFLAGS) -o $@ \
 		tests/regressions/issue_pttdw7pw_ipv6_case.c \
 		os_execd/execd-ptt.o \
 		os_execd/exec.c os_execd/config.c os_execd/timeout_dup.c \
+		os_execd/srcip.c \
 		-Wl,--start-group shared.a os_regex.a os_net.a os_xml.a os_crypto.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
@@ -1584,12 +1599,13 @@ issue_z12l5byr_filename_split: \
 # ANT-2026-8WBHQ0QF: a timed-out block stays listed until its delete exits.
 issue_8wbhq0qf_timeout_readd: \
 		tests/regressions/issue_8wbhq0qf_timeout_readd.c \
-		os_execd/execd.c os_execd/timeout_dup.c shared.a
+		os_execd/execd.c os_execd/srcip.c os_execd/timeout_dup.c shared.a
 	$(CC) $(CFLAGS) -Dmain=execd_main -c os_execd/execd.c -o os_execd/execd-8wb.o
 	$(CC) $(CFLAGS) -o $@ \
 		tests/regressions/issue_8wbhq0qf_timeout_readd.c \
 		os_execd/execd-8wb.o \
 		os_execd/exec.c os_execd/config.c os_execd/timeout_dup.c \
+		os_execd/srcip.c \
 		shared/string_op.c \
 		-Wl,--start-group shared.a os_regex.a os_net.a os_xml.a os_crypto.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
