@@ -29,6 +29,13 @@
  */
 static pid_t rk_stuck_child = 0;
 
+int rk_ps_left_ms = RK_PS_BUDGET_MS;
+
+void rk_ps_budget_reset(void)
+{
+    rk_ps_left_ms = RK_PS_BUDGET_MS;
+}
+
 static long long rk_mono_ms(void)
 {
     struct timespec ts;
@@ -308,10 +315,20 @@ int rk_run_ps(const char *ps, int pid, char *out, size_t out_size, int *budget_m
         }
     }
 
-    if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
-        return (1);
+    /* Exit 0: the pid is listed. Exit 1: procps ran and did not list it.
+     * Exit 127 is our exec failure, and any other status means ps did
+     * not answer. Those must not look like a hidden process.
+     */
+    if (WIFEXITED(status)) {
+        if (WEXITSTATUS(status) == 0) {
+            return (1);
+        }
+        if (WEXITSTATUS(status) == 1) {
+            return (0);
+        }
     }
-    return (0);
+    *budget_ms = 0;
+    return (-1);
 }
 
 int rk_exec_lines(const char *path, char *const argv[], int timeout_ms,
@@ -390,7 +407,6 @@ static char *_os_get_runps(const char *ps, int mpid, int *budget_ms, int *stoppe
 OSList *os_get_process_list()
 {
     int i = 1;
-    int budget_ms = RK_PS_BUDGET_MS;
     int stopped = 0;
     pid_t max_pid = MAX_PID;
     OSList *p_list = NULL;
@@ -421,7 +437,7 @@ OSList *os_get_process_list()
             Proc_Info *p_info;
             char *p_name;
 
-            p_name = _os_get_runps(ps, (int)i, &budget_ms, &stopped);
+            p_name = _os_get_runps(ps, (int)i, &rk_ps_left_ms, &stopped);
             if (!p_name) {
                 continue;
             }

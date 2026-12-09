@@ -101,7 +101,6 @@ static void loop_all_pids(const char *ps, pid_t max_pid, int *_errors, int *_tot
 #ifdef OSSECHIDS
     int _paused = 0;
 #endif
-    int ps_budget = RK_PS_BUDGET_MS;
     int ps_stopped = 0;
 
     pid_t i = 1;
@@ -172,7 +171,7 @@ static void loop_all_pids(const char *ps, pid_t max_pid, int *_errors, int *_tot
          * !_ps0, and -1 must not look like "ps did not list it".
          */
         if (*ps && !ps_stopped) {
-            int saw = rk_run_ps(ps, (int)i, NULL, 0, &ps_budget);
+            int saw = rk_run_ps(ps, (int)i, NULL, 0, &rk_ps_left_ms);
 
             if (saw < 0) {
                 notify_rk(ALERT_SYSTEM_CRIT,
@@ -236,13 +235,15 @@ static void loop_all_pids(const char *ps, pid_t max_pid, int *_errors, int *_tot
         if (_gsid0 == _gsid1 &&
                 _kill0 == _kill1 &&
                 _gpid0 == _gpid1 &&
-                _ps0 == 1 &&
+                (_ps0 == 1 || _ps0 < 0) &&
                 _gsid0 == 1 &&
                 _kill0 == 0) {
             /* The wait and sched programs do not respond to kill 0.
              * So if everything else finds it, including ps, getpid, getsid,
              * but not kill, we can safely ignore on AIX.
              * A malicious program would specially try to hide from ps.
+             * _ps0 < 0 means ps was not consulted, so this is inconclusive
+             * rather than a rootkit. _ps0 == 0 still alerts.
              */
             continue;
         }

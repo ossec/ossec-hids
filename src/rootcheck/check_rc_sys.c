@@ -275,13 +275,6 @@ static int read_sys_dir(DIR *parent, const char *name,
         return (-1);
     }
 
-    /* renameat2(RENAME_EXCHANGE) can put a directory we already walked
-     * back on the path. Depth alone does not notice (ANT-2026-01ZBFGGU).
-     */
-    if (rk_dir_seen(statbuf.st_dev, statbuf.st_ino)) {
-        return (0);
-    }
-
 #ifndef WIN32
     /* Check if the do_read is valid for this directory */
     while (dirs_to_doread[i]) {
@@ -330,6 +323,23 @@ static int read_sys_dir(DIR *parent, const char *name,
         if (is_nfs != 0) {
             closedir(dp);
             return (is_nfs);
+        }
+    }
+#endif
+
+#ifndef WIN32
+    {
+        struct stat opened;
+
+        /* Record the directory that was opened, not the lstat result
+         * from before opendir. A failed open must not mark the inode
+         * seen, and Windows CRT stat does not provide a usable inode
+         * (ANT-2026-01ZBFGGU).
+         */
+        if (fstat(dirfd(dp), &opened) == 0 && S_ISDIR(opened.st_mode) &&
+                rk_dir_seen(opened.st_dev, opened.st_ino)) {
+            closedir(dp);
+            return (0);
         }
     }
 #endif

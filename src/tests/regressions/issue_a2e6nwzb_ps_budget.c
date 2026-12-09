@@ -77,6 +77,13 @@ int main(void)
         return (1);
     }
 
+    {
+        int miss_budget = 2000;
+        int saw = rk_run_ps("/no/such/ossec-ps", 1, NULL, 0, &miss_budget);
+
+        CHECK(saw < 0, "a ps that cannot be executed is not 'pid absent'");
+    }
+
     t0 = now_ms();
     for (i = 0; i < 20; i++) {
         int saw = rk_run_ps(ps, 1, NULL, 0, &budget);

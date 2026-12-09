@@ -128,14 +128,21 @@ int main(void)
     CHECK(rk_dir_seen(1, 2) == 0, "a new walk sees the inode again");
 
     memset(ports, 0, sizeof(ports));
-    rk_netstat_note("tcp        0      0 0.0.0.0:22          0.0.0.0:*"
-                    "               LISTEN",
+    rk_netstat_note("tcp        0      0 0.0.0.0:22          1.2.3.4:443"
+                    "             ESTABLISHED",
                     "tcp", ports);
-    CHECK(ports[22] == 1, "a tcp line marks port 22");
+    CHECK(ports[22] == 1, "a tcp line marks the local port");
+    CHECK(ports[443] == 0, "a foreign port is not a local bind");
+    CHECK(ports[0] == 0, "queue counts are not ports");
     memset(ports, 0, sizeof(ports));
     rk_netstat_note("udp        0      0 0.0.0.0:22          0.0.0.0:*",
                     "tcp", ports);
     CHECK(ports[22] == 0, "a udp line is not a tcp port");
+    memset(ports, 0, sizeof(ports));
+    rk_netstat_note_local("      *.59730              *.*", ports);
+    CHECK(ports[59730] == 1, "a Solaris endpoint marks its local port");
+    rk_netstat_note_local("UDP: IPv4", ports);
+    CHECK(ports[4] == 0, "a Solaris section header is not a port");
 
     memset(&rootcheck, 0, sizeof(rootcheck));
     rootcheck.file_max_size = 1024 * 1024;

@@ -19,6 +19,8 @@ static void _add_alert_msg(const char *msg);
 static int _rk_check_file(char *file, char *pattern, int is_list);
 static int _rk_check_dir(DIR *parent, const char *name, const char *dir,
                           const char *file, char *pattern);
+static int rk_regex_match(const char *pattern, const char *str);
+static void _rk_alert_file(const char *file);
 
 
 /* Check if the specified string is already in the array */
@@ -222,7 +224,7 @@ static int _rk_check_dir(DIR *parent, const char *name, const char *dir,
          * (ANT-2026-CDYKRRHO).
          */
         if (strncasecmp(file, "r:", 2) == 0) {
-            if (OS_Regex(file + 2, entry->d_name)) {
+            if (rk_regex_match(file + 2, entry->d_name)) {
                 int frc = _rk_check_file(f_name, pattern, 0);
                 if (frc > 0) {
                     ret_code = 1;
@@ -268,6 +270,15 @@ static int _rk_check_dir(DIR *parent, const char *name, const char *dir,
 
 }
 
+static void _rk_alert_file(const char *file)
+{
+    char _b_msg[OS_SIZE_1024 + 1];
+
+    _b_msg[OS_SIZE_1024] = '\0';
+    snprintf(_b_msg, OS_SIZE_1024, " File: %s.", file);
+    _add_alert_msg(_b_msg);
+}
+
 /* The file comes from a policy entry: a comma separated list of files */
 int rk_check_file(char *file, char *pattern)
 {
@@ -287,6 +298,9 @@ static int _rk_check_file(char *file, char *pattern, int is_list)
 #endif
     FILE *fp;
     char buf[OS_SIZE_2048 + 1];
+    int can_store = 0;
+    dev_t cdev = 0;
+    ino_t cino = 0;
 
     if (file == NULL) {
         return (0);
@@ -324,29 +338,43 @@ static int _rk_check_file(char *file, char *pattern, int is_list)
             full_negate = pt_check_negate(pattern);
             /* Check for content in the file */
             debug1("checking file: %s", file);
+            fp = NULL;
+            can_store = 0;
 #ifndef WIN32
             {
                 int kind = RK_PATH_NONE;
                 int fd = rk_open_nofollow(file, &kind);
                 struct stat st;
+                int cached_result = 0;
 
-                fp = NULL;
                 /* A symlink is the name the policy asked about. Do not
                  * open what it points at: that is how a FIFO or a FUSE
                  * file stalls this scan (ANT-2026-RHFTB8ID).
                  */
                 if (kind != RK_PATH_LINK && fd >= 0 &&
                         fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
-                        !os_pseudofs_fd(fd) &&
-                        !rk_content_seen(st.st_dev, st.st_ino, pattern)) {
-                    int fl = fcntl(fd, F_GETFL, 0);
-
-                    if (fl >= 0) {
-                        (void)fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);
-                    }
-                    fp = fdopen(fd, "r");
-                    if (fp != NULL) {
+                        !os_pseudofs_fd(fd)) {
+                    if (rk_content_lookup(st.st_dev, st.st_ino, pattern,
+                                          &cached_result)) {
+                        close(fd);
                         fd = -1;
+                        if (cached_result) {
+                            _rk_alert_file(file);
+                            return (1);
+                        }
+                    } else {
+                        int fl = fcntl(fd, F_GETFL, 0);
+
+                        if (fl >= 0) {
+                            (void)fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);
+                        }
+                        fp = fdopen(fd, "r");
+                        if (fp != NULL) {
+                            fd = -1;
+                            can_store = 1;
+                            cdev = st.st_dev;
+                            cino = st.st_ino;
+                        }
                     }
                 }
                 if (fd >= 0) {
@@ -357,11 +385,12 @@ static int _rk_check_file(char *file, char *pattern, int is_list)
             fp = fopen(file, "r");
 #endif
             if (fp) {
+                unsigned int lines = 0;
+                int complete = 1;
+                int matched = 0;
 
                 debug1(" starting new file: %s", file);
                 buf[OS_SIZE_2048] = '\0';
-                {
-                unsigned int lines = 0;
                 while (fgets(buf, OS_SIZE_2048, fp) != NULL) {
                     char *nbuf;
 
@@ -371,6 +400,7 @@ static int _rk_check_file(char *file, char *pattern, int is_list)
                         merror("%s: WARN: File too long, not checked to the "
                                "end: '%s'", ARGV0, file);
                         full_negate = 0;
+                        complete = 0;
                         break;
                     }
 
@@ -393,19 +423,8 @@ static int _rk_check_file(char *file, char *pattern, int is_list)
                     debug1("pt_result == %d and full_negate == %d", pt_result, full_negate);
                     if ((pt_result == 1 && full_negate == 0) ) {
                         debug1("alerting file %s on line %s", file, buf);
-                        char _b_msg[OS_SIZE_1024 + 1];
-
-                        /* Close the file before dealing with the alert */
-                        fclose(fp);
-
-                        /* Generate the alert itself */
-                        _b_msg[OS_SIZE_1024] = '\0';
-                        snprintf(_b_msg, OS_SIZE_1024, " File: %s.",
-                                 file);
-
-                        _add_alert_msg(_b_msg);
-
-                        return (1);
+                        matched = 1;
+                        break;
                     } else if ((pt_result == 0 && full_negate == 1) ) {
                         /* Found a full+negate match so no longer need to search
                          * break out of loop and make sure the full negate does
@@ -416,22 +435,21 @@ static int _rk_check_file(char *file, char *pattern, int is_list)
                         break;
                     }
                 }
-                }
 
                 fclose(fp);
 
-                if (full_negate == 1) {
-                    debug1("full_negate alerting - file %s", file);
-                    char _b_msg[OS_SIZE_1024 + 1];
-
-                    /* Generate the alert itself */
-                    _b_msg[OS_SIZE_1024] = '\0';
-                    snprintf(_b_msg, OS_SIZE_1024, " File: %s.",
-                             file);
-
-                    _add_alert_msg(_b_msg);
-
+                if (matched || full_negate == 1) {
+                    if (can_store && complete) {
+                        rk_content_store(cdev, cino, pattern, 1);
+                    }
+                    if (full_negate == 1) {
+                        debug1("full_negate alerting - file %s", file);
+                    }
+                    _rk_alert_file(file);
                     return (1);
+                }
+                if (can_store && complete) {
+                    rk_content_store(cdev, cino, pattern, 0);
                 }
             }
         }
@@ -496,8 +514,14 @@ void rk_append_file_hash(const char *file_path, char *dest, size_t dest_size)
             }
             hfp = fdopen(fd, "r");
             if (hfp != NULL) {
-                ok = (OS_MD5_SHA1_SHA256_Fp(hfp, md5, sha1, sha256,
-                                            rootcheck.file_max_size) == 0);
+                /* Cap the read at the size just reserved. A file that
+                 * grows after fstat must not consume the per-file limit
+                 * on top of the scan budget. An unchanged file still
+                 * hashes: max_size 0 would mean no cap.
+                 */
+                size_t cap = statbuf.st_size > 0 ? (size_t)statbuf.st_size : 1;
+
+                ok = (OS_MD5_SHA1_SHA256_Fp(hfp, md5, sha1, sha256, cap) == 0);
                 fclose(hfp);
                 fd = -1;
             }
@@ -564,7 +588,7 @@ int pt_check_negate(const char *pattern)
 /* One policy file repeats the same r: clause on every line. Compiling it
  * each time is most of a scan that walks hard links (ANT-2026-QC3W35O8).
  */
-#define RK_RE_CACHE 4
+#define RK_RE_CACHE 64
 
 struct rk_re_slot {
     char pat[OS_PATTERN_MAXSIZE];
@@ -574,7 +598,20 @@ struct rk_re_slot {
 };
 
 static struct rk_re_slot rk_re_cache[RK_RE_CACHE];
-static int rk_re_next;
+static int rk_re_count;
+
+void rk_regex_reset(void)
+{
+    int i;
+
+    for (i = 0; i < RK_RE_CACHE; i++) {
+        if (rk_re_cache[i].used && rk_re_cache[i].ok) {
+            OSRegex_FreePattern(&rk_re_cache[i].reg);
+        }
+    }
+    memset(rk_re_cache, 0, sizeof(rk_re_cache));
+    rk_re_count = 0;
+}
 
 static int rk_regex_match(const char *pattern, const char *str)
 {
@@ -584,7 +621,7 @@ static int rk_regex_match(const char *pattern, const char *str)
     if (pattern == NULL || str == NULL) {
         return (0);
     }
-    for (i = 0; i < RK_RE_CACHE; i++) {
+    for (i = 0; i < rk_re_count; i++) {
         if (rk_re_cache[i].used &&
                 strcmp(rk_re_cache[i].pat, pattern) == 0) {
             if (!rk_re_cache[i].ok) {
@@ -594,20 +631,25 @@ static int rk_regex_match(const char *pattern, const char *str)
         }
     }
 
-    i = rk_re_next % RK_RE_CACHE;
-    rk_re_next++;
-    if (rk_re_cache[i].used && rk_re_cache[i].ok) {
-        OSRegex_FreePattern(&rk_re_cache[i].reg);
+    /* Keep every clause compiled for this scan. Do not evict: a policy
+     * with more clauses than a tiny cache would recompile them on every
+     * line. Past the cap, compile once for this call and leave the
+     * stored clauses in place.
+     */
+    if (rk_re_count >= RK_RE_CACHE) {
+        return (OS_Regex(pattern, str));
     }
-    memset(&rk_re_cache[i], 0, sizeof(rk_re_cache[i]));
     n = strlen(pattern);
-    if (n >= OS_PATTERN_MAXSIZE) {
+    if (n == 0 || n >= OS_PATTERN_MAXSIZE) {
         return (0);
     }
+    i = rk_re_count;
+    memset(&rk_re_cache[i], 0, sizeof(rk_re_cache[i]));
     memcpy(rk_re_cache[i].pat, pattern, n + 1);
     rk_re_cache[i].used = 1;
     rk_re_cache[i].ok = OSRegex_Compile(rk_re_cache[i].pat,
                                         &rk_re_cache[i].reg, 0);
+    rk_re_count++;
     if (!rk_re_cache[i].ok) {
         return (0);
     }
@@ -803,15 +845,24 @@ int is_file(char *file_name)
     /* Any symlink on the path is enough to say the name exists, and
      * enough to stop. chdir and stat follow a directory component, so
      * a link to a FUSE filesystem hangs there even though the final
-     * open uses O_NONBLOCK (ANT-2026-4MHCCRPX). A path with no symlink
-     * still falls through to the stat/open/chdir checks below.
+     * open uses O_NONBLOCK (ANT-2026-4MHCCRPX). A successful no-follow
+     * open is also enough: closing it and looking the path up again
+     * can follow a component that became a symlink in between. A path
+     * that could not be opened still falls through to the stat/open/chdir
+     * checks, which is how a file hidden from one syscall is still seen.
      */
     {
         int kind = RK_PATH_NONE;
         int nfd = rk_open_nofollow(file_name, &kind);
 
         if (nfd >= 0) {
+            struct stat opened;
+            int present = (fstat(nfd, &opened) == 0);
+
             close(nfd);
+            if (present) {
+                return (1);
+            }
         }
         if (kind == RK_PATH_LINK) {
             return (1);

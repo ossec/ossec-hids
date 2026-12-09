@@ -169,21 +169,30 @@ int rk_dir_seen(dev_t dev, ino_t ino);
 /* New scan: content-read dedup and the hash byte budget. */
 void rk_scan_reset(void);
 
-/* 1 if this inode was already read for this pattern. A different pattern
- * reads it again (ANT-2026-4MM2JARN).
+/* 1 if this inode was already read for this exact pattern. *result is
+ * 1 (matched) or 0 (completed miss). A different pattern is its own
+ * entry (ANT-2026-4MM2JARN).
  */
-int rk_content_seen(dev_t dev, ino_t ino, const char *pattern);
+int rk_content_lookup(dev_t dev, ino_t ino, const char *pattern, int *result);
+void rk_content_store(dev_t dev, ino_t ino, const char *pattern, int result);
+
+/* Drop compiled rootcheck patterns at the start of a scan. */
+void rk_regex_reset(void);
 
 /* 1 if this file may be hashed now. A repeated inode, or bytes past the
  * scan cap, are not hashed (ANT-2026-R2QFLFC3).
  */
 int rk_hash_charge(dev_t dev, ino_t ino, off_t size);
 
-/* Mark ports whose decimal form appears in one netstat -an line for proto.
- * ports is 65536 bytes. The match is the old grep: the line starts with
- * proto, and the port digits are not part of a longer number.
+/* Mark the local port on one netstat -an row for proto. ports is 65536
+ * bytes. Queue counts and the foreign address are ignored.
  */
 void rk_netstat_note(const char *line, const char *proto, char *ports);
+
+/* Mark the local port on a Solaris `netstat -P` row, which has no
+ * protocol column. Section headers are ignored.
+ */
+void rk_netstat_note_local(const char *line, char *ports);
 
 #ifndef WIN32
 /* Open path without following a symlink. A symlink component is not
@@ -198,6 +207,12 @@ int rk_open_nofollow(const char *path, int *kind);
  */
 int rk_run_ps(const char *ps, int pid, char *out, size_t out_size,
               int *budget_ms);
+
+/* One ps budget for the whole rootcheck scan. Policy enumeration and
+ * the hidden-PID pass share it.
+ */
+extern int rk_ps_left_ms;
+void rk_ps_budget_reset(void);
 
 /* exec argv with no shell and pass each stdout line to on_line.
  * 0 if the process exited 0 within timeout_ms, -1 otherwise.

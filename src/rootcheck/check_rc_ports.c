@@ -22,15 +22,27 @@
 
 static char rk_ns_tcp[RK_PORT_SLOTS];
 static char rk_ns_udp[RK_PORT_SLOTS];
-static char rk_suspect[RK_PORT_SLOTS];
+static char rk_cf_tcp[RK_PORT_SLOTS];
+static char rk_cf_udp[RK_PORT_SLOTS];
+static char rk_sus_tcp[RK_PORT_SLOTS];
+static char rk_sus_udp[RK_PORT_SLOTS];
 
 struct rk_ns_out {
     char *tcp;
     char *udp;
 };
 
+#if defined(sun) || defined(__sun__)
+struct rk_ns_one {
+    char *ports;
+};
+#endif
+
 static int conn_port(int proto, int port);
-static void test_ports(int proto, int *_errors, int *_total, int listed_ok);
+static int rk_collect_suspects(int proto, const char *seen, char *sus,
+                               int listed_ok, int *total);
+static void rk_alert_hidden(int proto, const char *sus, const char *confirm,
+                            int *errors);
 
 static void rk_ns_line(const char *line, void *ctx)
 {
@@ -39,6 +51,15 @@ static void rk_ns_line(const char *line, void *ctx)
     rk_netstat_note(line, "tcp", out->tcp);
     rk_netstat_note(line, "udp", out->udp);
 }
+
+#if defined(sun) || defined(__sun__)
+static void rk_ns_sun_line(const char *line, void *ctx)
+{
+    struct rk_ns_one *one = (struct rk_ns_one *)ctx;
+
+    rk_netstat_note_local(line, one->ports);
+}
+#endif
 
 static const char *rk_netstat_bin(char *path, size_t path_sz)
 {
@@ -56,10 +77,11 @@ static const char *rk_netstat_bin(char *path, size_t path_sz)
     return (NULL);
 }
 
-/* 0 when a listing was captured. The static snapshots change only then,
- * so a failed second listing does not wipe the first.
+/* 0 when a listing was captured into tcp_dst and udp_dst. A failure
+ * leaves those buffers alone, so a TCP confirmation cannot replace
+ * the UDP snapshot the first pass still needs.
  */
-static int rk_list_netstat(void)
+static int rk_list_netstat(char *tcp_dst, char *udp_dst)
 {
     char path[OS_SIZE_1024 + 1];
     char *tcp;
@@ -88,21 +110,30 @@ static int rk_list_netstat(void)
     argv[0] = path;
     argv[1] = "-an";
 #if defined(sun) || defined(__sun__)
-    argv[2] = "-P";
-    argv[3] = "tcp";
-    argv[4] = NULL;
-    rc = rk_exec_lines(path, argv, RK_PS_BUDGET_MS, rk_ns_line, &out);
-    if (rc == 0) {
-        argv[3] = "udp";
-        rc = rk_exec_lines(path, argv, RK_PS_BUDGET_MS, rk_ns_line, &out);
+    {
+        struct rk_ns_one one;
+
+        /* Solaris `netstat -P` puts the protocol in a section header.
+         * Rows start with the local endpoint, not "tcp" or "udp".
+         */
+        argv[2] = "-P";
+        argv[3] = "tcp";
+        argv[4] = NULL;
+        one.ports = tcp;
+        rc = rk_exec_lines(path, argv, RK_PS_BUDGET_MS, rk_ns_sun_line, &one);
+        if (rc == 0) {
+            argv[3] = "udp";
+            one.ports = udp;
+            rc = rk_exec_lines(path, argv, RK_PS_BUDGET_MS, rk_ns_sun_line, &one);
+        }
     }
 #else
     argv[2] = NULL;
     rc = rk_exec_lines(path, argv, RK_PS_BUDGET_MS, rk_ns_line, &out);
 #endif
     if (rc == 0) {
-        memcpy(rk_ns_tcp, tcp, RK_PORT_SLOTS);
-        memcpy(rk_ns_udp, udp, RK_PORT_SLOTS);
+        memcpy(tcp_dst, tcp, RK_PORT_SLOTS);
+        memcpy(udp_dst, udp, RK_PORT_SLOTS);
     } else {
         merror("%s: ERROR: netstat did not finish. Hidden-port check skipped.",
                ARGV0);
@@ -185,63 +216,53 @@ static int conn_port(int proto, int port)
     return (rc);
 }
 
-static void test_ports(int proto, int *_errors, int *_total, int listed_ok)
+static int rk_collect_suspects(int proto, const char *seen, char *sus,
+                               int listed_ok, int *total)
 {
-    char *seen = (proto == IPPROTO_TCP) ? rk_ns_tcp : rk_ns_udp;
     int i;
     int nsus = 0;
-    const char *pname = (proto == IPPROTO_UDP) ? "udp" : "tcp";
 
-    memset(rk_suspect, 0, sizeof(rk_suspect));
-
+    memset(sus, 0, RK_PORT_SLOTS);
     for (i = 0; i <= 65535; i++) {
-        (*_total)++;
+        (*total)++;
         if (!conn_port(proto, i)) {
             continue;
         }
-        /* No listing, or the port is in it: not a hidden-port alert.
+        /* No listing, or the port is in the first snapshot: not hidden.
          * Bound-but-not-listening sockets are in `netstat -an`.
          */
         if (!listed_ok || seen[i]) {
             continue;
         }
-        rk_suspect[i] = 1;
+        sus[i] = 1;
         nsus++;
     }
+    return (nsus);
+}
 
-    if (!listed_ok || nsus == 0) {
-        return;
-    }
-
-#ifdef OSSECHIDS
-    /* One pause for the ports that were in use and absent, then a
-     * second listing. Not one netstat per port.
-     */
-    debug1("%s: DEBUG: pause for %u", ARGV0, rootcheck.tsleep);
-    sleep(rootcheck.tsleep);
-#endif
-
-    if (rk_list_netstat() != 0) {
-        return;
-    }
+static void rk_alert_hidden(int proto, const char *sus, const char *confirm,
+                            int *errors)
+{
+    int i;
+    const char *pname = (proto == IPPROTO_UDP) ? "udp" : "tcp";
 
     for (i = 0; i <= 65535; i++) {
         char op_msg[OS_SIZE_1024 + 1];
 
-        if (!rk_suspect[i] || seen[i]) {
+        if (!sus[i] || confirm[i]) {
             continue;
         }
         if (!conn_port(proto, i)) {
             continue;
         }
 
-        (*_errors)++;
+        (*errors)++;
         snprintf(op_msg, OS_SIZE_1024, "Port '%d'(%s) hidden. "
                  "Kernel-level rootkit or trojaned "
                  "version of netstat.", i, pname);
         notify_rk(ALERT_ROOTKIT_FOUND, op_msg);
 
-        if ((*_errors) > 20) {
+        if ((*errors) > 20) {
             snprintf(op_msg, OS_SIZE_1024, "Excessive number of '%s' ports "
                      "hidden. It maybe a false-positive or "
                      "something really bad is going on.", pname);
@@ -264,12 +285,30 @@ void check_rc_ports()
         i++;
     }
 
-    /* Test both TCP and UDP ports */
+    /* Test both TCP and UDP ports. Suspects are taken from the first
+     * listing for both protocols before any confirmation listing, so a
+     * TCP retry cannot hide a UDP port that was missing at the start.
+     */
     {
-        int listed = (rk_list_netstat() == 0);
+        int listed = (rk_list_netstat(rk_ns_tcp, rk_ns_udp) == 0);
+        int ntcp = rk_collect_suspects(IPPROTO_TCP, rk_ns_tcp, rk_sus_tcp,
+                                       listed, &_total);
+        int nudp = rk_collect_suspects(IPPROTO_UDP, rk_ns_udp, rk_sus_udp,
+                                       listed, &_total);
 
-        test_ports(IPPROTO_TCP, &_errors, &_total, listed);
-        test_ports(IPPROTO_UDP, &_errors, &_total, listed);
+        if (listed && (ntcp > 0 || nudp > 0)) {
+#ifdef OSSECHIDS
+            debug1("%s: DEBUG: pause for %u", ARGV0, rootcheck.tsleep);
+            sleep(rootcheck.tsleep);
+#endif
+            if (rk_list_netstat(rk_cf_tcp, rk_cf_udp) == 0) {
+                rk_alert_hidden(IPPROTO_TCP, rk_sus_tcp, rk_cf_tcp, &_errors);
+                if (_errors <= 20) {
+                    rk_alert_hidden(IPPROTO_UDP, rk_sus_udp, rk_cf_udp,
+                                    &_errors);
+                }
+            }
+        }
     }
 
     if (_errors == 0) {

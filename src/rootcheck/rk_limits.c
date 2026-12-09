@@ -18,6 +18,8 @@
 #define RK_DIR_SLOTS      65536
 #define RK_CONTENT_SLOTS  1024
 #define RK_HASH_SLOTS     4096
+/* A full table must not walk every slot for each new directory. */
+#define RK_PROBE_MAX      64
 
 struct rk_ino {
     dev_t dev;
@@ -25,10 +27,17 @@ struct rk_ino {
     int used;
 };
 
+struct rk_content_slot {
+    dev_t dev;
+    ino_t ino;
+    unsigned pat;
+    int result;
+    int used;
+};
+
 static struct rk_ino rk_dirs[RK_DIR_SLOTS];
-static struct rk_ino rk_content[RK_CONTENT_SLOTS];
+static struct rk_content_slot rk_content[RK_CONTENT_SLOTS];
 static struct rk_ino rk_hashed[RK_HASH_SLOTS];
-static unsigned rk_content_pat;
 static size_t rk_hash_left = (size_t)-1;
 static int rk_hash_capped;
 
@@ -54,10 +63,19 @@ static int rk_ino_seen(struct rk_ino *table, int slots, dev_t dev, ino_t ino,
 {
     unsigned start;
     int i;
+    int limit = slots;
 
     start = (unsigned)ino ^ ((unsigned)dev << 16);
     start %= (unsigned)slots;
-    for (i = 0; i < slots; i++) {
+    /* Stop after a short probe. An inode that is not in that window is
+     * treated as unseen, so a saturated table cannot skip a directory
+     * and cannot scan every slot for each new one. The modulus stays
+     * the full table so early inserts are still found at their home slot.
+     */
+    if (limit > RK_PROBE_MAX) {
+        limit = RK_PROBE_MAX;
+    }
+    for (i = 0; i < limit; i++) {
         unsigned s = (start + (unsigned)i) % (unsigned)slots;
 
         if (!table[s].used) {
@@ -94,22 +112,65 @@ void rk_scan_reset(void)
 {
     memset(rk_content, 0, sizeof(rk_content));
     memset(rk_hashed, 0, sizeof(rk_hashed));
-    rk_content_pat = 0;
     rk_hash_capped = 0;
     rk_hash_left = rootcheck.file_max_size > 0 ? rootcheck.file_max_size
                    : (size_t)-1;
 }
 
-/* 1 if this inode was already read for this pattern. */
-int rk_content_seen(dev_t dev, ino_t ino, const char *pattern)
+static int rk_content_slot(dev_t dev, ino_t ino, unsigned pat, int insert,
+                           int result)
 {
-    unsigned h = rk_pat_hash(pattern);
+    unsigned start;
+    int i;
+    int slots = RK_CONTENT_SLOTS;
 
-    if (h != rk_content_pat) {
-        memset(rk_content, 0, sizeof(rk_content));
-        rk_content_pat = h;
+    start = (unsigned)ino ^ ((unsigned)dev << 16) ^ pat;
+    start %= (unsigned)RK_CONTENT_SLOTS;
+    if (slots > RK_PROBE_MAX) {
+        slots = RK_PROBE_MAX;
     }
-    return (rk_ino_seen(rk_content, RK_CONTENT_SLOTS, dev, ino, 1) == 1);
+    for (i = 0; i < slots; i++) {
+        unsigned s = (start + (unsigned)i) % (unsigned)RK_CONTENT_SLOTS;
+
+        if (!rk_content[s].used) {
+            if (!insert) {
+                return (-1);
+            }
+            rk_content[s].used = 1;
+            rk_content[s].dev = dev;
+            rk_content[s].ino = ino;
+            rk_content[s].pat = pat;
+            rk_content[s].result = result;
+            return (-1);
+        }
+        if (rk_content[s].dev == dev && rk_content[s].ino == ino &&
+                rk_content[s].pat == pat) {
+            return (rk_content[s].result);
+        }
+    }
+    return (-1);
+}
+
+/* 1 if this inode was already read for this exact pattern. *result is
+ * the earlier match (1) or miss (0). A different pattern keeps its own
+ * entry. An fdopen failure is not stored (ANT-2026-4MM2JARN).
+ */
+int rk_content_lookup(dev_t dev, ino_t ino, const char *pattern, int *result)
+{
+    int found = rk_content_slot(dev, ino, rk_pat_hash(pattern), 0, 0);
+
+    if (found < 0) {
+        return (0);
+    }
+    if (result != NULL) {
+        *result = found;
+    }
+    return (1);
+}
+
+void rk_content_store(dev_t dev, ino_t ino, const char *pattern, int result)
+{
+    (void)rk_content_slot(dev, ino, rk_pat_hash(pattern), 1, result ? 1 : 0);
 }
 
 /* 1 if this file may be hashed now. A repeated inode and bytes past the
@@ -141,10 +202,79 @@ int rk_hash_charge(dev_t dev, ino_t ino, off_t size)
     return (1);
 }
 
+/* Port at the end of one address token: "0.0.0.0:22", ":::22", "*.59730". */
+static int rk_port_at_end(const char *tok, int *port)
+{
+    const char *colon;
+    const char *dot;
+    const char *s;
+    int v = 0;
+
+    if (tok == NULL || port == NULL) {
+        return (0);
+    }
+    colon = strrchr(tok, ':');
+    dot = strrchr(tok, '.');
+    if (dot != NULL && (colon == NULL || dot > colon)) {
+        colon = dot;
+    }
+    if (colon == NULL || colon[1] < '0' || colon[1] > '9') {
+        return (0);
+    }
+    for (s = colon + 1; *s >= '0' && *s <= '9'; s++) {
+        v = v * 10 + (*s - '0');
+        if (v > 65535) {
+            return (0);
+        }
+    }
+    if (*s != '\0') {
+        return (0);
+    }
+    *port = v;
+    return (1);
+}
+
+void rk_netstat_note_local(const char *line, char *ports)
+{
+    char buf[OS_SIZE_1024];
+    char *save = NULL;
+    char *tok;
+    const char *p;
+    int port = 0;
+    size_t n;
+
+    if (line == NULL || ports == NULL) {
+        return;
+    }
+    p = line;
+    while (*p == ' ' || *p == '\t') {
+        p++;
+    }
+    /* Section headers ("UDP: IPv4") and column titles are not endpoints. */
+    if (*p == '\0' || *p == '-' ||
+            (*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z')) {
+        return;
+    }
+    n = strlen(p);
+    if (n >= sizeof(buf)) {
+        n = sizeof(buf) - 1;
+    }
+    memcpy(buf, p, n);
+    buf[n] = '\0';
+    tok = strtok_r(buf, " \t\r\n", &save);
+    if (tok != NULL && rk_port_at_end(tok, &port)) {
+        ports[port] = 1;
+    }
+}
+
 void rk_netstat_note(const char *line, const char *proto, char *ports)
 {
-    const char *p;
+    char buf[OS_SIZE_1024];
+    char *save = NULL;
+    char *tok;
     size_t n;
+    int field = 0;
+    int port = 0;
 
     if (line == NULL || proto == NULL || proto[0] == '\0' || ports == NULL) {
         return;
@@ -153,35 +283,26 @@ void rk_netstat_note(const char *line, const char *proto, char *ports)
     if (strncmp(line, proto, n) != 0) {
         return;
     }
+    n = strlen(line);
+    if (n >= sizeof(buf)) {
+        n = sizeof(buf) - 1;
+    }
+    memcpy(buf, line, n);
+    buf[n] = '\0';
 
-    p = line;
-    while (*p != '\0') {
-        if (*p >= '0' && *p <= '9' &&
-                (p == line || p[-1] < '0' || p[-1] > '9')) {
-            const char *s = p;
-            int port = 0;
-            int over = 0;
-
-            while (*s >= '0' && *s <= '9') {
-                port = port * 10 + (*s - '0');
-                if (port > 65535) {
-                    over = 1;
-                    break;
-                }
-                s++;
-            }
-            if (!over &&
-                    (*s == ' ' || *s == '\t' || *s == '\0' ||
-                     *s == '\n' || *s == '\r')) {
+    /* net-tools: proto, recv-q, send-q, local, foreign, state.
+     * Only the local address is a bound port. A foreign :443 must not
+     * mark 443 as shown.
+     */
+    for (tok = strtok_r(buf, " \t\r\n", &save); tok != NULL;
+            tok = strtok_r(NULL, " \t\r\n", &save)) {
+        if (field == 3) {
+            if (rk_port_at_end(tok, &port)) {
                 ports[port] = 1;
             }
-            if (*s == '\0') {
-                break;
-            }
-            p = s;
-            continue;
+            return;
         }
-        p++;
+        field++;
     }
 }
 
