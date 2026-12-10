@@ -327,6 +327,23 @@ static int read_sys_dir(DIR *parent, const char *name,
     }
 #endif
 
+#ifndef WIN32
+    {
+        struct stat opened;
+
+        /* Record the directory that was opened, not the lstat result
+         * from before opendir. A failed open must not mark the inode
+         * seen, and Windows CRT stat does not provide a usable inode
+         * (ANT-2026-01ZBFGGU).
+         */
+        if (fstat(dirfd(dp), &opened) == 0 && S_ISDIR(opened.st_mode) &&
+                rk_dir_seen(opened.st_dev, opened.st_ino)) {
+            closedir(dp);
+            return (0);
+        }
+    }
+#endif
+
     /* Read every entry in the directory */
     while ((entry = readdir(dp)) != NULL) {
         char f_name[PATH_MAX + 2];
@@ -464,6 +481,7 @@ void check_rc_sys(const char *basedir)
     _sys_netpath_refused = 0;
 #endif
     did = 0; /* device id */
+    rk_dir_seen_reset();
 
     snprintf(file_path, OS_SIZE_1024, "%s", basedir);
 

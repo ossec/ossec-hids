@@ -101,11 +101,10 @@ static void loop_all_pids(const char *ps, pid_t max_pid, int *_errors, int *_tot
 #ifdef OSSECHIDS
     int _paused = 0;
 #endif
+    int ps_stopped = 0;
 
     pid_t i = 1;
     pid_t my_pid;
-
-    char command[OS_SIZE_1024 + 1];
 
     my_pid = getpid();
 
@@ -165,12 +164,22 @@ static void loop_all_pids(const char *ps, pid_t max_pid, int *_errors, int *_tot
             return;
         }
 
-        /* Check if the process appears in ps(1) output */
-        if (*ps) {
-            snprintf(command, OS_SIZE_1024, "%s -p %d > /dev/null 2>&1", ps, (int)i);
-            _ps0 = 0;
-            if (system(command) == 0) {
-                _ps0 = 1;
+        /* Check if the process appears in ps(1) output. A stall spends
+         * the scan budget and the rest of the PIDs are not compared, so
+         * a slow ps cannot be read as "hidden" (ANT-2026-A2E6NWZB).
+         * _ps0 stays -1 in that case: the hidden-from-ps test below is
+         * !_ps0, and -1 must not look like "ps did not list it".
+         */
+        if (*ps && !ps_stopped) {
+            int saw = rk_run_ps(ps, (int)i, NULL, 0, &rk_ps_left_ms);
+
+            if (saw < 0) {
+                notify_rk(ALERT_SYSTEM_CRIT,
+                          "ps(1) did not answer within the rootcheck limit. "
+                          "Later processes were not compared with ps.");
+                ps_stopped = 1;
+            } else {
+                _ps0 = saw;
             }
         }
 
@@ -226,13 +235,15 @@ static void loop_all_pids(const char *ps, pid_t max_pid, int *_errors, int *_tot
         if (_gsid0 == _gsid1 &&
                 _kill0 == _kill1 &&
                 _gpid0 == _gpid1 &&
-                _ps0 == 1 &&
+                (_ps0 == 1 || _ps0 < 0) &&
                 _gsid0 == 1 &&
                 _kill0 == 0) {
             /* The wait and sched programs do not respond to kill 0.
              * So if everything else finds it, including ps, getpid, getsid,
              * but not kill, we can safely ignore on AIX.
              * A malicious program would specially try to hide from ps.
+             * _ps0 < 0 means ps was not consulted, so this is inconclusive
+             * rather than a rootkit. _ps0 == 0 still alerts.
              */
             continue;
         }

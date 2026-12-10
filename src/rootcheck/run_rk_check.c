@@ -101,6 +101,15 @@ void run_rk_check()
     rk_sys_file[rk_sys_count] = NULL;
     rk_sys_name[rk_sys_count] = NULL;
 
+    /* One hash budget, one content-read set, one ps budget, and a fresh
+     * pattern cache for this scan.
+     */
+    rk_scan_reset();
+    rk_regex_reset();
+#ifndef WIN32
+    rk_ps_budget_reset();
+#endif
+
     /* Send scan start message */
     notify_rk(ALERT_POLICY_VIOLATION, "Starting rootcheck scan.");
     if (rootcheck.notify == QUEUE) {
