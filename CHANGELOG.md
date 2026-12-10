@@ -1,3 +1,63 @@
+**OSSEC changelog (4.6.0) <support@atomicorp.com>**
+
+**Release Maintainers**
+
+Scott R. Shinn (https://www.atomicorp.com)
+
+**Contributors on this release**
+
+- @TristanInSec
+- @carfeii
+- @inanna-malick
+- @mari0d
+- @atomicturtle
+
+**Release Notes**
+
+4.6.0 changes
+
+**Security Fixes**
+
+- @atomicturtle - [PR 2497](https://github.com/ossec/ossec-hids/pull/2497) - Reject path-like values in ``ip-customblock.sh`` before ``touch``/``rm`` of ``/ipblock/${IP}``. The execq third field was used verbatim, so a local ``ossec``-group writer to ``execq`` could make root ``ossec-execd`` create or delete files outside ``/ipblock`` when that optional AR was enabled (ANT-2026-ZZ2ROFQ3). Reported by [inanna-malick](https://github.com/inanna-malick). Advisory: [GHSA-p82h-q6hf-cmc9](https://github.com/ossec/ossec-hids/security/advisories/GHSA-p82h-q6hf-cmc9) (CVE pending)
+
+**Security Advisories**
+
+Repository advisories published or prepared with this release train (CVE assignment pending where noted). Code fixes first shipped in the release listed for each entry:
+
+- [GHSA-g356-8gq8-h45x](https://github.com/ossec/ossec-hids/security/advisories/GHSA-g356-8gq8-h45x) (Medium) — Windows FIM ANSI best-fit aliasing and silent skip on Unicode paths. Reported by Mario R. De Tore ([mari0d](https://github.com/mari0d)). Fixed in 4.5.1 ([PR 2501](https://github.com/ossec/ossec-hids/pull/2501)). CVE pending
+- [GHSA-327v-68hp-24c2](https://github.com/ossec/ossec-hids/security/advisories/GHSA-327v-68hp-24c2) (High) — Heap buffer overflow in ``json_extended.c`` ``match_regex()`` via oversized rootcheck compliance tags. Reported by [TristanInSec](https://github.com/TristanInSec). Fixed in 4.5.0 ([PR 2382](https://github.com/ossec/ossec-hids/pull/2382)). CVE pending
+- [GHSA-j5fg-pp8m-f996](https://github.com/ossec/ossec-hids/security/advisories/GHSA-j5fg-pp8m-f996) (High) — OS command injection on Windows agents via unsanitized active-response username. Reported by [TristanInSec](https://github.com/TristanInSec). Fixed in 4.5.0 ([PR 2355](https://github.com/ossec/ossec-hids/pull/2355), [PR 2367](https://github.com/ossec/ossec-hids/pull/2367)). CVE pending
+- [GHSA-xqq6-f8m4-gmgg](https://github.com/ossec/ossec-hids/security/advisories/GHSA-xqq6-f8m4-gmgg) (Medium) — Slack active-response webhook JSON injection via unescaped alert text. Reported by [carfeii](https://github.com/carfeii). Fixed in 4.5.0 ([PR 2390](https://github.com/ossec/ossec-hids/pull/2390)). CVE pending
+- [GHSA-p82h-q6hf-cmc9](https://github.com/ossec/ossec-hids/security/advisories/GHSA-p82h-q6hf-cmc9) (Medium) — ``ip-customblock.sh`` path traversal via execq ``$3`` into ``/ipblock/${IP}``. Reported by [inanna-malick](https://github.com/inanna-malick). Fixed in 4.6.0 ([PR 2497](https://github.com/ossec/ossec-hids/pull/2497)). CVE pending
+
+---
+
+**OSSEC changelog (4.5.1) <support@atomicorp.com>**
+
+**Release Maintainers**
+
+Scott R. Shinn (https://www.atomicorp.com)
+
+**Contributors on this release**
+
+- @mari0d
+- @atomicturtle
+
+**Release Notes**
+
+4.5.1 is a security maintenance release on the 4.5.0 baseline (this fix only).
+
+**Security Fixes**
+
+- @atomicturtle - [PR 2501](https://github.com/ossec/ossec-hids/pull/2501) - Preserve Unicode filename identity in the Windows agent FIM path. Scheduled scans used ANSI directory enumeration and realtime converted UTF-16 names with ``CP_ACP``, so on non-UTF-8 active code pages best-fit mapping (for example U+0141 to ASCII ``L``) collided distinct names in ``syscheck.fp``, and unmappable names became ``?`` and were silently skipped. Paths are now UTF-8 internally with wide Win32 APIs (``FindFirstFileW``, ``os_win_wide_to_utf8``, ``fim_win_*``); ``<nodiff>`` / ``<nodiff_regex>`` config load matches that encoding. Reported by Mario R. De Tore ([mari0d](https://github.com/mari0d)). Advisory: [GHSA-g356-8gq8-h45x](https://github.com/ossec/ossec-hids/security/advisories/GHSA-g356-8gq8-h45x) (CVE pending)
+
+**Upgrade notes**
+
+- Windows ``report_changes`` content diffs remain Unix-only; checksum/ACL alerts still fire.
+- First post-upgrade full check may re-baseline previously mangled or skipped Unicode FIM path keys (exact-byte identity; no lossless migrator). FIM maintenance mode can quiet that scan.
+
+---
+
 **OSSEC changelog (4.5.0) <support@atomicorp.com>**
 
 **Release Maintainers**
