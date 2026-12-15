@@ -30,6 +30,7 @@
 
 /* Prototypes */
 static void send_sk_db(void);
+static int send_syscheck_db_start(void);
 static void syscheck_log_send_failures(void);
 static time_t syscheck_idle_wait(time_t curr_time, time_t prev_time_sk,
                                  time_t prev_time_rk);
@@ -123,6 +124,26 @@ int send_syscheck_msg(const char *msg)
         }
     }
     return (0);
+}
+
+/* Announce scan start with bounded retries so transient queue pressure does
+ * not drop HC_SK_DB_START and leave maintenance mode stuck in WAIT (#2508).
+ */
+static int send_syscheck_db_start(void)
+{
+    int attempt;
+
+    for (attempt = 0; attempt < 3; attempt++) {
+        if (send_syscheck_msg(HC_SK_DB_START) == 0) {
+            debug2("%s: DEBUG: Sending database started message.", ARGV0);
+            return (0);
+        }
+        sleep(1);
+    }
+
+    merror("%s: WARN: Unable to deliver %s; deferring syscheck scan.",
+           ARGV0, HC_SK_DB_START);
+    return (-1);
 }
 
 static void syscheck_log_send_failures(void)
@@ -226,16 +247,20 @@ void start_daemon()
     /* Will create the db to store syscheck data */
     if (syscheck.scan_on_start) {
         sleep(syscheck.tsleep * 15);
-        send_sk_db();
+        if (send_syscheck_db_start() == 0) {
+            send_sk_db();
 
 #ifdef WIN32
-        /* Check for registry changes on Windows */
-        os_winreg_check();
+            /* Check for registry changes on Windows */
+            os_winreg_check();
 #endif
-        /* Send database completed message */
-        syscheck_log_send_failures();
-        send_syscheck_msg(HC_SK_DB_COMPLETED);
-        debug2("%s: DEBUG: Sending database completed message.", ARGV0);
+            /* Send database completed message */
+            syscheck_log_send_failures();
+            send_syscheck_msg(HC_SK_DB_COMPLETED);
+            debug2("%s: DEBUG: Sending database completed message.", ARGV0);
+        } else {
+            os_set_restart_syscheck();
+        }
 
     } else {
         prev_time_rk = time(0);
@@ -335,14 +360,20 @@ void start_daemon()
 
         /* If time elapsed is higher than the syscheck time, run syscheck time */
         if (((curr_time - prev_time_sk) > syscheck.time) || run_now) {
+            int start_ok = 0;
+
             if (syscheck.scan_on_start == 0) {
                 /* Need to create the db if scan on start is not set */
                 sleep(syscheck.tsleep * 10);
-                send_sk_db();
-                sleep(syscheck.tsleep * 10);
+                if (send_syscheck_db_start() == 0) {
+                    start_ok = 1;
+                    send_sk_db();
+                    sleep(syscheck.tsleep * 10);
 
-                syscheck.scan_on_start = 1;
-            } else {
+                    syscheck.scan_on_start = 1;
+                }
+            } else if (send_syscheck_db_start() == 0) {
+                start_ok = 1;
                 syscheck_send_failures = 0;
                 /* Send scan start message */
                 if (syscheck.dir[0]) {
@@ -357,19 +388,24 @@ void start_daemon()
                 run_dbcheck();
             }
 
-            /* Send scan ending message */
-            sleep(syscheck.tsleep + 20);
-            if (syscheck.dir[0]) {
-                merror("%s: INFO: Ending syscheck scan.", ARGV0);
-                send_rootcheck_msg("Ending syscheck scan.");
+            if (start_ok) {
+                /* Send scan ending message */
+                sleep(syscheck.tsleep + 20);
+                if (syscheck.dir[0]) {
+                    merror("%s: INFO: Ending syscheck scan.", ARGV0);
+                    send_rootcheck_msg("Ending syscheck scan.");
+                }
+
+                syscheck_log_send_failures();
+                /* Send database completed message */
+                send_syscheck_msg(HC_SK_DB_COMPLETED);
+                debug2("%s: DEBUG: Sending database completed message.", ARGV0);
+
+                prev_time_sk = time(0);
+            } else if (run_now) {
+                /* Re-arm restart so the deferred scan retries on the next loop. */
+                os_set_restart_syscheck();
             }
-
-            syscheck_log_send_failures();
-            /* Send database completed message */
-            send_syscheck_msg(HC_SK_DB_COMPLETED);
-            debug2("%s: DEBUG: Sending database completed message.", ARGV0);
-
-            prev_time_sk = time(0);
         }
 
         /* Checksum realtime paths whose delay has elapsed before sleeping. */

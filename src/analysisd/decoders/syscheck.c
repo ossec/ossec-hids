@@ -54,6 +54,7 @@ static __thread _sdb sdb;
  */
 static char sk_agent_cp[MAX_AGENTS + 1][1];
 static char sk_agent_maint[MAX_AGENTS + 1][1];
+static char sk_agent_has_db_start[MAX_AGENTS + 1];
 static time_t sk_agent_maint_checked[MAX_AGENTS + 1];
 static time_t sk_agent_maint_warn_last[MAX_AGENTS + 1];
 static char *sk_agent_ips[MAX_AGENTS + 1];
@@ -174,6 +175,7 @@ void SyscheckInit()
             sk_agent_size[i] = 0;
             sk_agent_cp[i][0] = '0';
             sk_agent_maint[i][0] = '?';
+            sk_agent_has_db_start[i] = 0;
             sk_agent_maint_checked[i] = 0;
             sk_agent_maint_warn_last[i] = 0;
             os_mutex_init(&sk_agent_mutex[i], NULL);
@@ -191,6 +193,7 @@ void SyscheckInit()
         sk_agent_size[i] = 0;
         sk_agent_cp[i][0] = '0';
         sk_agent_maint[i][0] = '?';
+        sk_agent_has_db_start[i] = 0;
         sk_agent_maint_checked[i] = 0;
         sk_agent_maint_warn_last[i] = 0;
     }
@@ -264,6 +267,18 @@ static int DB_IsMaintenance(int agent_id, const char *location)
     return on;
 }
 
+/* Serialize silent_updates accounting with scan start/completion updates. */
+static void DB_BumpSilent(const char *location)
+{
+#ifndef WIN32
+    os_mutex_lock(&sk_maint_mutex);
+#endif
+    syscheck_maint_bump_silent_location(location);
+#ifndef WIN32
+    os_mutex_unlock(&sk_maint_mutex);
+#endif
+}
+
 /* Keep a copy of the "+++sum" db line prefix in its index entry. One entry is
  * kept per file name an agent reports, so only use the memory the sum needs. */
 static void DB_SetEntrySum(sk_db_entry *ent, const char *prefix_sum)
@@ -313,7 +328,7 @@ static int DB_QuietUpdate(const char *f_name, const char *c_sum, Eventinfo *lf,
     }
     if (log_maint && lf->location) {
         syscheck_maint_log_accept(lf->location, "modify", f_name);
-        syscheck_maint_bump_silent_location(lf->location);
+        DB_BumpSilent(lf->location);
         debug1("%s: Maintenance accept modify '%s' from '%s'.",
                ARGV0, f_name, lf->location);
     }
@@ -575,6 +590,142 @@ static FILE *DB_File(const char *agent, int *agent_id)
 #endif
 
     return (sk_agent_fps[i]);
+}
+
+static int DB_IsRegistryLocation(const char *location)
+{
+    const char *paren = strchr(location, ')');
+    const char *sk_name = paren ? strstr(paren, "->") : strstr(location, "->");
+
+    if (sk_name) {
+        return (strcmp(sk_name + 2, SYSCHECK_REG) == 0);
+    }
+    return (strcmp(location, SYSCHECK_REG) == 0);
+}
+
+/* Record that a syscheck scan started for this agent. If FIM maintenance
+ * mode is waiting for a post-end baseline scan (#2508), advance pending_end
+ * from WAIT to ACTIVE so this scan's completion will clear maintenance.
+ */
+static void DB_HandleScanStart(const Eventinfo *lf)
+{
+    FILE *fp;
+    int agent_id = -1;
+    syscheck_maint_info minfo;
+
+    if (DB_IsRegistryLocation(lf->location)) {
+        return;
+    }
+
+    /* Validate location and ensure a table slot exists before the first diff.
+     * Keep sk_agent_mutex[agent_id] held across sk_maint_mutex (matching the
+     * lock order used by DB_Search -> DB_IsMaintenance) so per-agent scan
+     * start/completion and silent-update accounting stay serialized.
+     */
+    fp = DB_File(lf->location, &agent_id);
+    if (!fp) {
+        return;
+    }
+
+#ifndef WIN32
+    os_mutex_lock(&sk_maint_mutex);
+#endif
+    sk_agent_has_db_start[agent_id] = 1;
+    if (syscheck_maint_get_location(lf->location, &minfo) &&
+            minfo.pending_end == SYSCHECK_MAINT_PENDING_WAIT) {
+        if (syscheck_maint_set_pending_end_location(
+                    lf->location, SYSCHECK_MAINT_PENDING_ACTIVE)) {
+            debug1("%s: DEBUG: Post-maintenance baseline scan started for '%s'.",
+                   ARGV0, lf->location);
+        }
+    }
+#ifndef WIN32
+    os_mutex_unlock(&sk_maint_mutex);
+    os_mutex_unlock(&sk_agent_mutex[agent_id]);
+#endif
+}
+
+/* Handle syscheck-db-completed. Only clear FIM maintenance mode when a scan
+ * that started after '-M end' finishes (or for legacy agents that never send
+ * HC_SK_DB_START), preventing an in-flight pre-end scan from clearing
+ * maintenance prematurely (#2508).
+ */
+static void DB_HandleScanCompleted(const Eventinfo *lf)
+{
+    int agent_id = -1;
+    int match_ids[2];
+    int match_count = 0;
+    int i;
+    int has_start = 0;
+    char maint_path[OS_FLSIZE + 1];
+    char slot_path[OS_FLSIZE + 1];
+    syscheck_maint_info minfo;
+
+    DB_SetCompleted(lf);
+
+    /* On Windows, os_winreg_check() sends HC_SK_DB_COMPLETED on the
+     * syscheck-registry location before run_dbcheck() scans files. Only the
+     * main syscheck completion ends maintenance mode.
+     */
+    if (DB_IsRegistryLocation(lf->location)) {
+        return;
+    }
+
+    syscheck_maint_path_from_location(lf->location, maint_path,
+                                      sizeof(maint_path));
+
+#ifndef WIN32
+    os_mutex_lock(&sk_table_mutex);
+#endif
+    for (i = 0; sk_agent_ips[i] != NULL && i < MAX_AGENTS; i++) {
+        if (strcmp(sk_agent_ips[i], lf->location) == 0) {
+            agent_id = i;
+        }
+        if (match_count < 2) {
+            syscheck_maint_path_from_location(sk_agent_ips[i], slot_path,
+                                              sizeof(slot_path));
+            if (strcmp(slot_path, maint_path) == 0) {
+                match_ids[match_count++] = i;
+            }
+        }
+    }
+#ifndef WIN32
+    if (agent_id >= 0) {
+        os_mutex_lock(&sk_agent_mutex[agent_id]);
+    }
+    os_mutex_unlock(&sk_table_mutex);
+#endif
+
+#ifndef WIN32
+    os_mutex_lock(&sk_maint_mutex);
+#endif
+    if (agent_id >= 0) {
+        has_start = sk_agent_has_db_start[agent_id];
+    }
+
+    if (syscheck_maint_get_location(lf->location, &minfo) &&
+            minfo.pending_end) {
+        if (minfo.pending_end == SYSCHECK_MAINT_PENDING_ACTIVE || !has_start) {
+            if (syscheck_maint_clear_location(lf->location)) {
+                for (i = 0; i < match_count; i++) {
+                    sk_agent_maint[match_ids[i]][0] = '0';
+                    sk_agent_maint_checked[match_ids[i]] = 0;
+                }
+                merror("%s: INFO: Syscheck maintenance mode ended for '%s' "
+                       "after baseline scan.", ARGV0, lf->location);
+            }
+        } else {
+            merror("%s: INFO: Ignoring pre-end syscheck-db-completed for "
+                   "'%s'; waiting for post-end baseline scan.",
+                   ARGV0, lf->location);
+        }
+    }
+#ifndef WIN32
+    os_mutex_unlock(&sk_maint_mutex);
+    if (agent_id >= 0) {
+        os_mutex_unlock(&sk_agent_mutex[agent_id]);
+    }
+#endif
 }
 
 /* Parse a syscheck db line and return the filename within line_buf. */
@@ -1278,7 +1429,7 @@ static int DB_Search(const char *f_name, const char *c_sum, Eventinfo *lf)
 
     if (maintenance) {
         syscheck_maint_log_accept(lf->location, "new", f_name);
-        syscheck_maint_bump_silent_location(lf->location);
+        DB_BumpSilent(lf->location);
         debug1("%s: Maintenance accept new '%s' from '%s'.",
                ARGV0, f_name, lf->location);
         lf->data = NULL;
@@ -1436,18 +1587,14 @@ int DecodeSyscheck(Eventinfo *lf)
     f_name = strchr(lf->log, ' ');
     if (f_name == NULL) {
         /* If we don't have a valid syscheck message, it may be
-         * a database completed message
+         * a scan started or database completed message
          */
+        if (strcmp(lf->log, HC_SK_DB_START) == 0) {
+            DB_HandleScanStart(lf);
+            return (0);
+        }
         if (strcmp(lf->log, HC_SK_DB_COMPLETED) == 0) {
-            syscheck_maint_info minfo;
-
-            DB_SetCompleted(lf);
-            if (syscheck_maint_get_location(lf->location, &minfo) &&
-                    minfo.pending_end) {
-                syscheck_maint_clear_location(lf->location);
-                merror("%s: INFO: Syscheck maintenance mode ended for '%s' "
-                       "after baseline scan.", ARGV0, lf->location);
-            }
+            DB_HandleScanCompleted(lf);
             return (0);
         }
 
