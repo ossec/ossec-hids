@@ -584,12 +584,12 @@ issue_dxpirjgm_realtime_dir_replace: \
 # ANT-2026-16QLZ097: a renamed directory keeps the watch on its new path.
 issue_16qlz097_realtime_rename: \
 		tests/regressions/issue_16qlz097_realtime_rename.c \
-		syscheckd/run_realtime.c shared.a
+		syscheckd/run_realtime.c syscheckd/syscheck_path.c shared.a
 	$(CC) $(CFLAGS) -ffunction-sections -fdata-sections -DINOTIFY_ENABLED -I./syscheckd \
 		-c syscheckd/run_realtime.c -o syscheckd/run_realtime-16q.o
 	$(CC) $(CFLAGS) -DINOTIFY_ENABLED -I./syscheckd -o $@ \
 		tests/regressions/issue_16qlz097_realtime_rename.c \
-		syscheckd/run_realtime-16q.o \
+		syscheckd/run_realtime-16q.o syscheckd/syscheck_path.c \
 		-Wl,--gc-sections \
 		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
@@ -597,12 +597,12 @@ issue_16qlz097_realtime_rename: \
 # ANT-2026-UIZ5I46O: drop realtime paths >= PATH_MAX at enqueue time.
 issue_uiz5i46o_realtime_path_len: \
 		tests/regressions/issue_uiz5i46o_realtime_path_len.c \
-		syscheckd/run_realtime.c shared.a
+		syscheckd/run_realtime.c syscheckd/syscheck_path.c shared.a
 	$(CC) $(CFLAGS) -ffunction-sections -fdata-sections -DINOTIFY_ENABLED -I./syscheckd \
 		-c syscheckd/run_realtime.c -o syscheckd/run_realtime-uiz.o
 	$(CC) $(CFLAGS) -DINOTIFY_ENABLED -I./syscheckd -o $@ \
 		tests/regressions/issue_uiz5i46o_realtime_path_len.c \
-		syscheckd/run_realtime-uiz.o \
+		syscheckd/run_realtime-uiz.o syscheckd/syscheck_path.c \
 		-Wl,--gc-sections \
 		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
