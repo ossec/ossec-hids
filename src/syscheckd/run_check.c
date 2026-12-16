@@ -608,13 +608,13 @@ int c_read_file(const char *file_name, const char *oldsum, char *newsum)
          * below the configured directory is the same as a missing path
          * (ANT-2026-MBH20U16). */
         if (errno == ENOENT || errno == ENOTDIR || errno == ELOOP) {
-            char alert_msg[PATH_MAX+4];
+            char alert_msg[OS_MAXSTR + 1];
 
             /* The realtime queue may see the path vanish between its own
              * existence check and this stat. It confirms before alerting. */
             if (!c_read_defer_missing) {
-                alert_msg[PATH_MAX + 3] = '\0';
-                snprintf(alert_msg, PATH_MAX + 4, "-1 %s", file_name);
+                alert_msg[OS_MAXSTR] = '\0';
+                snprintf(alert_msg, OS_MAXSTR, "-1 %s", fim_msg_name(file_name));
                 send_syscheck_msg(alert_msg);
 #ifndef WIN32
                 seechanges_delfile(file_name);
@@ -779,6 +779,22 @@ int c_read_file(const char *file_name, const char *oldsum, char *newsum)
         }
     }
 #endif
+
+    /* When hashing did not fail with an I/O error, any enabled hash still at
+     * "xxx" means there is nothing to hash (e.g. dangling/non-regular symlink
+     * target or file over file_max_size): report "none" so real <-> none is
+     * detected as a change (ANT-2026-QNP4ZHR3). */
+    if (!checksum_failed) {
+        if (md5sum) {
+            fim_hash_set_none(mf_sum, sizeof(mf_sum));
+        }
+        if (sha1sum) {
+            fim_hash_set_none(sf_sum, sizeof(sf_sum));
+        }
+        if (sha256sum) {
+            fim_hash_set_none(sha256_sum, sizeof(sha256_sum));
+        }
+    }
 
     newsum[0] = '\0';
     /* Caller is expected to provide a buffer of at least

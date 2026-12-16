@@ -183,7 +183,8 @@ REGRESSION_BINS = \
 	issue_qc8gksjf_modsec_skip \
 	issue_logcollector_rotation \
 	issue_2508_fim_maint_race \
-	issue_syscheckd_posix_hardening
+	issue_syscheckd_posix_hardening \
+	issue_syscheckd_medium_related
 
 .PHONY: all check clean
 
@@ -558,24 +559,24 @@ issue_fim_registry_delete: \
 # Antigravity Defect 6: periodic FIM reports deletions without realtime.
 issue_fim_periodic_delete: \
 		tests/regressions/issue_fim_periodic_delete.c \
-		syscheckd/fim_reconcile.c shared.a
+		syscheckd/fim_reconcile.c syscheckd/syscheck_path.c shared.a
 	$(CC) $(CFLAGS) -I./syscheckd -o $@ \
 		tests/regressions/issue_fim_periodic_delete.c \
-		syscheckd/fim_reconcile.c \
+		syscheckd/fim_reconcile.c syscheckd/syscheck_path.c \
 		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
 # ANT-2026-DXPIRJGM: a directory that replaced a known file is scanned.
 issue_dxpirjgm_realtime_dir_replace: \
 		tests/regressions/issue_dxpirjgm_realtime_dir_replace.c \
-		syscheckd/run_realtime.c shared/fim_sum_op.c shared.a
+		syscheckd/run_realtime.c syscheckd/syscheck_path.c shared/fim_sum_op.c shared.a
 	$(CC) $(CFLAGS) -ffunction-sections -fdata-sections -I./syscheckd \
 		-c syscheckd/run_realtime.c -o syscheckd/run_realtime-dxp.o
 	$(CC) $(CFLAGS) -ffunction-sections -fdata-sections \
 		-c shared/fim_sum_op.c -o shared/fim_sum_op-dxp.o
 	$(CC) $(CFLAGS) -I./syscheckd -o $@ \
 		tests/regressions/issue_dxpirjgm_realtime_dir_replace.c \
-		syscheckd/run_realtime-dxp.o shared/fim_sum_op-dxp.o \
+		syscheckd/run_realtime-dxp.o syscheckd/syscheck_path.c shared/fim_sum_op-dxp.o \
 		-Wl,--gc-sections \
 		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
@@ -583,12 +584,12 @@ issue_dxpirjgm_realtime_dir_replace: \
 # ANT-2026-16QLZ097: a renamed directory keeps the watch on its new path.
 issue_16qlz097_realtime_rename: \
 		tests/regressions/issue_16qlz097_realtime_rename.c \
-		syscheckd/run_realtime.c shared.a
+		syscheckd/run_realtime.c syscheckd/syscheck_path.c shared.a
 	$(CC) $(CFLAGS) -ffunction-sections -fdata-sections -DINOTIFY_ENABLED -I./syscheckd \
 		-c syscheckd/run_realtime.c -o syscheckd/run_realtime-16q.o
 	$(CC) $(CFLAGS) -DINOTIFY_ENABLED -I./syscheckd -o $@ \
 		tests/regressions/issue_16qlz097_realtime_rename.c \
-		syscheckd/run_realtime-16q.o \
+		syscheckd/run_realtime-16q.o syscheckd/syscheck_path.c \
 		-Wl,--gc-sections \
 		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
@@ -596,12 +597,12 @@ issue_16qlz097_realtime_rename: \
 # ANT-2026-UIZ5I46O: drop realtime paths >= PATH_MAX at enqueue time.
 issue_uiz5i46o_realtime_path_len: \
 		tests/regressions/issue_uiz5i46o_realtime_path_len.c \
-		syscheckd/run_realtime.c shared.a
+		syscheckd/run_realtime.c syscheckd/syscheck_path.c shared.a
 	$(CC) $(CFLAGS) -ffunction-sections -fdata-sections -DINOTIFY_ENABLED -I./syscheckd \
 		-c syscheckd/run_realtime.c -o syscheckd/run_realtime-uiz.o
 	$(CC) $(CFLAGS) -DINOTIFY_ENABLED -I./syscheckd -o $@ \
 		tests/regressions/issue_uiz5i46o_realtime_path_len.c \
-		syscheckd/run_realtime-uiz.o \
+		syscheckd/run_realtime-uiz.o syscheckd/syscheck_path.c \
 		-Wl,--gc-sections \
 		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
@@ -1069,6 +1070,24 @@ issue_syscheckd_posix_hardening: \
 		tests/regressions/issue_syscheckd_posix_hardening.c \
 		syscheckd/fim_dir.c syscheckd/fim_hash.c syscheckd/create_db.c \
 		syscheckd/run_check.c syscheckd/run_realtime.c \
+		syscheckd/syscheck_path.c syscheckd/fim_reconcile.c \
+		shared/fim_sum_op.c \
+		-Wl,--start-group os_crypto.a shared.a os_regex.a os_net.a os_xml.a os_zlib.a \
+		-Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lz -lssl -lcrypto
+
+# Related Medium syscheckd fixes (ANT-2026-CLIYE9XN, QNP4ZHR3, 0OLUX565, 9W43HKFK).
+issue_syscheckd_medium_related: \
+		tests/regressions/issue_syscheckd_medium_related.c \
+		syscheckd/seechanges.c syscheckd/fim_dir.c syscheckd/fim_hash.c \
+		syscheckd/create_db.c syscheckd/run_check.c syscheckd/run_realtime.c \
+		syscheckd/syscheck_path.c syscheckd/fim_reconcile.c \
+		shared/fim_sum_op.c shared.a os_crypto.a
+	$(CC) $(CFLAGS) -DINOTIFY_ENABLED -I./syscheckd -o $@ \
+		-Wl,--wrap=SendMSG -Wl,--wrap=StartMQ \
+		tests/regressions/issue_syscheckd_medium_related.c \
+		syscheckd/seechanges.c syscheckd/fim_dir.c syscheckd/fim_hash.c \
+		syscheckd/create_db.c syscheckd/run_check.c syscheckd/run_realtime.c \
 		syscheckd/syscheck_path.c syscheckd/fim_reconcile.c \
 		shared/fim_sum_op.c \
 		-Wl,--start-group os_crypto.a shared.a os_regex.a os_net.a os_xml.a os_zlib.a \

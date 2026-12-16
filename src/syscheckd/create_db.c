@@ -117,9 +117,9 @@ stat_failed:
 #endif
         if (errno == ENOTDIR || errno == ELOOP) {
 		/*Deletion message sending*/
-		char alert_msg[PATH_MAX+4];
-		alert_msg[PATH_MAX + 3] = '\0';
-		snprintf(alert_msg, PATH_MAX + 4, "-1 %s", file_name);
+		char alert_msg[OS_MAXSTR + 1];
+		alert_msg[OS_MAXSTR] = '\0';
+		snprintf(alert_msg, OS_MAXSTR, "-1 %s", fim_msg_name(file_name));
 		send_syscheck_msg(alert_msg);
 #ifndef WIN32
 		seechanges_delfile(file_name);
@@ -162,10 +162,10 @@ stat_failed:
 
             if (child == NULL) {
                 if (errno == ELOOP || errno == ENOTDIR || errno == ENOENT) {
-                    char alert_msg[PATH_MAX + 4];
+                    char alert_msg[OS_MAXSTR + 1];
 
-                    alert_msg[PATH_MAX + 3] = '\0';
-                    snprintf(alert_msg, PATH_MAX + 4, "-1 %s", file_name);
+                    alert_msg[OS_MAXSTR] = '\0';
+                    snprintf(alert_msg, OS_MAXSTR, "-1 %s", fim_msg_name(file_name));
                     send_syscheck_msg(alert_msg);
                     seechanges_delfile(file_name);
                     return (0);
@@ -286,6 +286,22 @@ stat_failed:
          * scan still stores the placeholder. */
         if (checksum_failed && c_read_holding_baseline()) {
             return (-1);
+        }
+
+        /* When hashing did not fail with an I/O error, an enabled hash that
+         * is still "xxx" means the target has nothing to hash (dangling/non-
+         * regular symlink or over file_max_size): mark it "none" so real <->
+         * none is reported as a change (ANT-2026-QNP4ZHR3). */
+        if (!checksum_failed) {
+            if (opts & CHECK_MD5SUM) {
+                fim_hash_set_none(mf_sum, sizeof(mf_sum));
+            }
+            if (opts & CHECK_SHA1SUM) {
+                fim_hash_set_none(sf_sum, sizeof(sf_sum));
+            }
+            if (opts & CHECK_SHA256SUM) {
+                fim_hash_set_none(sha256_sum, sizeof(sha256_sum));
+            }
         }
 
         buf = (char *) OSHash_Get(syscheck.fp, file_name);
@@ -480,7 +496,7 @@ stat_failed:
                              opts & CHECK_SHA256SUM ? sha256_sum : "xxx",
                              (opts & CHECK_ATTRS) ? (unsigned long)win_attrs : 0UL,
                              acl_digest,
-                             file_name);
+                             fim_msg_name(file_name));
                 } else if (opts & CHECK_ATTRS) {
                     snprintf(alert_msg, OS_MAXSTR, "%ld:%d:%s:%d:%s:%s:%s:%lu %s",
                              opts & CHECK_SIZE ? (long)statbuf.st_size : 0,
@@ -491,7 +507,7 @@ stat_failed:
                              opts & CHECK_SHA1SUM ? sf_sum : "xxx",
                              opts & CHECK_SHA256SUM ? sha256_sum : "xxx",
                              (unsigned long)win_attrs,
-                             file_name);
+                             fim_msg_name(file_name));
                 } else {
                     snprintf(alert_msg, OS_MAXSTR, "%ld:%d:%s:%d:%s:%s:%s %s",
                              opts & CHECK_SIZE ? (long)statbuf.st_size : 0,
@@ -501,7 +517,7 @@ stat_failed:
                              opts & CHECK_MD5SUM ? mf_sum : "xxx",
                              opts & CHECK_SHA1SUM ? sf_sum : "xxx",
                              opts & CHECK_SHA256SUM ? sha256_sum : "xxx",
-                             file_name);
+                             fim_msg_name(file_name));
                 }
                 free(st_uid);
                 free(acl_snap);
@@ -532,7 +548,7 @@ stat_failed:
                      opts & CHECK_MD5SUM ? mf_sum : "xxx",
                      opts & CHECK_SHA1SUM ? sf_sum : "xxx",
                      opts & CHECK_SHA256SUM ? sha256_sum : "xxx",
-                     file_name);
+                     fim_msg_name(file_name));
 #endif
             if (send_syscheck_msg(alert_msg) == 0) {
                 char *to_store = hash_full ? hash_full : strdup(hash_entry);
@@ -618,62 +634,65 @@ stat_failed:
                 int sum_off = fim_sum_data_offset(buf);
 
                 if (!fim_sum_equal(c_sum, buf + sum_off)) {
-                    int real_change = fim_sum_has_real_change(buf + sum_off, c_sum);
+                    /* Send every difference to the manager, including xxx -> real
+                     * after a restart (ANT-2026-0OLUX565); analysisd decides
+                     * whether to alert or update quietly. */
+                    alert_msg[OS_MAXSTR] = '\0';
+                    #ifdef WIN32
+                    {
+                        char *sum_only = NULL;
+                        char *acl_txt = NULL;
+                        size_t slen = fim_sum_data_len(c_sum);
 
-                    if (real_change) {
-                        /* Real integrity change: notify the manager first. */
-                        alert_msg[OS_MAXSTR] = '\0';
-                        #ifdef WIN32
-                        {
-                            char *sum_only = NULL;
-                            char *acl_txt = NULL;
-                            size_t slen = fim_sum_data_len(c_sum);
-
-                            os_calloc(OS_MAXSTR + 1, sizeof(char), sum_only);
-                            os_calloc(OS_MAXSTR + 1, sizeof(char), acl_txt);
-                            if (slen > (size_t)OS_MAXSTR) {
-                                slen = (size_t)OS_MAXSTR;
-                            }
-                            memcpy(sum_only, c_sum, slen);
-                            sum_only[slen] = '\0';
-
-                            /* fim_win_acl_change_text() already no-ops unless the
-                             * new sum carries an ACL digest/snapshot that changed,
-                             * so do not gate on sum_off (legacy 7/8-flag cache). */
-                            if (fim_win_acl_change_text(buf + sum_off, c_sum,
-                                                        acl_txt, (size_t)OS_MAXSTR + 1) > 0) {
-                                snprintf(alert_msg, OS_MAXSTR, "%s %s\n%s",
-                                         sum_only, file_name, acl_txt);
-                            } else {
-                                snprintf(alert_msg, OS_MAXSTR, "%s %s", sum_only, file_name);
-                            }
-                            free(sum_only);
-                            free(acl_txt);
+                        os_calloc(OS_MAXSTR + 1, sizeof(char), sum_only);
+                        os_calloc(OS_MAXSTR + 1, sizeof(char), acl_txt);
+                        if (slen > (size_t)OS_MAXSTR) {
+                            slen = (size_t)OS_MAXSTR;
                         }
-                        #else
+                        memcpy(sum_only, c_sum, slen);
+                        sum_only[slen] = '\0';
+
+                        /* fim_win_acl_change_text() already no-ops unless the
+                         * new sum carries an ACL digest/snapshot that changed,
+                         * so do not gate on sum_off (legacy 7/8-flag cache). */
+                        if (fim_win_acl_change_text(buf + sum_off, c_sum,
+                                                    acl_txt, (size_t)OS_MAXSTR + 1) > 0) {
+                            snprintf(alert_msg, OS_MAXSTR, "%s %s\n%s",
+                                     sum_only, fim_msg_name(file_name), acl_txt);
+                        } else {
+                            snprintf(alert_msg, OS_MAXSTR, "%s %s",
+                                     sum_only, fim_msg_name(file_name));
+                        }
+                        free(sum_only);
+                        free(acl_txt);
+                    }
+                    #else
+                    {
                         char *fullalert = NULL;
                         if (buf[5] == 's' || buf[5] == 'n') {
                             fullalert = seechanges_addfile(file_name);
                             if (fullalert) {
-                                snprintf(alert_msg, OS_MAXSTR, "%s %s\n%s", c_sum, file_name, fullalert);
+                                snprintf(alert_msg, OS_MAXSTR, "%s %s\n%s",
+                                         c_sum, fim_msg_name(file_name), fullalert);
                                 free(fullalert);
                                 fullalert = NULL;
                             } else {
-                                snprintf(alert_msg, OS_MAXSTR, "%s %s", c_sum, file_name);
+                                snprintf(alert_msg, OS_MAXSTR, "%s %s",
+                                         c_sum, fim_msg_name(file_name));
                             }
                         } else {
-                            snprintf(alert_msg, OS_MAXSTR, "%s %s", c_sum, file_name);
-                        }
-                        #endif
-                        if (send_syscheck_msg(alert_msg) != 0) {
-                            merror("%s: WARN: Failed to send syscheck update for '%s'. "
-                                  "Change will be retried on the next scan.", ARGV0, file_name);
-                            return (0);
+                            snprintf(alert_msg, OS_MAXSTR, "%s %s",
+                                     c_sum, fim_msg_name(file_name));
                         }
                     }
+                    #endif
+                    if (send_syscheck_msg(alert_msg) != 0) {
+                        merror("%s: WARN: Failed to send syscheck update for '%s'. "
+                              "Change will be retried on the next scan.", ARGV0, file_name);
+                        return (0);
+                    }
 
-                    /* Heal/refresh local cache after a successful send, or for
-                     * placeholder-only transitions that need no manager alert. */
+                    /* Refresh local cache only after successful send. */
                     {
                         char *updated;
                         char *old_data = buf;

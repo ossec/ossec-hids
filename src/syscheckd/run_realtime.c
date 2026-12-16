@@ -56,10 +56,10 @@ int realtime_checksumfile(const char *file_name)
     if (buf != NULL && lstat(file_name, &statbuf) == 0 && S_ISDIR(statbuf.st_mode))
 #endif
     {
-        char alert_msg[PATH_MAX + 4];
+        char alert_msg[OS_MAXSTR + 1];
 
-        alert_msg[PATH_MAX + 3] = '\0';
-        snprintf(alert_msg, PATH_MAX + 4, "-1 %s", file_name);
+        alert_msg[OS_MAXSTR] = '\0';
+        snprintf(alert_msg, OS_MAXSTR, "-1 %s", fim_msg_name(file_name));
         /* Keep the cache entry if delivery fails so the next event for
          * this name can still report the deletion. */
         if (send_syscheck_msg(alert_msg) == 0) {
@@ -98,67 +98,72 @@ int realtime_checksumfile(const char *file_name)
 
             if (!fim_sum_equal(c_sum, buf + sum_off)) {
                 char alert_msg[OS_MAXSTR + 1];
-                int real_change = fim_sum_has_real_change(buf + sum_off, c_sum);
 
-                if (real_change) {
-                    alert_msg[OS_MAXSTR] = '\0';
+                /* Send every difference to the manager, including xxx -> real
+                 * after a restart (ANT-2026-0OLUX565); analysisd decides
+                 * whether to alert or update quietly. */
+                alert_msg[OS_MAXSTR] = '\0';
 
-                    #ifdef WIN32
-                    {
-                        char *sum_only = NULL;
-                        char *acl_txt = NULL;
-                        size_t slen = fim_sum_data_len(c_sum);
+                #ifdef WIN32
+                {
+                    char *sum_only = NULL;
+                    char *acl_txt = NULL;
+                    size_t slen = fim_sum_data_len(c_sum);
 
-                        os_calloc(OS_MAXSTR + 1, sizeof(char), sum_only);
-                        os_calloc(OS_MAXSTR + 1, sizeof(char), acl_txt);
-                        if (slen > (size_t)OS_MAXSTR) {
-                            slen = (size_t)OS_MAXSTR;
-                        }
-                        memcpy(sum_only, c_sum, slen);
-                        sum_only[slen] = '\0';
-
-                        /* fim_win_acl_change_text() already no-ops unless the
-                         * new sum carries an ACL digest/snapshot that changed,
-                         * so do not gate on sum_off (legacy 7/8-flag cache). */
-                        if (fim_win_acl_change_text(buf + sum_off, c_sum,
-                                                    acl_txt, (size_t)OS_MAXSTR + 1) > 0) {
-                            snprintf(alert_msg, OS_MAXSTR, "%s %s\n%s",
-                                     sum_only, file_name, acl_txt);
-                        } else {
-                            snprintf(alert_msg, OS_MAXSTR, "%s %s", sum_only, file_name);
-                        }
-                        free(sum_only);
-                        free(acl_txt);
+                    os_calloc(OS_MAXSTR + 1, sizeof(char), sum_only);
+                    os_calloc(OS_MAXSTR + 1, sizeof(char), acl_txt);
+                    if (slen > (size_t)OS_MAXSTR) {
+                        slen = (size_t)OS_MAXSTR;
                     }
-                    #else
+                    memcpy(sum_only, c_sum, slen);
+                    sum_only[slen] = '\0';
+
+                    /* fim_win_acl_change_text() already no-ops unless the
+                     * new sum carries an ACL digest/snapshot that changed,
+                     * so do not gate on sum_off (legacy 7/8-flag cache). */
+                    if (fim_win_acl_change_text(buf + sum_off, c_sum,
+                                                acl_txt, (size_t)OS_MAXSTR + 1) > 0) {
+                        snprintf(alert_msg, OS_MAXSTR, "%s %s\n%s",
+                                 sum_only, fim_msg_name(file_name), acl_txt);
+                    } else {
+                        snprintf(alert_msg, OS_MAXSTR, "%s %s",
+                                 sum_only, fim_msg_name(file_name));
+                    }
+                    free(sum_only);
+                    free(acl_txt);
+                }
+                #else
+                {
                     char *fullalert = NULL;
 
                     if (buf[5] == 's' || buf[5] == 'n') {
                         fullalert = seechanges_addfile(file_name);
                         if (fullalert) {
-                            snprintf(alert_msg, OS_MAXSTR, "%s %s\n%s", c_sum, file_name, fullalert);
+                            snprintf(alert_msg, OS_MAXSTR, "%s %s\n%s",
+                                     c_sum, fim_msg_name(file_name), fullalert);
                             free(fullalert);
                             fullalert = NULL;
                         } else {
-                            snprintf(alert_msg, OS_MAXSTR, "%s %s", c_sum, file_name);
+                            snprintf(alert_msg, OS_MAXSTR, "%s %s",
+                                     c_sum, fim_msg_name(file_name));
                         }
                     } else {
-                        snprintf(alert_msg, OS_MAXSTR, "%s %s", c_sum, file_name);
-                    }
-                    #endif
-                    if (send_syscheck_msg(alert_msg) != 0) {
-                        merror("%s: WARN: Failed to send syscheck update for '%s'. "
-                              "Change will be retried on the next event/scan.", ARGV0, file_name);
-                        /* Do not keep this on the realtime retry list. A down
-                         * queue would pin every changed path and the daemon
-                         * would never idle. The cache is unchanged, so the
-                         * next scan or notification sends it. */
-                        return (0);
+                        snprintf(alert_msg, OS_MAXSTR, "%s %s",
+                                 c_sum, fim_msg_name(file_name));
                     }
                 }
+                #endif
+                if (send_syscheck_msg(alert_msg) != 0) {
+                    merror("%s: WARN: Failed to send syscheck update for '%s'. "
+                          "Change will be retried on the next event/scan.", ARGV0, file_name);
+                    /* Do not keep this on the realtime retry list. A down
+                     * queue would pin every changed path and the daemon
+                     * would never idle. The cache is unchanged, so the
+                     * next scan or notification sends it. */
+                    return (0);
+                }
 
-                /* Heal/refresh local cache after a successful send, or for
-                 * placeholder-only transitions that need no manager alert. */
+                /* Refresh local cache only after a successful send. */
                 {
                     char *updated;
                     char *old_data = buf;
@@ -214,7 +219,7 @@ int realtime_checksumfile(const char *file_name)
                 if (read_rc == 1) {
                     return (-2);
                 }
-                return (real_change ? 1 : 0);
+                return (1);
             }
         }
         return (read_rc == 1 ? -2 : 0);
@@ -775,11 +780,11 @@ void realtime_pending_process(void)
             }
 
             {
-                char alert_msg[PATH_MAX + 4];
+                char alert_msg[OS_MAXSTR + 1];
                 void *oldsum;
 
-                alert_msg[PATH_MAX + 3] = '\0';
-                snprintf(alert_msg, PATH_MAX + 4, "-1 %s", entry->path);
+                alert_msg[OS_MAXSTR] = '\0';
+                snprintf(alert_msg, OS_MAXSTR, "-1 %s", fim_msg_name(entry->path));
                 /* Keep the cache entry if delivery fails so a later overflow
                  * or scan can still report the deletion. */
                 if (send_syscheck_msg(alert_msg) != 0) {

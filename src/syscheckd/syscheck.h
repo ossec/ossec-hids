@@ -49,6 +49,9 @@ int OS_SyscheckJoinEntryPath(char *f_name, size_t f_name_sz,
                              const char *dir_name, size_t dir_size,
                              const char *entry_name);
 
+/* Escape C0 control bytes and DEL as \xHH for outgoing syscheck messages. */
+const char *fim_msg_name(const char *path);
+
 /* Scan directory */
 int read_dir(const char *dir_name, int opts, OSMatch *restriction);
 

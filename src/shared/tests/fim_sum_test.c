@@ -103,6 +103,30 @@ int main(void)
         expect_int("no room untouched",
                    fim_sum_keep_hashes(real, placeholders,
                                        buf, 19) == placeholders, 1);
+
+        /* ANT-2026-QNP4ZHR3: "none" is not a placeholder. */
+        {
+            char h[16];
+            const char *none_sum = "0:0:0:0:none:none:none";
+
+            snprintf(h, sizeof(h), "xxx");
+            fim_hash_set_none(h, sizeof(h));
+            expect_int("fim_hash_set_none converts xxx", strcmp(h, FIM_HASH_NONE), 0);
+
+            snprintf(h, sizeof(h), "abc123");
+            fim_hash_set_none(h, sizeof(h));
+            expect_int("fim_hash_set_none preserves real hash", strcmp(h, "abc123"), 0);
+
+            expect_int("none is not placeholder", fim_hash_is_placeholder(FIM_HASH_NONE), 0);
+            expect_int("real -> none is real change",
+                       fim_sum_has_real_change(real, none_sum), 1);
+            expect_int("none -> real is real change",
+                       fim_sum_has_real_change(none_sum, real), 1);
+            expect_int("xxx -> none is quiet",
+                       fim_sum_has_real_change(placeholders, none_sum), 0);
+            expect_int("keep_hashes does not overwrite none",
+                       fim_sum_keep_hashes(real, none_sum, buf, sizeof(buf)) == none_sum, 1);
+        }
     }
 
     {

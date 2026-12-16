@@ -15,6 +15,13 @@
 /* "xxx" is the syscheck placeholder for a hash that was not computed. */
 int fim_hash_is_placeholder(const char *hash);
 
+/* "none" marks an enabled hash whose target has nothing to hash (e.g. a
+ * dangling/non-regular symlink target or a file over file_max_size). Unlike
+ * "xxx", "none" is not a placeholder, so real <-> none is reported as a
+ * change (ANT-2026-QNP4ZHR3). */
+#define FIM_HASH_NONE "none"
+void fim_hash_set_none(char *sum, size_t size);
+
 /* Offset from the start of a local syscheck.fp hash entry to the sum data
  * (size:perm:uid:gid:md5:sha1[:sha256][:attrs][:acl]).
  * Legacy: 6 flag chars. Current: 7 (sha256). Attrs: 8. ACL: 9. */
