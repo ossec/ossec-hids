@@ -836,7 +836,14 @@ int syscheck_maint_read_path(const char *path, syscheck_maint_info *info)
         if (strncmp(line, "enabled_at=", 11) == 0) {
             info->enabled_at = (time_t)strtoul(line + 11, NULL, 10);
         } else if (strncmp(line, "pending_end=", 12) == 0) {
-            info->pending_end = atoi(line + 12) ? 1 : 0;
+            int v = atoi(line + 12);
+            if (v <= 0) {
+                info->pending_end = SYSCHECK_MAINT_PENDING_NONE;
+            } else if (v >= SYSCHECK_MAINT_PENDING_ACTIVE) {
+                info->pending_end = SYSCHECK_MAINT_PENDING_ACTIVE;
+            } else {
+                info->pending_end = SYSCHECK_MAINT_PENDING_WAIT;
+            }
         } else if (strncmp(line, "silent_updates=", 15) == 0) {
             info->silent_updates = strtoul(line + 15, NULL, 10);
         }
@@ -849,6 +856,15 @@ int syscheck_maint_read_path(const char *path, syscheck_maint_info *info)
 int syscheck_maint_write_path(const char *path, const syscheck_maint_info *info)
 {
     FILE *fp;
+    int pend = info->pending_end;
+
+    if (pend <= 0) {
+        pend = SYSCHECK_MAINT_PENDING_NONE;
+    } else if (pend >= SYSCHECK_MAINT_PENDING_ACTIVE) {
+        pend = SYSCHECK_MAINT_PENDING_ACTIVE;
+    } else {
+        pend = SYSCHECK_MAINT_PENDING_WAIT;
+    }
 
     fp = fopen(path, "w");
     if (!fp) {
@@ -859,7 +875,7 @@ int syscheck_maint_write_path(const char *path, const syscheck_maint_info *info)
 
     fprintf(fp, "#!maint\n");
     fprintf(fp, "enabled_at=%ld\n", (long)info->enabled_at);
-    fprintf(fp, "pending_end=%d\n", info->pending_end ? 1 : 0);
+    fprintf(fp, "pending_end=%d\n", pend);
     fprintf(fp, "silent_updates=%lu\n", info->silent_updates);
     fclose(fp);
     return (1);
@@ -943,7 +959,32 @@ int syscheck_maint_set_pending_end(const char *sk_name, const char *sk_ip,
     if (!syscheck_maint_read_path(path, &info)) {
         return (0);
     }
-    info.pending_end = pending ? 1 : 0;
+    if (pending <= 0) {
+        info.pending_end = SYSCHECK_MAINT_PENDING_NONE;
+    } else if (pending >= SYSCHECK_MAINT_PENDING_ACTIVE) {
+        info.pending_end = SYSCHECK_MAINT_PENDING_ACTIVE;
+    } else {
+        info.pending_end = SYSCHECK_MAINT_PENDING_WAIT;
+    }
+    return syscheck_maint_write_path(path, &info);
+}
+
+int syscheck_maint_set_pending_end_location(const char *location, int pending)
+{
+    char path[OS_FLSIZE + 1];
+    syscheck_maint_info info;
+
+    syscheck_maint_path_from_location(location, path, sizeof(path));
+    if (!syscheck_maint_read_path(path, &info)) {
+        return (0);
+    }
+    if (pending <= 0) {
+        info.pending_end = SYSCHECK_MAINT_PENDING_NONE;
+    } else if (pending >= SYSCHECK_MAINT_PENDING_ACTIVE) {
+        info.pending_end = SYSCHECK_MAINT_PENDING_ACTIVE;
+    } else {
+        info.pending_end = SYSCHECK_MAINT_PENDING_WAIT;
+    }
     return syscheck_maint_write_path(path, &info);
 }
 

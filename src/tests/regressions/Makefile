@@ -181,7 +181,8 @@ REGRESSION_BINS = \
 	issue_uhnk_indent_split \
 	issue_c0rc0vnh_budget_rewind \
 	issue_qc8gksjf_modsec_skip \
-	issue_logcollector_rotation
+	issue_logcollector_rotation \
+	issue_2508_fim_maint_race
 
 .PHONY: all check clean
 
@@ -1027,6 +1028,29 @@ issue_rbaky685_syscheck_slot_exhaustion: \
 		tests/regressions/issue_rbaky685_syscheck_slot_exhaustion.c \
 		analysisd/decoders/syscheck-rbaky.o \
 		analysisd/decoders/rootcheck-rbaky.o \
+		shared/fim_sum_op.o \
+		-Wl,--start-group shared.a os_regex.a os_net.a os_xml.a os_zlib.a \
+		libcJSON.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lz -lssl -lcrypto
+
+# GitHub #2508: FIM maintenance mode must not clear on an in-flight pre-end scan.
+issue_2508_fim_maint_race: \
+		tests/regressions/issue_2508_fim_maint_race.c \
+		analysisd/decoders/syscheck.c shared/read-agents.c shared.a
+	$(CC) $(CFLAGS) \
+		-DSYSCHECK_DIR=\"queue/syscheck\" \
+		-I./analysisd -c analysisd/decoders/syscheck.c \
+		-o analysisd/decoders/syscheck-2508.o
+	$(CC) $(CFLAGS) \
+		-DSYSCHECK_DIR=\"queue/syscheck\" \
+		-c shared/read-agents.c \
+		-o shared/read-agents-2508.o
+	$(CC) $(CFLAGS) \
+		-DSYSCHECK_DIR=\"queue/syscheck\" \
+		-I./analysisd -o $@ \
+		tests/regressions/issue_2508_fim_maint_race.c \
+		analysisd/decoders/syscheck-2508.o \
+		shared/read-agents-2508.o \
 		shared/fim_sum_op.o \
 		-Wl,--start-group shared.a os_regex.a os_net.a os_xml.a os_zlib.a \
 		libcJSON.a -Wl,--end-group \
@@ -1916,4 +1940,5 @@ clean:
 		syscheckd/create_db-wfu.o syscheckd/run_realtime-wfu.o \
 		syscheckd/fim_dir-wfu.o syscheckd/fim_hash-wfu.o \
 		syscheckd/fim_reconcile-wfu.o syscheckd/run_check-wfu.o \
-		syscheckd/syscheck_path-wfu.o shared/win_path-wfu.o
+		syscheckd/syscheck_path-wfu.o shared/win_path-wfu.o \
+		analysisd/decoders/syscheck-2508.o shared/read-agents-2508.o

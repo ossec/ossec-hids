@@ -84,16 +84,24 @@ int main(void)
     expect_int("pending_end off", empty.pending_end, 0);
     expect_true("silent_updates", empty.silent_updates == 3UL);
 
-    /* pending_end flip mirrors DecodeSyscheck HC_SK_DB_COMPLETED clear path */
-    empty.pending_end = 1;
-    expect_int("write pending_end", syscheck_maint_write_path(tmp, &empty), 1);
+    /* pending_end state machine (#2508): NONE (0) -> WAIT (1) -> ACTIVE (2) */
+    empty.pending_end = SYSCHECK_MAINT_PENDING_WAIT;
+    expect_int("write pending_end WAIT", syscheck_maint_write_path(tmp, &empty), 1);
     memset(&info, 0, sizeof(info));
-    expect_int("read pending_end", syscheck_maint_read_path(tmp, &info), 1);
-    expect_int("pending_end on", info.pending_end, 1);
-
-    expect_str("list tag pending", syscheck_maint_list_tag(&info),
+    expect_int("read pending_end WAIT", syscheck_maint_read_path(tmp, &info), 1);
+    expect_int("pending_end WAIT", info.pending_end, SYSCHECK_MAINT_PENDING_WAIT);
+    expect_str("list tag pending WAIT", syscheck_maint_list_tag(&info),
                "Maint(pending-end)");
-    info.pending_end = 0;
+
+    info.pending_end = SYSCHECK_MAINT_PENDING_ACTIVE;
+    expect_int("write pending_end ACTIVE", syscheck_maint_write_path(tmp, &info), 1);
+    memset(&empty, 0, sizeof(empty));
+    expect_int("read pending_end ACTIVE", syscheck_maint_read_path(tmp, &empty), 1);
+    expect_int("pending_end ACTIVE", empty.pending_end, SYSCHECK_MAINT_PENDING_ACTIVE);
+    expect_str("list tag pending ACTIVE", syscheck_maint_list_tag(&empty),
+               "Maint(pending-end)");
+
+    info.pending_end = SYSCHECK_MAINT_PENDING_NONE;
     expect_str("list tag on", syscheck_maint_list_tag(&info), "Maint");
     info.enabled = 0;
     expect_str("list tag off", syscheck_maint_list_tag(&info), "");
