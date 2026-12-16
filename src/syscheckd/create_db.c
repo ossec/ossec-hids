@@ -7,6 +7,10 @@
  * Foundation
  */
 
+#ifdef __linux__
+#define _GNU_SOURCE
+#endif
+
 #include "shared.h"
 #include "syscheck.h"
 #include "fim_sum_op.h"
@@ -32,6 +36,14 @@ static int read_dir_incomplete = 0;
 /* Levels below the directory the current walk started at */
 static int read_dir_depth = 0;
 static int read_dir_depth_warned = 0;
+
+#ifndef WIN32
+/* Directories the current walk has read, keyed by "device:inode". Created by
+ * the top-level read_dir() call and freed on return so renamed directories
+ * cannot be re-entered exponentially (ANT-2026-01ZBFGGU). */
+#define FIM_DIR_SEEN_ROWS 65536
+static OSHash *read_dir_seen = NULL;
+#endif
 
 static int read_file_at(DIR *parent, const char *entry_name,
                         const char *file_name, int opts, OSMatch *restriction);
@@ -1018,6 +1030,21 @@ int read_dir(const char *dir_name, int opts, OSMatch *restriction)
         return (-1);
     }
 
+    /* A walk starts here. Nested directories go straight to read_dir_on(). */
+    if (read_dir_seen == NULL) {
+        int rc;
+
+        read_dir_seen = OSHash_Create();
+        if (read_dir_seen != NULL) {
+            OSHash_setSize(read_dir_seen, FIM_DIR_SEEN_ROWS);
+        }
+        rc = read_dir_on(dp, dir_name, opts, restriction);
+        if (read_dir_seen != NULL) {
+            read_dir_seen = (OSHash *)OSHash_Free(read_dir_seen);
+        }
+        return (rc);
+    }
+
     return (read_dir_on(dp, dir_name, opts, restriction));
 }
 
@@ -1059,16 +1086,48 @@ static int read_dir_on(DIR *dp, const char *dir_name, int opts,
         }
     }
 
-    /* Check for real time flag */
+    /* Check for real time flag (watch the open directory fd, ANT-2026-37849G6U) */
     if (opts & CHECK_REALTIME) {
 #if defined(INOTIFY_ENABLED)
-        realtime_adddir(dir_name, opts);
+        realtime_adddir_fd(dirfd(dp), dir_name, opts);
 #else
         merror("%s: WARN: realtime monitoring request on unsupported system for '%s'",
                 ARGV0,
                 dir_name
         );
 #endif
+    }
+
+    /* Read each directory at most once per walk so a local user cannot stall
+     * syscheckd by renaming a scanned directory ahead of readdir()
+     * (ANT-2026-01ZBFGGU). Runs after realtime_adddir_fd() so the watch
+     * still tracks the new name. On Linux 5.8+, include STATX_MNT_ID so
+     * distinct bind mounts of the same directory are still scanned. */
+    if (read_dir_seen != NULL) {
+        struct stat dir_sb;
+        unsigned long long mnt_id = 0;
+        char dir_id[96];
+
+        if (fstat(dirfd(dp), &dir_sb) == 0) {
+#if defined(__linux__) && defined(STATX_MNT_ID) && defined(AT_EMPTY_PATH)
+            struct statx dir_stx;
+
+            if (statx(dirfd(dp), "", AT_EMPTY_PATH, STATX_MNT_ID, &dir_stx) == 0 &&
+                    (dir_stx.stx_mask & STATX_MNT_ID)) {
+                mnt_id = (unsigned long long)dir_stx.stx_mnt_id;
+            }
+#endif
+            snprintf(dir_id, sizeof(dir_id), "%llu:%llu:%llu",
+                     (unsigned long long)dir_sb.st_dev,
+                     (unsigned long long)dir_sb.st_ino,
+                     mnt_id);
+            if (OSHash_Add(read_dir_seen, dir_id, NULL) == 1) {
+                debug1("%s: DEBUG: Directory '%s' was already read by this "
+                       "scan. Not reading it again.", ARGV0, dir_name);
+                closedir(dp);
+                return (0);
+            }
+        }
     }
 
     errno = 0;

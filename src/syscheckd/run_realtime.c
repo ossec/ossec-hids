@@ -84,13 +84,13 @@ int realtime_checksumfile(const char *file_name)
         c_sum[OS_MAXSTR] = '\0';
 
         /* -1: missing (alert deferred when the realtime queue asked).
-         * -2: read failed; caller retries. */
-        {
-            int read_rc = c_read_file(file_name, buf, c_sum);
+         * -2: read failed with no metadata change; caller retries.
+         *  1: metadata changed while checksum read failed; report metadata
+         *     and return -2 so caller keeps retrying for the hash. */
+        int read_rc = c_read_file(file_name, buf, c_sum);
 
-            if (read_rc < 0) {
-                return (read_rc);
-            }
+        if (read_rc < 0) {
+            return (read_rc);
         }
 
         {
@@ -211,10 +211,13 @@ int realtime_checksumfile(const char *file_name)
                     }
                 }
 
+                if (read_rc == 1) {
+                    return (-2);
+                }
                 return (real_change ? 1 : 0);
             }
         }
-        return (0);
+        return (read_rc == 1 ? -2 : 0);
     } else {
         /* New file */
         char *c;
@@ -855,21 +858,41 @@ int realtime_start()
     return (1);
 }
 
-/* The name stored for a watch still leads to the directory just watched
- * under dir (same inode, including through a symlink). */
-static int rt_watch_name_valid(const char *odir, const char *dir)
+/* Verify whether the stored name odir still resolves to the directory behind
+ * watch descriptor wd, without re-stat'ing the incoming path (ANT-2026-37849G6U).
+ */
+static int rt_watch_name_valid(const char *odir, int wd)
 {
-    struct stat ost, nst;
+    int check_wd;
+    unsigned int flags = REALTIME_MONITOR_FLAGS;
 
-    if (stat(odir, &ost) < 0 || stat(dir, &nst) < 0) {
-        return (0);
+#ifdef IN_DONT_FOLLOW
+    flags &= ~IN_DONT_FOLLOW;
+#endif
+
+    check_wd = inotify_add_watch(syscheck.realtime->fd, odir, flags);
+    if (check_wd == wd) {
+        return (1);
     }
+    if (check_wd >= 0) {
+        char check_wdchar[32 + 1];
 
-    return (ost.st_dev == nst.st_dev && ost.st_ino == nst.st_ino);
+        check_wdchar[32] = '\0';
+        snprintf(check_wdchar, 32, "%d", check_wd);
+        /* Remove only if we just created a stray watch not already in dirtb. */
+        if (OSHash_Get(syscheck.realtime->dirtb, check_wdchar) == NULL) {
+            inotify_rm_watch(syscheck.realtime->fd, check_wd);
+        }
+    }
+    return (0);
 }
 
-/* Add a directory to real time checking */
-int realtime_adddir(const char *dir, __attribute__((unused)) int opts)
+/* Add a directory to real time checking, watching dir_fd via /proc/self/fd
+ * on Linux when available so a race on the path name cannot redirect the
+ * watch onto another directory and symlinked configured roots are watched at
+ * their target (ANT-2026-37849G6U).
+ */
+int realtime_adddir_fd(int dir_fd, const char *dir, __attribute__((unused)) int opts)
 {
     if (!syscheck.realtime) {
         realtime_start();
@@ -879,7 +902,7 @@ int realtime_adddir(const char *dir, __attribute__((unused)) int opts)
     if (syscheck.realtime->fd < 0) {
         return (-1);
     } else {
-        int wd = 0;
+        int wd = -1;
 
         if(syscheck.skip_nfs) {
             short is_nfs = IsNFS(dir);
@@ -892,9 +915,33 @@ int realtime_adddir(const char *dir, __attribute__((unused)) int opts)
             }
         }
 
+#ifdef __linux__
+        if (dir_fd >= 0) {
+            char proc_fd[64];
+            unsigned int fd_flags = REALTIME_MONITOR_FLAGS;
+
+#ifdef IN_DONT_FOLLOW
+            /* /proc/self/fd/N is a magic symlink to the already-opened dir. */
+            fd_flags &= ~IN_DONT_FOLLOW;
+#endif
+            snprintf(proc_fd, sizeof(proc_fd), "/proc/self/fd/%d", dir_fd);
+            wd = inotify_add_watch(syscheck.realtime->fd, proc_fd, fd_flags);
+            if (wd < 0 && (errno == ENOENT || errno == ENOTDIR)) {
+                wd = inotify_add_watch(syscheck.realtime->fd,
+                                       dir,
+                                       REALTIME_MONITOR_FLAGS);
+            }
+        } else {
+            wd = inotify_add_watch(syscheck.realtime->fd,
+                                   dir,
+                                   REALTIME_MONITOR_FLAGS);
+        }
+#else
+        (void)dir_fd;
         wd = inotify_add_watch(syscheck.realtime->fd,
                                dir,
                                REALTIME_MONITOR_FLAGS);
+#endif
         if (wd < 0) {
             merror("%s: ERROR: Unable to add directory to real time "
                    "monitoring: '%s'. %d %s", ARGV0, dir, wd, strerror(errno));
@@ -923,9 +970,9 @@ int realtime_adddir(const char *dir, __attribute__((unused)) int opts)
             /* A watch follows the inode, so a renamed directory keeps its
              * descriptor. Store the new name, or every later event in it
              * is built with the old one. A stored name that still leads
-             * to this directory (a link to it) is kept, so a link swapped
-             * in during the walk cannot take over the entry. */
-            else if (strcmp(odir, dir) != 0 && !rt_watch_name_valid(odir, dir)) {
+             * to this directory is kept, so a link swapped in during the
+             * walk cannot take over the entry. */
+            else if (strcmp(odir, dir) != 0 && !rt_watch_name_valid(odir, wd)) {
                 char *ndir;
 
                 ndir = strdup(dir);
@@ -945,6 +992,12 @@ int realtime_adddir(const char *dir, __attribute__((unused)) int opts)
     }
 
     return (1);
+}
+
+/* Add a directory to real time checking */
+int realtime_adddir(const char *dir, int opts)
+{
+    return (realtime_adddir_fd(-1, dir, opts));
 }
 
 /* The kernel dropped events, and the IN_IGNORED of a removed directory may
@@ -982,17 +1035,17 @@ static void realtime_purge_dirtb(void)
             }
 
             /* Deleted, or renamed away: the old watch, if it is still
-             * alive, follows the inode and not this path. */
+             * alive, follows the inode and not this path. Do not store
+             * whatever the old name now resolves to; the post-overflow
+             * rescan will re-watch real directories via read_dir_on(). */
             inotify_rm_watch(syscheck.realtime->fd, oldwd);
             snprintf(wdchar, 32, "%d", oldwd);
             dir = (char *)OSHash_Delete(dirtb, wdchar);
 
-            /* A new directory has the name now: keep watching it */
             if (wd >= 0) {
                 snprintf(wdchar, 32, "%d", wd);
-                if (dir && !OSHash_Get(dirtb, wdchar)) {
-                    OSHash_Add(dirtb, wdchar, dir);
-                    continue;
+                if (OSHash_Get(dirtb, wdchar) == NULL) {
+                    inotify_rm_watch(syscheck.realtime->fd, wd);
                 }
             }
             free(dir);

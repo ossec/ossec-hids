@@ -128,7 +128,11 @@ int c_hash_entry_follow(DIR *parent, const char *name, const char *file_name,
     }
 
     fd = fim_open_entry_follow(parent, name, file_name);
-    if (fd < 0 || fstat(fd, &opened) < 0 || !S_ISREG(opened.st_mode)) {
+    if (fd < 0 || fstat(fd, &opened) < 0 || !S_ISREG(opened.st_mode)
+#ifndef WIN32
+            || os_pseudofs_fd(fd)
+#endif
+            ) {
         if (fd >= 0) {
             close(fd);
         }

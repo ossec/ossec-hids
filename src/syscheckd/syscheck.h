@@ -73,6 +73,7 @@ int realtime_start(void);
  * attribute notify mask; ignored on other platforms).
  */
 int realtime_adddir(const char *dir, int opts) __attribute__((nonnull(1)));
+int realtime_adddir_fd(int dir_fd, const char *dir, int opts) __attribute__((nonnull(2)));
 
 /* Process real time queue */
 int realtime_process(void);
@@ -115,9 +116,10 @@ char *seechanges_addfile(const char *filename) __attribute__((nonnull));
 void seechanges_delfile(const char *filename) __attribute__((nonnull));
 
 /* Get checksum changes.
- * Returns 0 on success, -1 if missing (delete alerted, unless the
- * realtime queue deferred it), -2 if metadata or checksum read failed
- * (caller should skip without alerting).
+ * Returns 0 on success, 1 if metadata changed while checksum read failed
+ * (newsum carries the last known hashes), -1 if missing (delete alerted,
+ * unless the realtime queue deferred it), -2 if metadata or checksum read
+ * failed with no metadata change (caller should skip/retry).
  */
 int c_read_file(const char *file_name, const char *oldsum, char *newsum) __attribute__((nonnull));
 
