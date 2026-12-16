@@ -107,11 +107,11 @@ void syscheck_reconcile_missing(const char *dir)
     }
 
     for (i = 0; i < ngone; i++) {
-        char alert_msg[PATH_MAX + 4];
+        char alert_msg[OS_MAXSTR + 1];
         void *oldsum;
 
-        alert_msg[PATH_MAX + 3] = '\0';
-        snprintf(alert_msg, PATH_MAX + 4, "-1 %s", gone[i]);
+        alert_msg[OS_MAXSTR] = '\0';
+        snprintf(alert_msg, OS_MAXSTR, "-1 %s", fim_msg_name(gone[i]));
         /* Keep the cache entry if delivery fails so a later scan can
          * still report the deletion. */
         if (send_syscheck_msg(alert_msg) != 0) {

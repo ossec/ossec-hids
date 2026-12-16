@@ -47,6 +47,16 @@ int fim_hash_is_placeholder(const char *hash)
     return (0);
 }
 
+void fim_hash_set_none(char *sum, size_t size)
+{
+    if (!sum || size < sizeof(FIM_HASH_NONE)) {
+        return;
+    }
+    if (strcmp(sum, "xxx") == 0) {
+        memcpy(sum, FIM_HASH_NONE, sizeof(FIM_HASH_NONE));
+    }
+}
+
 int fim_sum_data_offset(const char *hash_entry)
 {
     size_t len;

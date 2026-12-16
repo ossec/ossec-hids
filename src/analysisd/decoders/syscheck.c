@@ -1657,7 +1657,7 @@ int DecodeSyscheck(Eventinfo *lf)
 #ifdef SQLITE_ENABLED
     if (Config.md5_allowlist)  {
         extern sqlite3 *conn;
-        if ((p = extract_token(c_sum, ":", 4))) {
+        if ((p = extract_token(c_sum, ":", 4)) && strcmp(p, FIM_HASH_NONE) != 0) {
             if (!validate_md5(p)) { /* Never trust input from other origin */
                 merror("%s: Not a valid MD5 hash: '%s'", ARGV0, p);
                 return(0);

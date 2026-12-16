@@ -739,7 +739,13 @@ void seechanges_delfile(const char *filename)
     int next;
     size_t removed;
 
-    rel = (filename[0] == '/') ? filename + 1 : filename;
+    /* The store mirrors the path as written. Refuse relative paths or any ".."
+     * component so the walk cannot climb out of queue/diff/local and unlink
+     * files in the live tree (ANT-2026-CLIYE9XN). */
+    if (filename[0] != '/' || w_ref_parent_folder(filename)) {
+        return;
+    }
+    rel = filename + 1;
     if (rel[0] == '\0') {
         return;
     }
@@ -803,6 +809,15 @@ char *seechanges_addfile(const char *filename)
     size_t new_sz = 0;
     struct stat statbuf;
     char *alert = NULL;
+
+    /* Same as seechanges_delfile(): the snapshot path is built from
+     * filename + 1, so a relative path or ".." component could place it
+     * outside queue/diff/local (ANT-2026-CLIYE9XN). */
+    if (filename[0] != '/' || w_ref_parent_folder(filename)) {
+        merror("%s: WARN: '%s' is not an absolute safe path. Not using it for diffs.",
+               ARGV0, filename);
+        return (NULL);
+    }
 
     /* Refuse a leaf symlink (lstat). Parent-component symlinks are still
      * followed by lstat/stat; those are refused when hashing and copying
