@@ -5,6 +5,10 @@
  * follow a symlink below a configured directory (ANT-2026-MBH20U16).
  */
 
+#ifdef __linux__
+#define _GNU_SOURCE
+#endif
+
 #include <errno.h>
 #include <string.h>
 
@@ -13,6 +17,117 @@
 
 #ifndef WIN32
 #include <fcntl.h>
+#ifdef __linux__
+#include <sys/syscall.h>
+#ifdef __NR_openat2
+#include <linux/openat2.h>
+#endif
+#endif
+
+/* Open a regular file relative to dir_fd without ever invoking open() on a
+ * FIFO or device (ANT-2026-KJUYCRS8), and when following a symlink refuse
+ * kernel pseudo-fs targets and /proc/<pid>/root magiclinks (ANT-2026-3NCANKLN).
+ */
+static int openat_regular(int dir_fd, const char *name, int flags,
+                          int follow_leaf)
+{
+    struct stat st;
+    int fd;
+    int saved_errno;
+
+#if defined(__linux__) && defined(O_PATH)
+    {
+        int pinned = -1;
+        int path_flags = O_PATH | O_CLOEXEC;
+        char proc_fd[64];
+
+        if (!follow_leaf) {
+            path_flags |= O_NOFOLLOW;
+        }
+
+#if defined(__NR_openat2) && defined(RESOLVE_NO_MAGICLINKS)
+        if (follow_leaf) {
+            struct open_how how;
+
+            memset(&how, 0, sizeof(how));
+            /* openat2() rejects O_NONBLOCK with O_PATH (EINVAL); only
+             * O_CLOEXEC/O_DIRECTORY/O_NOFOLLOW are valid with O_PATH. */
+            how.flags = (unsigned long long)path_flags;
+            how.resolve = RESOLVE_NO_MAGICLINKS;
+            pinned = (int)syscall(__NR_openat2, dir_fd, name, &how,
+                                  sizeof(how));
+            if (pinned < 0 && errno == ENOSYS) {
+                pinned = openat(dir_fd, name, path_flags | O_NONBLOCK);
+            }
+        } else {
+            pinned = openat(dir_fd, name, path_flags | O_NONBLOCK);
+        }
+#else
+        pinned = openat(dir_fd, name, path_flags | O_NONBLOCK);
+#endif
+        if (pinned < 0) {
+            return (-1);
+        }
+
+        if (fstat(pinned, &st) < 0) {
+            saved_errno = errno;
+            close(pinned);
+            errno = saved_errno;
+            return (-1);
+        }
+        if (!S_ISREG(st.st_mode)) {
+            close(pinned);
+            errno = EINVAL;
+            return (-1);
+        }
+        if (follow_leaf && os_pseudofs_fd(pinned)) {
+            close(pinned);
+            errno = EINVAL;
+            return (-1);
+        }
+
+        snprintf(proc_fd, sizeof(proc_fd), "/proc/self/fd/%d", pinned);
+        fd = open(proc_fd, flags & ~O_NOFOLLOW);
+        saved_errno = errno;
+        close(pinned);
+        if (fd >= 0) {
+            return (fd);
+        }
+        if (saved_errno != ENOENT && saved_errno != ENOTDIR) {
+            errno = saved_errno;
+            return (-1);
+        }
+        /* /proc not mounted: fall through to fstatat() + openat(). */
+    }
+#endif
+
+    if (fstatat(dir_fd, name, &st,
+                follow_leaf ? 0 : AT_SYMLINK_NOFOLLOW) < 0) {
+        return (-1);
+    }
+    if (!S_ISREG(st.st_mode)) {
+        errno = EINVAL;
+        return (-1);
+    }
+
+    fd = openat(dir_fd, name,
+                follow_leaf ? (flags & ~O_NOFOLLOW) : (flags | O_NOFOLLOW));
+    if (fd < 0) {
+        return (-1);
+    }
+    if (fstat(fd, &st) < 0) {
+        saved_errno = errno;
+        close(fd);
+        errno = saved_errno;
+        return (-1);
+    }
+    if (!S_ISREG(st.st_mode) || (follow_leaf && os_pseudofs_fd(fd))) {
+        close(fd);
+        errno = EINVAL;
+        return (-1);
+    }
+    return (fd);
+}
 
 static int open_directory(const char *path)
 {
@@ -177,15 +292,15 @@ static int walk_monitored(const char *path, int follow_leaf,
             return (0);
         }
 
-        fd = openat(dirfd, cursor,
-                    O_RDONLY | O_NONBLOCK | (follow_leaf ? 0 : O_NOFOLLOW)
+        fd = openat_regular(dirfd, cursor,
+                            O_RDONLY | O_NONBLOCK
 #ifdef O_NOCTTY
-                    | O_NOCTTY
+                            | O_NOCTTY
 #endif
 #ifdef O_CLOEXEC
-                    | O_CLOEXEC
+                            | O_CLOEXEC
 #endif
-                    );
+                            , follow_leaf);
         saved_errno = errno;
         close(dirfd);
         if (fd < 0) {
@@ -234,16 +349,16 @@ int fim_lstat_entry(DIR *parent, const char *name, const char *path,
 
 int fim_open_entry(DIR *parent, const char *name, const char *path, int flags)
 {
-    if (parent != NULL && name != NULL) {
 #ifdef O_CLOEXEC
-        flags |= O_CLOEXEC;
+    flags |= O_CLOEXEC;
 #endif
 #ifdef O_NOCTTY
-        flags |= O_NOCTTY;
+    flags |= O_NOCTTY;
 #endif
-        return (openat(dirfd(parent), name, flags | O_NOFOLLOW));
+    if (parent != NULL && name != NULL) {
+        return (openat_regular(dirfd(parent), name, flags, 0));
     }
-    return (open(path, flags));
+    return (openat_regular(AT_FDCWD, path, flags, 0));
 }
 
 int fim_open_entry_follow(DIR *parent, const char *name, const char *path)
@@ -257,9 +372,9 @@ int fim_open_entry_follow(DIR *parent, const char *name, const char *path)
     flags |= O_NOCTTY;
 #endif
     if (parent != NULL && name != NULL) {
-        return (openat(dirfd(parent), name, flags));
+        return (openat_regular(dirfd(parent), name, flags, 1));
     }
-    return (open(path, flags));
+    return (openat_regular(AT_FDCWD, path, flags, 1));
 }
 
 DIR *fim_opendir_entry(DIR *parent, const char *name, const char *path)

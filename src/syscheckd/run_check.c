@@ -725,9 +725,21 @@ int c_read_file(const char *file_name, const char *oldsum, char *newsum)
     {
         if (sha1sum || md5sum || sha256sum) {
             if (c_hash_file(file_name, &statbuf, mf_sum, sf_sum, sha256_sum) < 0) {
+                int saved_errno = errno;
                 c_read_warn("%s: WARN: Unable to read file '%s' for checksum: %s",
-                            ARGV0, file_name, strerror(errno));
+                            ARGV0, file_name, strerror(saved_errno));
                 checksum_failed = 1;
+#ifndef WIN32
+                if (saved_errno == EWOULDBLOCK || saved_errno == EAGAIN) {
+                    char lease_msg[OS_MAXSTR + 1];
+
+                    snprintf(lease_msg, sizeof(lease_msg),
+                             "File '%s' is held under a lease and could not "
+                             "be read for its integrity checksum (ctime=%ld).",
+                             file_name, (long)statbuf.st_ctime);
+                    send_rootcheck_msg(lease_msg);
+                }
+#endif
             }
         }
     }
@@ -748,24 +760,25 @@ int c_read_file(const char *file_name, const char *oldsum, char *newsum)
             if (S_ISREG(statbuf_lnk.st_mode)) {
                 if (sha1sum || md5sum || sha256sum) {
                     if (c_hash_file_follow(file_name, &statbuf_lnk, mf_sum, sf_sum, sha256_sum) < 0) {
+                        int saved_errno = errno;
                         c_read_warn("%s: WARN: Unable to read file '%s' for checksum: %s",
-                                    ARGV0, file_name, strerror(errno));
+                                    ARGV0, file_name, strerror(saved_errno));
                         checksum_failed = 1;
+                        if (saved_errno == EWOULDBLOCK || saved_errno == EAGAIN) {
+                            char lease_msg[OS_MAXSTR + 1];
+
+                            snprintf(lease_msg, sizeof(lease_msg),
+                                     "File '%s' is held under a lease and could not "
+                                     "be read for its integrity checksum (ctime=%ld).",
+                                     file_name, (long)statbuf_lnk.st_ctime);
+                            send_rootcheck_msg(lease_msg);
+                        }
                     }
                 }
             }
         }
     }
 #endif
-
-    if (checksum_failed) {
-#ifdef WIN32
-        if (have_facl) {
-            fim_acl_free(&facl);
-        }
-#endif
-        return (-2);
-    }
 
     newsum[0] = '\0';
     /* Caller is expected to provide a buffer of at least
@@ -888,6 +901,17 @@ int c_read_file(const char *file_name, const char *oldsum, char *newsum)
                                 kept_sum, sizeof(kept_sum)) == kept_sum) {
             snprintf(newsum, OS_MAXSTR, "%s", kept_sum);
         }
+    }
+
+    /* The checksum could not be read and the sum carries the last known
+     * hashes. Report metadata changes (return 1) instead of hiding them;
+     * if nothing else changed, return -2 so callers retry later
+     * (ANT-2026-R2NH6SUZ). */
+    if (checksum_failed) {
+        if (fim_sum_equal(newsum, oldsum + sum_off)) {
+            return (-2);
+        }
+        return (1);
     }
 
     return (0);

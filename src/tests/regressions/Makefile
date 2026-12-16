@@ -182,7 +182,8 @@ REGRESSION_BINS = \
 	issue_c0rc0vnh_budget_rewind \
 	issue_qc8gksjf_modsec_skip \
 	issue_logcollector_rotation \
-	issue_2508_fim_maint_race
+	issue_2508_fim_maint_race \
+	issue_syscheckd_posix_hardening
 
 .PHONY: all check clean
 
@@ -1054,6 +1055,24 @@ issue_2508_fim_maint_race: \
 		shared/fim_sum_op.o \
 		-Wl,--start-group shared.a os_regex.a os_net.a os_xml.a os_zlib.a \
 		libcJSON.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lz -lssl -lcrypto
+
+# POSIX syscheckd hardening (ANT-2026-KJUYCRS8, 3NCANKLN, R2NH6SUZ, 37849G6U, 01ZBFGGU).
+issue_syscheckd_posix_hardening: \
+		tests/regressions/issue_syscheckd_posix_hardening.c \
+		syscheckd/fim_dir.c syscheckd/fim_hash.c syscheckd/create_db.c \
+		syscheckd/run_check.c syscheckd/run_realtime.c \
+		syscheckd/syscheck_path.c syscheckd/fim_reconcile.c \
+		shared/fim_sum_op.c shared.a os_crypto.a
+	$(CC) $(CFLAGS) -DINOTIFY_ENABLED -I./syscheckd -o $@ \
+		-Wl,--wrap=SendMSG \
+		tests/regressions/issue_syscheckd_posix_hardening.c \
+		syscheckd/fim_dir.c syscheckd/fim_hash.c syscheckd/create_db.c \
+		syscheckd/run_check.c syscheckd/run_realtime.c \
+		syscheckd/syscheck_path.c syscheckd/fim_reconcile.c \
+		shared/fim_sum_op.c \
+		-Wl,--start-group os_crypto.a shared.a os_regex.a os_net.a os_xml.a os_zlib.a \
+		-Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lz -lssl -lcrypto
 
 # ANT-2026-SNXGRHGA: execd must not strcmp NULL IP on incomplete AR requests.

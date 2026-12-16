@@ -222,9 +222,9 @@ FILE *fopen_regular_nofollow(const char *path)
     return (NULL);
 }
 
-/* /proc and /sys files are S_ISREG, but read() can wait as long as a local
- * user wants (/proc/kmsg, /proc/<pid>/maps). Linux magic numbers, same style
- * as the table in fs_op.c.
+/* /proc, /sys and related kernel pseudo filesystems report S_ISREG, but
+ * read() can wait as long as a local user wants (/proc/kmsg, /proc/<pid>/maps).
+ * Linux magic numbers, same style as the table in fs_op.c (ANT-2026-3NCANKLN).
  */
 int os_pseudofs_fd(int fd)
 {
@@ -234,8 +234,18 @@ int os_pseudofs_fd(int fd)
     if (fstatfs(fd, &st) < 0) {
         return (0);
     }
-    if (st.f_type == 0x9fa0 || st.f_type == 0x62656572) {
-        return (1);
+    switch ((unsigned long)st.f_type) {
+        case 0x9fa0UL:     /* PROC_SUPER_MAGIC */
+        case 0x62656572UL: /* SYSFS_MAGIC */
+        case 0x64626720UL: /* DEBUGFS_MAGIC */
+        case 0x74726163UL: /* TRACEFS_MAGIC */
+        case 0x73636673UL: /* SECURITYFS_MAGIC */
+        case 0x62656570UL: /* CONFIGFS_MAGIC */
+        case 0x27e0ebUL:   /* CGROUP_SUPER_MAGIC */
+        case 0x63677270UL: /* CGROUP2_SUPER_MAGIC */
+            return (1);
+        default:
+            break;
     }
 #else
     (void)fd;
