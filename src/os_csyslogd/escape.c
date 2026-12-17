@@ -109,11 +109,10 @@ char *cefescape(const char *msg, const bool header)
     return buffer;
 }
 
-/* Escape Splunk key="value" fields: a double quote would end the value
- * early and turn the rest into further pairs, so quotes are removed
- * (as os_strip_char() used to do) and backslashes are doubled so a value
- * cannot escape its own closing quote. CR/LF become spaces so a UDP
- * syslog datagram cannot be split into further key=value lines.
+/* Escape Splunk key="value" fields: encode '"' as \x22 and double '\' so
+ * attacker-controlled values cannot escape their closing quote or collide
+ * with unquoted paths (ANT-2026-RXUWSL9Z, ANT-2026-9BZTQIGS). CR/LF become
+ * spaces so a UDP syslog datagram cannot be split into further key=value lines.
  */
 char *splunkescape(const char *msg)
 {
@@ -137,8 +136,8 @@ char *splunkescape(const char *msg)
         return (char *)msg;
     }
 
-    /* Worst case every character is a backslash */
-    os_calloc(2 * strlen(msg) + 1, sizeof(char), buffer);
+    /* Worst case every character is a double quote (\x22) */
+    os_calloc(4 * strlen(msg) + 1, sizeof(char), buffer);
     ptr = msg;
     buffptr = buffer;
     while (*ptr) {
@@ -149,7 +148,10 @@ char *splunkescape(const char *msg)
         } else if ('\r' == *ptr || '\n' == *ptr) {
             *buffptr = ' ';
             buffptr++;
-        } else if ('"' != *ptr) {
+        } else if ('"' == *ptr) {
+            memcpy(buffptr, "\\x22", 4);
+            buffptr += 4;
+        } else {
             *buffptr = *ptr;
             buffptr++;
         }

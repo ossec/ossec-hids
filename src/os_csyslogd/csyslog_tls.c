@@ -16,7 +16,15 @@
 
 #include <openssl/err.h>
 #include <openssl/x509v3.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
+#include <time.h>
+
+#ifndef CSYSLOG_TLS_HANDSHAKE_SEC
+/* Overall deadline for TLS handshake so a dripping peer cannot stall csyslogd. */
+#define CSYSLOG_TLS_HANDSHAKE_SEC 10
+#endif
 
 #ifndef CSYSLOG_TLS_WRITE_MAX_SPIN
 /* Cap total WANT_* waits (~10s) to match socket send/recv timeouts. */
@@ -100,6 +108,84 @@ SSL_CTX *csyslog_tls_ctx_create(int verify, const char *ca_path)
     return ctx;
 }
 
+static long long csyslog_tls_now_ms(void)
+{
+#ifdef CLOCK_MONOTONIC
+    struct timespec ts;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+        return (long long)ts.tv_sec * 1000LL + (long long)(ts.tv_nsec / 1000000L);
+    }
+#endif
+    return (long long)time(NULL) * 1000LL;
+}
+
+/* Bound the entire TLS handshake to CSYSLOG_TLS_HANDSHAKE_SEC using a
+ * non-blocking poll() loop against a monotonic deadline (ANT-2026-ZADMWJJC).
+ * Restores the original blocking flags before returning. */
+static int csyslog_tls_handshake(SSL *ssl, int fd, const char *hostname)
+{
+    int orig_flags;
+    long long deadline_ms;
+    int ret = -1;
+
+    orig_flags = fcntl(fd, F_GETFL, 0);
+    if (orig_flags < 0 || fcntl(fd, F_SETFL, orig_flags | O_NONBLOCK) < 0) {
+        merror("%s: ERROR: Unable to set O_NONBLOCK for syslog TLS handshake with '%s': %s",
+               ARGV0, hostname ? hostname : "?", strerror(errno));
+        return -1;
+    }
+
+    deadline_ms = csyslog_tls_now_ms() + (long long)CSYSLOG_TLS_HANDSHAKE_SEC * 1000LL;
+
+    for (;;) {
+        int err;
+        long long rem_ms;
+        struct pollfd pfd;
+        int rv;
+
+        ERR_clear_error();
+        ret = SSL_connect(ssl);
+        if (ret == 1) {
+            break;
+        }
+
+        err = SSL_get_error(ssl, ret);
+        if (err != SSL_ERROR_WANT_READ && err != SSL_ERROR_WANT_WRITE) {
+            break;
+        }
+
+        rem_ms = deadline_ms - csyslog_tls_now_ms();
+        if (rem_ms <= 0) {
+            merror("%s: ERROR: syslog TLS handshake with '%s' timed out after %d seconds.",
+                   ARGV0, hostname ? hostname : "?", CSYSLOG_TLS_HANDSHAKE_SEC);
+            ret = -1;
+            break;
+        }
+
+        pfd.fd = fd;
+        pfd.events = (err == SSL_ERROR_WANT_READ) ? POLLIN : POLLOUT;
+        pfd.revents = 0;
+        rv = poll(&pfd, 1, (int)rem_ms);
+        if (rv < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            ret = -1;
+            break;
+        }
+        if (rv == 0) {
+            merror("%s: ERROR: syslog TLS handshake with '%s' timed out after %d seconds.",
+                   ARGV0, hostname ? hostname : "?", CSYSLOG_TLS_HANDSHAKE_SEC);
+            ret = -1;
+            break;
+        }
+    }
+
+    fcntl(fd, F_SETFL, orig_flags);
+    return ret;
+}
+
 SSL *csyslog_tls_connect(SSL_CTX *ctx, int fd, const char *hostname, int verify)
 {
     SSL *ssl;
@@ -170,7 +256,7 @@ SSL *csyslog_tls_connect(SSL_CTX *ctx, int fd, const char *hostname, int verify)
     (void)is_ip;
 #endif
 
-    ret = SSL_connect(ssl);
+    ret = csyslog_tls_handshake(ssl, fd, hostname);
     if (ret != 1) {
         merror("%s: ERROR: SSL_connect failed for syslog TLS to '%s' (ret=%d).",
                ARGV0, hostname ? hostname : "?", ret);

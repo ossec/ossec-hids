@@ -74,7 +74,7 @@ static void check_splunk_quote_injection(void)
     CHECK(pairs == 2,
           "injected quotes do not create extra key=\"value\" pairs");
     CHECK(strchr(esc, '"') == NULL,
-          "splunkescape removes double quotes");
+          "splunkescape leaves no raw double quotes");
     splunkescape(NULL);
 }
 

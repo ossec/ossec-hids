@@ -21,6 +21,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <errno.h>
+#include <time.h>
 #include <unistd.h>
 
 #ifndef CSYSLOG_SNDTIMEO_SEC
@@ -30,6 +31,32 @@
 #ifndef CSYSLOG_CONNECT_TIMEOUT_SEC
 #define CSYSLOG_CONNECT_TIMEOUT_SEC CSYSLOG_SNDTIMEO_SEC
 #endif
+
+#ifndef CSYSLOG_RETRY_FACTOR
+/* Wait this many times the failed connect duration before retrying (ANT-2026-Y0L7KZGS). */
+#define CSYSLOG_RETRY_FACTOR 6
+#endif
+
+#ifndef CSYSLOG_RETRY_MIN_ELAPSED_MS
+/* Only back off when a connect actually stalled (not on fast ECONNREFUSED). */
+#define CSYSLOG_RETRY_MIN_ELAPSED_MS 500
+#endif
+
+#ifndef CSYSLOG_RETRY_MAX_MS
+#define CSYSLOG_RETRY_MAX_MS 60000
+#endif
+
+static long long csyslog_monotonic_ms(void)
+{
+#ifdef CLOCK_MONOTONIC
+    struct timespec ts;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+        return (long long)ts.tv_sec * 1000LL + (long long)(ts.tv_nsec / 1000000L);
+    }
+#endif
+    return (long long)time(NULL) * 1000LL;
+}
 
 static void csyslog_set_tcp_opts(int sock)
 {
@@ -43,7 +70,8 @@ static void csyslog_set_tcp_opts(int sock)
 
     tv.tv_sec = CSYSLOG_SNDTIMEO_SEC;
     tv.tv_usec = 0;
-    /* Bound both directions: TLS handshake reads and TCP/TLS writes. */
+    /* Bound blocking TCP/TLS reads and writes; overall TLS handshake
+     * deadline is enforced separately in csyslog_tls_handshake(). */
     if (setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)) < 0) {
         merror("%s: WARN: Unable to set SO_SNDTIMEO on syslog_output socket: %s",
                ARGV0, strerror(errno));
@@ -54,29 +82,52 @@ static void csyslog_set_tcp_opts(int sock)
     }
 }
 
-/* Non-blocking TCP connect with a hard deadline so a blackholed SIEM does
- * not stall the single-threaded csyslogd loop during SYN retries.
- */
-static int csyslog_connect_tcp(const char *port, const char *server)
+/* Resolve cfg->server:cfg->port and cache the addrinfo list in cfg->addrs
+ * so post-chroot reconnects still succeed when /etc/hosts or DNS is not
+ * reachable inside the chroot (ANT-2026-YPP5ORYD). */
+static const struct addrinfo *csyslog_resolve(SyslogConfig *cfg)
 {
     struct addrinfo hints;
     struct addrinfo *result = NULL;
-    struct addrinfo *rp;
-    int sock = -1;
     int s;
-    int flags;
 
     memset(&hints, 0, sizeof(hints));
     hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-    hints.ai_protocol = IPPROTO_TCP;
+    if (cfg->protocol == CSYSLOG_TCP) {
+        hints.ai_socktype = SOCK_STREAM;
+        hints.ai_protocol = IPPROTO_TCP;
+    } else {
+        hints.ai_socktype = SOCK_DGRAM;
+        hints.ai_protocol = IPPROTO_UDP;
+    }
 
-    s = getaddrinfo(server, port, &hints, &result);
+    s = getaddrinfo(cfg->server, cfg->port, &hints, &result);
     if (s != 0) {
         hints.ai_family = AF_INET;
-        s = getaddrinfo(server, port, &hints, &result);
+        s = getaddrinfo(cfg->server, cfg->port, &hints, &result);
     }
-    if (s != 0 || !result) {
+    if (s == 0 && result) {
+        if (cfg->addrs) {
+            freeaddrinfo((struct addrinfo *)cfg->addrs);
+        }
+        cfg->addrs = result;
+    }
+
+    return (const struct addrinfo *)cfg->addrs;
+}
+
+/* Non-blocking TCP connect with a hard deadline so a blackholed SIEM does
+ * not stall the single-threaded csyslogd loop during SYN retries.
+ */
+static int csyslog_connect_tcp(SyslogConfig *cfg)
+{
+    const struct addrinfo *result;
+    const struct addrinfo *rp;
+    int sock = -1;
+    int flags;
+
+    result = csyslog_resolve(cfg);
+    if (!result) {
         return -1;
     }
 
@@ -131,13 +182,38 @@ static int csyslog_connect_tcp(const char *port, const char *server)
         break;
     }
 
-    freeaddrinfo(result);
-
     if (sock < 0) {
         return -1;
     }
 
     csyslog_set_tcp_opts(sock);
+    return sock;
+}
+
+/* Connected UDP socket using cached addrinfo fallback (ANT-2026-YPP5ORYD). */
+static int csyslog_connect_udp(SyslogConfig *cfg)
+{
+    const struct addrinfo *result;
+    const struct addrinfo *rp;
+    int sock = -1;
+
+    result = csyslog_resolve(cfg);
+    if (!result) {
+        return -1;
+    }
+
+    for (rp = result; rp != NULL; rp = rp->ai_next) {
+        sock = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
+        if (sock < 0) {
+            continue;
+        }
+        if (connect(sock, rp->ai_addr, rp->ai_addrlen) == 0) {
+            break;
+        }
+        close(sock);
+        sock = -1;
+    }
+
     return sock;
 }
 
@@ -215,7 +291,7 @@ int csyslog_connect(SyslogConfig *cfg)
 #endif
         }
 
-        sock = csyslog_connect_tcp(cfg->port, cfg->server);
+        sock = csyslog_connect_tcp(cfg);
         if (sock < 0) {
             return -1;
         }
@@ -233,7 +309,7 @@ int csyslog_connect(SyslogConfig *cfg)
 #endif
         }
     } else {
-        sock = OS_ConnectUDP(cfg->port, cfg->server);
+        sock = csyslog_connect_udp(cfg);
         if (sock < 0) {
             return -1;
         }
@@ -280,11 +356,35 @@ int csyslog_send(SyslogConfig *cfg, const char *msg, size_t len)
 
     for (attempt = 0; attempt < 2; attempt++) {
         if (cfg->socket < 0) {
+            long long t0;
+
+            if (!cfg->no_backoff && cfg->retry_at_ms > 0) {
+                long long now_ms = csyslog_monotonic_ms();
+                if (now_ms < cfg->retry_at_ms) {
+                    return -1;
+                }
+                cfg->retry_at_ms = 0;
+            }
+
+            t0 = csyslog_monotonic_ms();
             if (csyslog_connect(cfg) < 0) {
+                long long elapsed = csyslog_monotonic_ms() - t0;
+
                 merror("%s: ERROR: Unable to connect syslog_output to '%s:%s'.",
                        ARGV0, cfg->server, cfg->port);
-                continue;
+                if (!cfg->no_backoff && elapsed >= CSYSLOG_RETRY_MIN_ELAPSED_MS) {
+                    long long wait_ms = elapsed * CSYSLOG_RETRY_FACTOR;
+                    if (wait_ms > CSYSLOG_RETRY_MAX_MS) {
+                        wait_ms = CSYSLOG_RETRY_MAX_MS;
+                    }
+                    cfg->retry_at_ms = csyslog_monotonic_ms() + wait_ms;
+                    merror("%s: WARN: syslog_output to '%s:%s' timed out; pausing retries for %lld s.",
+                           ARGV0, cfg->server, cfg->port, (wait_ms + 500) / 1000);
+                }
+                /* Do not repeat a failed connect in the same call (ANT-2026-Y0L7KZGS). */
+                return -1;
             }
+            cfg->retry_at_ms = 0;
         }
 
         if (cfg->protocol == CSYSLOG_UDP) {
