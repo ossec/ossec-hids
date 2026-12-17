@@ -14,7 +14,6 @@
 /* Read multiline logs */
 void *read_multiline(int pos, int *rc, int drop_it)
 {
-    int __ms = 0;
     int truncated = 0;
     int linecount;
     int linesgot = 0;
@@ -43,7 +42,7 @@ void *read_multiline(int pos, int *rc, int drop_it)
     fgetpos(logff[pos].fp, &fp_pos);
 
     while (logr_fgets(str, OS_MAXSTR - OS_LOG_HEADER, pos, drop_it) != NULL) {
-        linesgot++;
+        int overlong = 0;
 
         /* Get the last occurrence of \n */
         if ((p = strrchr(str, '\n')) != NULL) {
@@ -51,17 +50,24 @@ void *read_multiline(int pos, int *rc, int drop_it)
         }
 
         /* If we didn't get the new line, because the
-         * size is large, send what we got so far.
+         * size is large, drain the remainder of this physical line
+         * immediately so it counts as one line rather than many.
          */
         else if (strlen(str) >= (OS_MAXSTR - OS_LOG_HEADER - 2)) {
             /* Message size > maximum allowed */
-            __ms = 1;
+            overlong = 1;
+            merror("%s: Large message size: '%s'", ARGV0, str);
+            if (!logr_fdrain_to_newline(pos, drop_it)) {
+                logff[pos].skip_to_nl = 1;
+            }
         } else {
             /* Message not complete. Return. */
             debug1("%s: Message not complete. Trying again: '%s'", ARGV0, str);
             fsetpos(logff[pos].fp, &fp_pos);
             break;
         }
+
+        linesgot++;
 
 #ifdef WIN32
         if ((p = strrchr(str, '\r')) != NULL) {
@@ -74,9 +80,7 @@ void *read_multiline(int pos, int *rc, int drop_it)
         /* Append this line. buffer_size is a size_t, so
          * OS_MAXSTR - buffer_size - 2 wraps once the accumulated
          * text is near OS_MAXSTR and strncpy runs off the stack.
-         * Copy only the bytes still free in buffer. __ms means the
-         * physical line had no newline; do not set it here or the
-         * drain below discards the next complete record.
+         * Copy only the bytes still free in buffer.
          */
         buffer_size = strlen(buffer);
         if (buffer[0] != '\0' && buffer_size < sizeof(buffer) - 1) {
@@ -86,7 +90,7 @@ void *read_multiline(int pos, int *rc, int drop_it)
         }
 
         if (buffer_size >= sizeof(buffer) - 1) {
-            if (!truncated && !__ms) {
+            if (!truncated && !overlong) {
                 merror("%s: Large message size: '%s'", ARGV0, str);
                 truncated = 1;
             }
@@ -97,7 +101,7 @@ void *read_multiline(int pos, int *rc, int drop_it)
             if (str_len > room) {
                 memcpy(buffer + buffer_size, str, room);
                 buffer[buffer_size + room] = '\0';
-                if (!__ms) {
+                if (!overlong) {
                     merror("%s: Large message size: '%s'", ARGV0, str);
                 }
                 truncated = 1;
@@ -107,6 +111,9 @@ void *read_multiline(int pos, int *rc, int drop_it)
         }
 
         if (linesgot < linecount) {
+            if (logff[pos].skip_to_nl) {
+                break;
+            }
             continue;
         }
 
@@ -125,22 +132,8 @@ void *read_multiline(int pos, int *rc, int drop_it)
         truncated = 0;
         linesgot = 0;
 
-        /* Incorrect message size. Only an unfinished physical line
-         * leaves bytes in the file that have to be discarded.
-         */
-        if (__ms) {
-            merror("%s: Large message size: '%s'", ARGV0, str);
-            while (logr_fgets(str, OS_MAXSTR - 2, pos, drop_it) != NULL) {
-                /* Get the last occurrence of \n */
-                if ((p = strrchr(str, '\n')) != NULL) {
-                    break;
-                }
-            }
-            if (logr_budget_exhausted()) {
-                logff[pos].skip_to_nl = 1;
-                break;
-            }
-            __ms = 0;
+        if (logff[pos].skip_to_nl) {
+            break;
         }
 
         fgetpos(logff[pos].fp, &fp_pos);
@@ -148,7 +141,8 @@ void *read_multiline(int pos, int *rc, int drop_it)
     }
 
     /* Budget cut an incomplete multiline group — retry from its start. */
-    if (logr_budget_exhausted() && linesgot > 0 && linesgot < linecount) {
+    if (!logff[pos].skip_to_nl && logr_budget_exhausted() &&
+            linesgot > 0 && linesgot < linecount) {
         fsetpos(logff[pos].fp, &fp_pos);
     }
 

@@ -15,6 +15,32 @@
 /* Starting last time */
 static char __mysql_last_time[18] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 
+/* Check for a MySQL same-second continuation line:
+ * two leading tabs, optional space padding, numeric connection id,
+ * followed by a space or tab.
+ */
+static int __mysql_same_time(const char *str)
+{
+    const char *q;
+
+    if (str[0] != 0x09 || str[1] != 0x09) {
+        return (0);
+    }
+
+    q = str + 2;
+    while (*q == 0x20) {
+        q++;
+    }
+    if (!isdigit((unsigned char)*q)) {
+        return (0);
+    }
+    while (isdigit((unsigned char)*q)) {
+        q++;
+    }
+
+    return (*q == 0x20 || *q == 0x09);
+}
+
 
 void *read_mysql_log(int pos, int *rc, int drop_it)
 {
@@ -99,11 +125,14 @@ void *read_mysql_log(int pos, int *rc, int drop_it)
                 isdigit((int)str[3]) &&
                 isdigit((int)str[4]) &&
                 isdigit((int)str[5]) &&
-                isdigit((int)str[7]) &&
+                (isdigit((int)str[7]) || (str[7] == ' ')) &&
                 isdigit((int)str[8])) {
             /* Save last time */
             strncpy(__mysql_last_time, str, 16);
             __mysql_last_time[15] = '\0';
+            if (__mysql_last_time[7] == ' ') {
+                __mysql_last_time[7] = '0';
+            }
 
 
             /* Remove spaces and tabs */
@@ -118,17 +147,10 @@ void *read_mysql_log(int pos, int *rc, int drop_it)
         }
 
         /* Multiple events at the same second share the same timestamp:
-         * 0909 2020 2020 2020 20
+         * two leading tabs, optional space padding, then connection id.
          */
-        else if ((str_len > 10) && (__mysql_last_time[0] != '\0') &&
-                 (str[0] == 0x09) &&
-                 (str[1] == 0x09) &&
-                 (str[2] == 0x20) &&
-                 (str[3] == 0x20) &&
-                 (str[4] == 0x20) &&
-                 (str[5] == 0x20) &&
-                 (str[6] == 0x20) &&
-                 (str[7] == 0x20)) {
+        else if ((str_len > 3) && (__mysql_last_time[0] != '\0') &&
+                 __mysql_same_time(str)) {
             p = str + 2;
 
             /* Remove extra spaces and tabs */

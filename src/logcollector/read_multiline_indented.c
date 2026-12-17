@@ -143,15 +143,14 @@ void *read_multiline_indented(int pos, int *rc, int drop_it) {
                     p++;
                 }
 
-                /* Add additional message to the saved buffer */
-                if (sizeof(buffer) - buffer_len > str_len + 256) {
-                    /* Here we make sure that the size of the buffer
-                     * minus what was used (strlen) is greater than
-                     * the length of the received message.
-                     */
+                /* Add additional message to the saved buffer (truncate to fit
+                 * rather than silently dropping long continuation lines).
+                 */
+                if (buffer_len + 2 < OS_MAXSTR - OS_LOG_HEADER) {
+                    size_t room = (OS_MAXSTR - OS_LOG_HEADER) - buffer_len - 2;
                     buffer[buffer_len] = ' ';
                     buffer[buffer_len + 1] = '\0';
-                    strncat(buffer, str, str_len + 3);
+                    strncat(buffer, str, room);
                 }
             } else {
                 strncpy(buffer, str, str_len + 2);

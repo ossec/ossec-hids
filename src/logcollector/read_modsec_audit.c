@@ -19,8 +19,9 @@
  * an audit event (#1390 security review).
  */
 
-#define MODSEC_MAX_CACHE 96
-#define MODSEC_ID_MAX    64
+#define MODSEC_MAX_CACHE      96
+#define MODSEC_RESERVED_SLOTS 32
+#define MODSEC_ID_MAX         64
 
 typedef struct {
     char id[MODSEC_ID_MAX];
@@ -109,26 +110,80 @@ static void modsec_free_cache(char **cache, int top)
     }
 }
 
-static void modsec_send_msg(char **cache, int top, const char *file, int drop_it)
+static void modsec_send_msg(char **cache, int top, const modsec_txn_t *txn,
+                            const char *file, int drop_it)
 {
     int i;
+    int r;
     size_t n = 0;
+    size_t used = 0;
+    size_t limit = OS_MAXSTR - OS_LOG_HEADER - 1;
     size_t z;
+    size_t need;
     char message[OS_MAXSTR];
+    unsigned char rank[MODSEC_MAX_CACHE];
+    unsigned char keep[MODSEC_MAX_CACHE];
+    char cur_sec = '\0';
+    char bid[MODSEC_ID_MAX];
+    size_t bid_len = 0;
+    char bsec = '\0';
 
     message[0] = '\0';
+    memset(rank, 2, sizeof(rank));
+    memset(keep, 0, sizeof(keep));
+
+    /* Prioritize section A (audit header) and section H (trailer/verdict)
+     * so padded request headers or bodies in sections B/C cannot push the
+     * block verdict past the message size limit.
+     */
+    for (i = 0; i < top && i < MODSEC_MAX_CACHE; i++) {
+        if (parse_modsec_boundary(cache[i], bid, sizeof(bid), &bid_len, &bsec) &&
+                txn_id_eq(txn, bid, bid_len)) {
+            cur_sec = bsec;
+            if (bsec == 'A' || bsec == 'H' || bsec == 'Z') {
+                rank[i] = 0;
+            } else {
+                rank[i] = 2;
+            }
+        } else if (cur_sec == 'A') {
+            rank[i] = 0;
+        } else if (cur_sec == 'H') {
+            if (strncmp(cache[i], "Message: Access denied", 22) == 0 ||
+                    strncmp(cache[i], "Action:", 7) == 0) {
+                rank[i] = 0;
+            } else {
+                rank[i] = 1;
+            }
+        } else {
+            rank[i] = 2;
+        }
+    }
+
+    for (r = 0; r <= 2; r++) {
+        for (i = 0; i < top && i < MODSEC_MAX_CACHE; i++) {
+            if (rank[i] != (unsigned char)r) {
+                continue;
+            }
+            z = strlen(cache[i]);
+            need = z + (used > 0 ? 1 : 0);
+            if (used + need <= limit) {
+                keep[i] = 1;
+                used += need;
+            }
+        }
+    }
 
     for (i = 0; i < top; i++) {
-        z = strlen(cache[i]);
-
-        /* Cap join length; still free every cache entry. */
-        if (n + z + 1 < OS_MAXSTR) {
-            if (n > 0) {
-                message[n++] = ' ';
+        if (i < MODSEC_MAX_CACHE && keep[i]) {
+            z = strlen(cache[i]);
+            if (n + z + 1 < OS_MAXSTR) {
+                if (n > 0) {
+                    message[n++] = ' ';
+                }
+                memcpy(message + n, cache[i], z);
+                n += z;
+                message[n] = '\0';
             }
-            memcpy(message + n, cache[i], z);
-            n += z;
-            message[n] = '\0';
         }
 
         free(cache[i]);
@@ -158,6 +213,7 @@ void *read_modsec_audit(int pos, int *rc, int drop_it)
     char bid[MODSEC_ID_MAX];
     size_t bid_len = 0;
     char section = '\0';
+    char cur_section = '\0';
 
     memset(cache, 0, sizeof(cache));
     txn_clear(&txn);
@@ -237,6 +293,7 @@ void *read_modsec_audit(int pos, int *rc, int drop_it)
                 discarding = 0;
                 txn_clear(&txn);
                 txn_start = -1;
+                cur_section = '\0';
             }
             offset = ftell(logff[pos].fp);
             continue;
@@ -247,30 +304,45 @@ void *read_modsec_audit(int pos, int *rc, int drop_it)
                 /* Start of a new transaction (only when not already inside one). */
                 txn_set(&txn, bid, bid_len);
                 txn_start = offset;
+                cur_section = 'A';
                 os_strdup(buffer, cache[icache]);
                 icache = 1;
             } else if (txn.id_len > 0 && txn_id_eq(&txn, bid, bid_len)) {
                 /* Same-id section marker (-B--, -H--, -Z--, ...). */
-                os_strdup(buffer, cache[icache]);
-                icache++;
+                cur_section = section;
+                if (section == 'A' || section == 'H' || section == 'Z' ||
+                        icache < MODSEC_MAX_CACHE - MODSEC_RESERVED_SLOTS) {
+                    os_strdup(buffer, cache[icache]);
+                    icache++;
+                }
 
                 if (section == 'Z') {
-                    modsec_send_msg(cache, icache, logff[pos].file, drop_it);
+                    modsec_send_msg(cache, icache, &txn, logff[pos].file, drop_it);
                     icache = 0;
                     txn_clear(&txn);
                     txn_start = -1;
+                    cur_section = '\0';
                 }
             } else if (icache > 0) {
-                /* Lookalike marker inside request/response body: keep as data,
-                 * do not retarget the open transaction. */
-                os_strdup(buffer, cache[icache]);
-                icache++;
+                /* Lookalike marker inside request/response body: keep as data
+                 * only while below the reserved threshold (or inside A/H),
+                 * never retargeting the open transaction. */
+                if (cur_section == 'A' || cur_section == 'H' ||
+                        icache < MODSEC_MAX_CACHE - MODSEC_RESERVED_SLOTS) {
+                    os_strdup(buffer, cache[icache]);
+                    icache++;
+                }
             }
             /* else: marker noise outside a transaction — ignore */
         } else if (txn.id_len > 0) {
-            /* Body / header line inside an open transaction. */
-            os_strdup(buffer, cache[icache]);
-            icache++;
+            /* Body / header line inside an open transaction. Reserve the tail
+             * of the cache for sections A and H so large B/C sections do not
+             * cause the entire audit event (and its H verdict) to be dropped. */
+            if (cur_section == 'A' || cur_section == 'H' ||
+                    icache < MODSEC_MAX_CACHE - MODSEC_RESERVED_SLOTS) {
+                os_strdup(buffer, cache[icache]);
+                icache++;
+            }
         }
         /* else: noise outside a transaction — ignore */
 

@@ -28,7 +28,15 @@ static int journal_copy_value(char *dst, size_t dst_sz,
     if (vlen >= dst_sz) {
         vlen = dst_sz - 1;
     }
-    memcpy(dst, eq + 1, vlen);
+    /* Map embedded NUL bytes to spaces (matching fgets_no_nul/#913) so binary
+     * journald fields cannot truncate the forwarded event (ANT-2026-3781RH59). */
+    {
+        size_t i;
+        const char *src = eq + 1;
+        for (i = 0; i < vlen; i++) {
+            dst[i] = (src[i] == '\0') ? ' ' : src[i];
+        }
+    }
     dst[vlen] = '\0';
     return 0;
 }
@@ -129,6 +137,7 @@ void *sd_read_journal(int pos, int *rc, int drop_it) {
      * then, as at the end of the journal, so it is not closed below. */
     while ((ret = (max_lines == 0 || lines++ < max_lines) ?
                   sd_journal_next(jrn) : 0) > 0) {
+        sunitid[0] = '\0';
         ret = sd_journal_get_data(
             jrn,
             "SYSLOG_IDENTIFIER",
@@ -136,8 +145,17 @@ void *sd_read_journal(int pos, int *rc, int drop_it) {
             &len
         );
         if (ret < 0 || jsrc == NULL ||
-                journal_copy_value(sunitid, sizeof(sunitid), jsrc, len) < 0) {
-            continue;
+                journal_copy_value(sunitid, sizeof(sunitid), jsrc, len) < 0 ||
+                sunitid[0] == '\0') {
+            /* SYSLOG_IDENTIFIER is optional; fall back to _COMM (set by
+             * journald itself) and then "unknown" so untagged su/syslog
+             * entries are never dropped (ANT-2026-7RQKIVJ9). */
+            ret = sd_journal_get_data(jrn, "_COMM", (const void **)&jsrc, &len);
+            if (ret < 0 || jsrc == NULL ||
+                    journal_copy_value(sunitid, sizeof(sunitid), jsrc, len) < 0 ||
+                    sunitid[0] == '\0') {
+                snprintf(sunitid, sizeof(sunitid), "unknown");
+            }
         }
 
         if (strncmp(sunitid, unit, sizeof(sunitid)) != 0 &&
@@ -184,16 +202,19 @@ void *sd_read_journal(int pos, int *rc, int drop_it) {
             tmbuf[strlen(tmbuf) - 2] = '\0';
         }
 
-        snprintf(
-            final_msg,
-            sizeof(final_msg),
-            "%s:00 %s %s: %.*s\n",
-            tmbuf,
-            shost,
-            sunitid,
-            (int)msg_vlen,
-            msg_eq + 1
-        );
+        {
+            int hlen = snprintf(final_msg, sizeof(final_msg) - 1,
+                                "%s:00 %s %s: ", tmbuf, shost, sunitid);
+            if (hlen < 0 || (size_t)hlen >= sizeof(final_msg) - 2) {
+                continue;
+            }
+            if (journal_copy_value(final_msg + hlen,
+                                   sizeof(final_msg) - (size_t)hlen - 1,
+                                   jmsg, len) < 0) {
+                continue;
+            }
+            strcat(final_msg, "\n");
+        }
 
         if (SendMSG(logr_queue, final_msg, "journald", LOCALFILE_MQ) < 0) {
             merror(QUEUE_SEND, ARGV0);
