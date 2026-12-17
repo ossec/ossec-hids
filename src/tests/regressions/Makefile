@@ -185,7 +185,8 @@ REGRESSION_BINS = \
 	issue_2508_fim_maint_race \
 	issue_syscheckd_posix_hardening \
 	issue_syscheckd_medium_related \
-	issue_analysisd_low_hardening
+	issue_analysisd_low_hardening \
+	issue_csyslogd_low_hardening
 
 .PHONY: all check clean
 
@@ -1120,6 +1121,28 @@ issue_analysisd_low_hardening: \
 		libcJSON.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lz -lssl -lcrypto
 
+# csyslogd Low hardening batch (BDT94JPF, ZADMWJJC, Y0L7KZGS, 3L4VCBLB, 9BZTQIGS, YPP5ORYD, ESVUMIBL).
+issue_csyslogd_low_hardening: \
+		tests/regressions/issue_csyslogd_low_hardening.c \
+		os_csyslogd/csyslogd.c os_csyslogd/csyslog_send.c \
+		os_csyslogd/csyslog_tls.c os_csyslogd/escape.c \
+		os_csyslogd/alert.c os_csyslogd/json-queue.c \
+		shared.a os_net.a libcJSON.a
+	$(CC) $(CFLAGS) -DLIBOPENSSL_ENABLED -DCSYSLOG_TLS_HANDSHAKE_SEC=1 \
+		-I./os_csyslogd -I./external/cJSON -c os_csyslogd/csyslog_tls.c -o os_csyslogd/csyslog_tls-cslow.o
+	$(CC) $(CFLAGS) -DLIBOPENSSL_ENABLED -DCSYSLOG_CONNECT_TIMEOUT_SEC=1 \
+		-DCSYSLOG_RETRY_MIN_ELAPSED_MS=200 -DCSYSLOG_RETRY_FACTOR=3 \
+		-DCSYSLOG_RETRY_MAX_MS=5000 \
+		-I./os_csyslogd -I./external/cJSON -c os_csyslogd/csyslog_send.c -o os_csyslogd/csyslog_send-cslow.o
+	$(CC) $(CFLAGS) -DLIBOPENSSL_ENABLED -I./os_csyslogd -I./external/cJSON -o $@ \
+		tests/regressions/issue_csyslogd_low_hardening.c \
+		os_csyslogd/csyslogd.c os_csyslogd/csyslog_send-cslow.o \
+		os_csyslogd/csyslog_tls-cslow.o os_csyslogd/escape.c \
+		os_csyslogd/alert.c os_csyslogd/json-queue.c \
+		-Wl,--start-group shared.a os_net.a os_regex.a os_crypto.a os_xml.a \
+		libcJSON.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lz -lssl -lcrypto
+
 # ANT-2026-SNXGRHGA: execd must not strcmp NULL IP on incomplete AR requests.
 issue_snxgrhga_execd_null_deref: \
 		tests/regressions/issue_snxgrhga_execd_null_deref.c \
@@ -2006,4 +2029,5 @@ clean:
 		syscheckd/fim_reconcile-wfu.o syscheckd/run_check-wfu.o \
 		syscheckd/syscheck_path-wfu.o shared/win_path-wfu.o \
 		analysisd/decoders/syscheck-2508.o shared/read-agents-2508.o \
-		analysisd/fts-adlow.o analysisd/decoders/hostinfo-adlow.o analysisd/dodiff-adlow.o
+		analysisd/fts-adlow.o analysisd/decoders/hostinfo-adlow.o analysisd/dodiff-adlow.o \
+		os_csyslogd/csyslog_tls-cslow.o os_csyslogd/csyslog_send-cslow.o

@@ -60,6 +60,9 @@ int Read_CSyslog(XML_NODE node, void *config, __attribute__((unused)) void *conf
     syslog_config[s]->socket = -1;
     syslog_config[s]->ssl = NULL;
     syslog_config[s]->ssl_ctx = NULL;
+    syslog_config[s]->addrs = NULL;
+    syslog_config[s]->retry_at_ms = 0;
+    syslog_config[s]->no_backoff = 0;
     /* local 0 facility (16) + severity 4 - warning. --default */
     syslog_config[s]->priority = (16 * 8) + 4;
 

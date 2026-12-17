@@ -37,6 +37,9 @@ typedef struct _SyslogConfig {
     /* Runtime transport state (updated on reconnect; not from XML). */
     void *ssl;               /* SSL* when tls */
     void *ssl_ctx;           /* SSL_CTX* when tls */
+    void *addrs;             /* struct addrinfo* cached from pre-chroot/last lookup */
+    long long retry_at_ms;   /* monotonic ms deadline before next reconnect attempt */
+    unsigned int no_backoff; /* 1 when this is the sole output (avoid dropping alerts) */
 } SyslogConfig;
 
 struct SyslogConfig_holder {

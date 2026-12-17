@@ -216,8 +216,7 @@ int OS_Alert_SendSyslog(alert_data *al_data, SyslogConfig *syslog_config)
                  al_data->level, al_data->rule, splunkescape(al_data->comment)
                 );
         /* splunkescape() keeps one buffer, so location goes in a second call */
-        snprintf(syslog_msg + strlen(syslog_msg), OS_CSYSLOG_MAX - strlen(syslog_msg),
-                 " component=\"%s\",", splunkescape(al_data->location));
+        field_add_string(syslog_msg, OS_CSYSLOG_MAX, " component=\"%s\",", splunkescape(al_data->location));
         /* Event specifics */
         field_add_string(syslog_msg, OS_CSYSLOG_MAX, " classification=\"%s\",", splunkescape(al_data->group));
 

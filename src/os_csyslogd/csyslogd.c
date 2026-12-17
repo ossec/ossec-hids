@@ -130,7 +130,12 @@ void OS_CSyslogD(SyslogConfig **syslog_config)
         exit(1);
     }
 
-    /* UDP sockets were opened in main() before chroot (#1744). */
+    /* UDP sockets were opened in main() before chroot (#1744).
+     * When only one destination is configured, do not back off on connect
+     * timeouts so outages delay rather than drop alerts (ANT-2026-Y0L7KZGS). */
+    if (syslog_config[0] && !syslog_config[1]) {
+        syslog_config[0]->no_backoff = 1;
+    }
 
     /* Infinite loop reading the alerts and inserting them */
     while (1) {
@@ -197,16 +202,64 @@ static int field_is_placeholder(const char *value)
             strcmp(value, "(no user)") == 0);
 }
 
-/* Format Field for output */
+/* Back up cut so truncation never splits an escape sequence produced by
+ * splunkescape() or cefescape() (\\, \=, \x22) (ANT-2026-3L4VCBLB). */
+static size_t csyslog_safe_cut(const char *val, size_t cut)
+{
+    size_t bs = 0;
+    size_t i;
+
+    if (cut == 0) {
+        return 0;
+    }
+
+    i = cut;
+    while (i > 0 && val[i - 1] == '\\') {
+        bs++;
+        i--;
+    }
+    if (bs & 1) {
+        return cut - 1;
+    }
+
+    if (cut >= 2 && val[cut - 2] == '\\' && val[cut - 1] == 'x') {
+        bs = 0;
+        i = cut - 2;
+        while (i > 0 && val[i - 1] == '\\') {
+            bs++;
+            i--;
+        }
+        if ((bs & 1) == 0) {
+            return cut - 2;
+        }
+    }
+
+    if (cut >= 3 && val[cut - 3] == '\\' && val[cut - 2] == 'x' &&
+            val[cut - 1] == '2') {
+        bs = 0;
+        i = cut - 3;
+        while (i > 0 && val[i - 1] == '\\') {
+            bs++;
+            i--;
+        }
+        if ((bs & 1) == 0) {
+            return cut - 3;
+        }
+    }
+
+    return cut;
+}
+
+/* Format Field for output. Shorten values via field_add_truncated() capped to
+ * at most half of the remaining space so one over-long field cannot strip its
+ * own closing delimiter or starve the log message (ANT-2026-3L4VCBLB). */
 int field_add_string(char *dest, size_t size, const char *format, const char *value )
 {
-    char buffer[OS_CSYSLOG_MAX];
-    int len = 0;
     size_t dest_len;
-    size_t dest_sz;
-    size_t lim;
+    size_t avail;
+    size_t cap;
 
-    if (!dest || size == 0) {
+    if (!dest || !format || size == 0) {
         return -1;
     }
 
@@ -215,21 +268,21 @@ int field_add_string(char *dest, size_t size, const char *format, const char *va
         return -1;
     }
 
-    dest_sz = size - dest_len;
-    if (dest_sz <= 1) {
+    avail = size - dest_len - 1;
+    if (avail < 1) {
         return -1;
     }
 
-    if (!field_is_placeholder(value)) {
-        lim = sizeof(buffer);
-        if (lim > dest_sz) {
-            lim = dest_sz;
-        }
-        len = snprintf(buffer, lim, format, value);
-        strncat(dest, buffer, dest_sz - 1);
+    if (field_is_placeholder(value)) {
+        return 0;
     }
 
-    return len;
+    cap = avail / 2;
+    if (cap < 1) {
+        return -1;
+    }
+
+    return field_add_truncated(dest, dest_len + cap + 1, format, value, 2);
 }
 
 /* Add a field, but truncate if too long */
@@ -245,7 +298,7 @@ int field_add_truncated(char *dest, size_t size, const char *format, const char 
     char trailer[] = "...";
     char *truncated = NULL;
 
-    if (!dest || !value || size == 0) {
+    if (!dest || !format || !value || size == 0) {
         return -1;
     }
 
@@ -254,23 +307,27 @@ int field_add_truncated(char *dest, size_t size, const char *format, const char 
         return -1;
     }
 
-    available_sz = size - dest_len;
-    if (available_sz <= 1) {
+    /* Characters that still fit: the last byte of dest is reserved for NUL
+     * (ANT-2026-ESVUMIBL). */
+    available_sz = size - dest_len - 1;
+    if (available_sz < 1) {
         return -1;
     }
 
     total_sz = strlen(value);
     {
         size_t fmt_len = strlen(format);
+        size_t fmt_overhead;
 
         if (fmt_size < 0 || (size_t)fmt_size > fmt_len) {
             return -1;
         }
-        total_sz += fmt_len - (size_t)fmt_size;
-        if (available_sz <= fmt_len - (size_t)fmt_size) {
+        fmt_overhead = fmt_len - (size_t)fmt_size;
+        total_sz += fmt_overhead;
+        if (available_sz < fmt_overhead) {
             return -1;
         }
-        field_sz = available_sz - fmt_len + (size_t)fmt_size;
+        field_sz = available_sz - fmt_overhead;
     }
 
     if (!field_is_placeholder(value)) {
@@ -278,6 +335,7 @@ int field_add_truncated(char *dest, size_t size, const char *format, const char 
         if ( (truncated = (char *) malloc(field_sz + 1)) != NULL ) {
             if ( total_sz > available_sz ) {
                 size_t trailer_len = strlen(trailer);
+                size_t cut;
 
                 /* field_sz is size_t; subtracting trailer_len without a
                  * guard underflows and lets os_substr overrun truncated. */
@@ -285,7 +343,8 @@ int field_add_truncated(char *dest, size_t size, const char *format, const char 
                     free(truncated);
                     return -1;
                 }
-                os_substr(truncated, value, 0, field_sz - trailer_len);
+                cut = csyslog_safe_cut(value, field_sz - trailer_len);
+                os_substr(truncated, value, 0, cut);
                 strcat(truncated, trailer);
             } else {
                 strncpy(truncated, value, field_sz);
@@ -293,11 +352,15 @@ int field_add_truncated(char *dest, size_t size, const char *format, const char 
             }
 
             lim = sizeof(buffer);
-            if (lim > available_sz) {
-                lim = available_sz;
+            if (lim > available_sz + 1) {
+                lim = available_sz + 1;
             }
             len = snprintf(buffer, lim, format, truncated);
-            strncat(dest, buffer, available_sz - 1);
+            if (len < 0 || (size_t)len > available_sz) {
+                free(truncated);
+                return -1;
+            }
+            strncat(dest, buffer, available_sz);
         } else {
             /* Memory Error */
             len = -3;

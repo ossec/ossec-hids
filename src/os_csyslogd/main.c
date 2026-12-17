@@ -183,6 +183,11 @@ int main(int argc, char **argv)
         exit(0);
     }
 
+    /* Signal manipulation. Must precede the connects below: a TLS handshake
+     * writes to the socket, and a peer that resets it would otherwise end
+     * the daemon with SIGPIPE (ANT-2026-BDT94JPF). */
+    StartSIG(ARGV0);
+
     /* Connect before chroot: DNS works here and OS_Connect* can walk the
      * full addrinfo list (IPv6 then IPv4 fallback). FDs survive chroot.
      * TLS loads CA paths here before the chroot jail. */
@@ -227,9 +232,6 @@ int main(int argc, char **argv)
     /* Basic start up completed */
     debug1(CHROOT_MSG, ARGV0, dir);
     debug1(PRIVSEP_MSG, ARGV0, user);
-
-    /* Signal manipulation */
-    StartSIG(ARGV0);
 
     /* Create PID files */
     if (CreatePID(ARGV0, getpid()) < 0) {
