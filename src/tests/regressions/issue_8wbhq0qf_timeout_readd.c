@@ -179,14 +179,29 @@ static void check_expired_stays_until_delete_exits(void)
         same[2] = "-";
         same[3] = "203.0.113.7";
         same[4] = NULL;
-        alarm(10);
+        started = time(NULL);
         added = ExecdTimeoutDupCheck(list, same, 600, time(NULL), NULL, &childcount);
-        alarm(0);
-        expect(added == 0,
-               "a request whose delete is still running is a new block");
-        expect(find_ip(list, "203.0.113.7") == NULL,
-               "the entry is dropped once that delete has exited");
-        expect(childcount == 0, "waiting for the delete drops its child count");
+        expect(added == 1 && (time(NULL) - started) < 2,
+               "request whose delete is still running queues deferred re-add without blocking");
+        still = find_ip(list, "203.0.113.7");
+        expect(still != NULL && still->readd == 1,
+               "entry stays listed with readd=1 until delete is reaped");
+        expect(ExecdTimeoutLaunchDeletes(list, time(NULL), &childcount) == 1,
+               "LaunchDeletes reports 1 pending re-add while delete runs");
+
+        /* Once the delete finishes and is reaped, entry stays for deferred add */
+        waitpid(pid, NULL, 0);
+        childcount--;
+        expect(ExecdTimeoutReapDelete(list, pid) == 1,
+               "reaping delete pid acknowledges the child");
+        still = find_ip(list, "203.0.113.7");
+        expect(still != NULL && still->delete_pid == 0 && still->readd == 1,
+               "reaped entry with readd=1 stays listed ready for add");
+        expect(ExecdTimeoutLaunchDeletes(list, time(NULL), &childcount) == 0,
+               "LaunchDeletes starts deferred add and clears pending count");
+        expect(still != NULL && still->readd == 0,
+               "deferred add cleared readd flag");
+        pid = 0;
     }
 
     if (pid > 0 && kill(pid, 0) == 0) {

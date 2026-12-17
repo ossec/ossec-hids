@@ -39,6 +39,11 @@ int mail_append_address(char *buf, size_t cap, const char *addr);
 /* Copy envelope field into dst; returns 0 on success, -1 if CRLF or empty. */
 int mail_safe_envelope_value(const char *src, char *dst, size_t dst_size);
 
+/* Return the start of the authenticated agent portion ("(agent) addr->...")
+ * when location has a syslog hostname prefix ("host->(agent) addr->..."), or
+ * location itself otherwise (ANT-2026-AG6WLF3P). */
+char *mail_subject_start(char *location);
+
 /* Temporarily NUL-terminate location at the hostname->"path" separator for the
  * mail subject. Returns a pointer that must be passed to
  * mail_subject_host_restore() (or NULL if no cut was made). */

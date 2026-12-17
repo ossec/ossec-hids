@@ -14,47 +14,166 @@
 #include "os_crypto/sha256/sha256_op.h"
 
 /* Prototypes */
-static int _is_str_in_array(char *const *ar, const char *str);
 static void _add_alert_msg(const char *msg);
+static void _add_alert_msg_scoped(const char *msg, const char *file_path);
 static int _rk_check_file(char *file, char *pattern, int is_list);
 static int _rk_check_dir(DIR *parent, const char *name, const char *dir,
                           const char *file, char *pattern);
 static int rk_regex_match(const char *pattern, const char *str);
 static void _rk_alert_file(const char *file);
 
+#ifndef RK_MAX_ALERTS_PER_OWNER
+/* Max findings per file owner per policy entry so one local account cannot
+ * fill a shared 256-slot list or flood analysisd's rootcheck queue
+ * (ANT-2026-80ZCP6U9). */
+#define RK_MAX_ALERTS_PER_OWNER 256
+#endif
 
-/* Check if the specified string is already in the array */
-static int _is_str_in_array(char *const *ar, const char *str)
+#ifndef RK_MAX_ALERTS_TOTAL
+/* Total safety cap per policy entry across all owners. */
+#define RK_MAX_ALERTS_TOTAL 4096
+#endif
+
+static size_t rk_alert_cap = 0;
+static size_t rk_alert_len = 0;
+static OSHash *rk_alert_seen = NULL;
+static OSHash *rk_owner_counts = NULL;
+
+static void _rk_append_msg(const char *msg)
 {
-    while (*ar) {
-        if (strcmp(*ar, str) == 0) {
-            return (1);
-        }
-        ar++;
+    if (rk_alert_len + 2 > rk_alert_cap) {
+        size_t new_cap = (rk_alert_cap == 0) ? 64 : (rk_alert_cap * 2);
+        char **tmp;
+
+        os_realloc(rootcheck.alert_msg, new_cap * sizeof(char *), tmp);
+        memset(tmp + rk_alert_cap, 0, (new_cap - rk_alert_cap) * sizeof(char *));
+        rootcheck.alert_msg = tmp;
+        rk_alert_cap = new_cap;
     }
-    return (0);
+
+    os_strdup(msg, rootcheck.alert_msg[rk_alert_len]);
+    rk_alert_len++;
+    rootcheck.alert_msg[rk_alert_len] = NULL;
 }
 
-/* Store the alert message in rootcheck.alert_msg, unless already present.
- * The array has 256 entries and its readers walk it until a NULL entry,
- * so the last one is never used and always stays NULL.
- */
-static void _add_alert_msg(const char *msg)
+void rk_alert_clear(void)
 {
-    int i = 0;
+    size_t i;
 
-    /* Already present */
-    if (_is_str_in_array(rootcheck.alert_msg, msg)) {
+    if (rootcheck.alert_msg) {
+        for (i = 0; i < rk_alert_len; i++) {
+            free(rootcheck.alert_msg[i]);
+            rootcheck.alert_msg[i] = NULL;
+        }
+        /* Also clear any trailing entries if a caller populated alert_msg */
+        for (; i < rk_alert_cap && rootcheck.alert_msg[i]; i++) {
+            free(rootcheck.alert_msg[i]);
+            rootcheck.alert_msg[i] = NULL;
+        }
+    }
+    rk_alert_len = 0;
+
+    if (rk_alert_seen) {
+        OSHash_Free(rk_alert_seen);
+        rk_alert_seen = NULL;
+    }
+    if (rk_owner_counts) {
+        unsigned int row;
+        for (row = 0; row <= rk_owner_counts->rows; row++) {
+            OSHashNode *node = rk_owner_counts->table[row];
+            while (node) {
+                free(node->data);
+                node->data = NULL;
+                node = node->next;
+            }
+        }
+        OSHash_Free(rk_owner_counts);
+        rk_owner_counts = NULL;
+    }
+}
+
+/* Store a finding in the dynamically grown, always NULL-terminated
+ * rootcheck.alert_msg list, deduplicated via OSHash and bounded per file
+ * owner (on POSIX) so one local account cannot silence other accounts'
+ * directories or flood analysisd's queue (ANT-2026-80ZCP6U9).
+ */
+static void _add_alert_msg_scoped(const char *msg, const char *file_path)
+{
+    if (!msg) {
         return;
     }
 
-    while (rootcheck.alert_msg[i] && (i < 254)) {
-        i++;
+    if (!rk_alert_seen) {
+        rk_alert_seen = OSHash_Create();
+        if (rk_alert_seen) {
+            OSHash_setSize(rk_alert_seen, 1024);
+        }
     }
 
-    if (!rootcheck.alert_msg[i]) {
-        os_strdup(msg, rootcheck.alert_msg[i]);
+    if (rk_alert_seen && OSHash_Get(rk_alert_seen, msg) != NULL) {
+        return;
     }
+
+    if (rk_alert_len >= RK_MAX_ALERTS_TOTAL) {
+        return;
+    }
+
+#ifndef WIN32
+    if (file_path) {
+        struct stat st;
+        char scope_key[64];
+        unsigned int *cnt;
+
+        if (lstat(file_path, &st) == 0) {
+            snprintf(scope_key, sizeof(scope_key), "uid:%lu", (unsigned long)st.st_uid);
+        } else {
+            snprintf(scope_key, sizeof(scope_key), "global");
+        }
+
+        if (!rk_owner_counts) {
+            rk_owner_counts = OSHash_Create();
+        }
+        if (rk_owner_counts) {
+            cnt = (unsigned int *)OSHash_Get(rk_owner_counts, scope_key);
+            if (!cnt) {
+                os_calloc(1, sizeof(unsigned int), cnt);
+                if (OSHash_Add(rk_owner_counts, scope_key, cnt) != 2) {
+                    free(cnt);
+                    cnt = NULL;
+                }
+            }
+            if (cnt) {
+                if (*cnt >= RK_MAX_ALERTS_PER_OWNER) {
+                    if (*cnt == RK_MAX_ALERTS_PER_OWNER) {
+                        char note[OS_SIZE_1024 + 1];
+                        (*cnt)++;
+                        merror("%s: WARN: Rootcheck policy entry reached %d findings for %s; "
+                               "omitting further matches for this owner.",
+                               ARGV0, RK_MAX_ALERTS_PER_OWNER, scope_key);
+                        snprintf(note, OS_SIZE_1024,
+                                 " File: %s (further matches for %s omitted).",
+                                 file_path, scope_key);
+                        _rk_append_msg(note);
+                    }
+                    return;
+                }
+                (*cnt)++;
+            }
+        }
+    }
+#else
+    (void)file_path;
+#endif
+
+    if (rk_alert_seen) {
+        (void)OSHash_Add(rk_alert_seen, msg, (void *)1);
+    }
+    _rk_append_msg(msg);
+}
+
+static void _add_alert_msg(const char *msg)
+{
+    _add_alert_msg_scoped(msg, NULL);
 }
 
 /* The owner of a directory we are reading can rename it, or put a symlink
@@ -276,7 +395,7 @@ static void _rk_alert_file(const char *file)
 
     _b_msg[OS_SIZE_1024] = '\0';
     snprintf(_b_msg, OS_SIZE_1024, " File: %s.", file);
-    _add_alert_msg(_b_msg);
+    _add_alert_msg_scoped(_b_msg, file);
 }
 
 /* The file comes from a policy entry: a comma separated list of files */
@@ -330,7 +449,7 @@ static int _rk_check_file(char *file, char *pattern, int is_list)
                 snprintf(_b_msg, OS_SIZE_1024, " File: %s.",
                          file);
 
-                _add_alert_msg(_b_msg);
+                _add_alert_msg_scoped(_b_msg, file);
 
                 return (1);
             }

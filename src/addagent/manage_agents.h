@@ -39,6 +39,7 @@ int NameExist(const char *u_name);
 char *IPExist(const char *u_name);
 char *getFullnameById(const char *id);
 char *OS_AddNewAgent(const char *name, const char *ip, const char *id);
+int OS_WriteKeyEntry(const char *path, const char *line);
 int  OS_RemoveAgent(const char *id);
 double OS_AgentAntiquity(const char *id);
 void OS_BackupAgentInfo(const char *id);

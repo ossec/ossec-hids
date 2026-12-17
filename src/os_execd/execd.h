@@ -25,7 +25,8 @@
 #define MAX_ARGS    32
 
 /* Execd select timeout -- in seconds */
-#define EXECD_TIMEOUT   90
+#define EXECD_TIMEOUT       90
+#define EXECD_READD_TIMEOUT 1
 
 extern int repeated_offenders_timeout[];
 
@@ -46,6 +47,7 @@ typedef struct _timeout_data {
     int time_to_block;
     char **command;
     pid_t delete_pid;   /* The "delete" command, once it has been started */
+    int readd;          /* 1 if a new "add" is queued behind an in-flight delete */
 } timeout_data;
 
 void FreeTimeoutEntry(timeout_data *timeout_entry);
@@ -70,9 +72,13 @@ int ExecdTimeoutLaunchDeletes(OSList *timeout_list, time_t now,
 /* Drop the entry whose delete_pid is pid. Returns 1 if one was removed. */
 int ExecdTimeoutReapDelete(OSList *timeout_list, pid_t pid);
 
+/* Build the repeated_offenders hash key for args (includes location and
+ * filename for filename-only commands, ANT-2026-7H490OG8). */
+void ExecdRepeatedKey(char *dst, size_t dst_sz, char *const *args);
+
 /* Returns 1 if request is incomplete or already on the timeout list.
- * childcount, when not NULL, is decremented if this call waits out a
- * "delete" that was still running for the same command and address.
+ * When a matching entry's "delete" is still running, queues a deferred re-add
+ * on that entry instead of blocking in waitpid() (ANT-2026-AUQ62BNY).
  * Updates timeout to retain strictest policy (permanent wins, longer wins).
  */
 int ExecdTimeoutDupCheck(OSList *timeout_list, char **timeout_args,

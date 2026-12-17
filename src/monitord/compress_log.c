@@ -57,18 +57,40 @@ void OS_CompressLog(const char *logfile)
         return;
     }
 
-    for (;;) {
-        len = (int) fread(buf, 1, OS_MAXSTR, log);
-        if (len <= 0) {
-            break;
+    {
+        int failed = 0;
+
+        for (;;) {
+            len = (int) fread(buf, 1, OS_MAXSTR, log);
+            if (len <= 0) {
+                break;
+            }
+            if (gzwrite(zlog, buf, (unsigned)len) != len) {
+                merror("%s: Compression error: %s", ARGV0, gzerror(zlog, &err));
+                failed = 1;
+                break;
+            }
         }
-        if (gzwrite(zlog, buf, (unsigned)len) != len) {
-            merror("%s: Compression error: %s", ARGV0, gzerror(zlog, &err));
+
+        if (ferror(log)) {
+            merror(FREAD_ERROR, ARGV0, logfile, errno, strerror(errno));
+            failed = 1;
+        }
+        fclose(log);
+
+        if (gzclose(zlog) != Z_OK) {
+            failed = 1;
+        }
+
+        /* Keep the original log whenever compression did not complete cleanly
+         * (e.g. ENOSPC on gzwrite or final gzclose flush, ANT-2026-JTORBUCS). */
+        if (failed) {
+            merror("%s: ERROR: Could not compress '%s'. Keeping it uncompressed.",
+                   ARGV0, logfile);
+            unlink(logfileGZ);
+            return;
         }
     }
-
-    fclose(log);
-    gzclose(zlog);
 
     /* Remove uncompressed file */
     if ((unlink(logfile)) < 0) {

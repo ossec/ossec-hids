@@ -61,7 +61,8 @@ CREATE TABLE IF NOT EXISTS  location
     id              INT             UNSIGNED NOT NULL   AUTO_INCREMENT,
     server_id       SMALLINT        UNSIGNED NOT NULL,
     name            VARCHAR(128)    NOT NULL,
-    PRIMARY KEY  (id, server_id)
+    PRIMARY KEY  (id, server_id),
+    INDEX location_server_name (server_id, name)
     );
 
 CREATE TABLE IF NOT EXISTS  alert

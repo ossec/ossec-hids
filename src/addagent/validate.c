@@ -122,9 +122,72 @@ static int CountAgents(void)
     return (count);
 }
 
-char *OS_AddNewAgent(const char *name, const char *ip, const char *id)
+/* Append one complete line to a client.keys file. Checks fprintf, fflush,
+ * and fclose; on any failure (e.g. ENOSPC), truncates the file back to its
+ * previous size after fclose so no partial entry corrupts client.keys
+ * (ANT-2026-SMTULW5O). Returns 0 on success, -1 on error (errno preserved). */
+int OS_WriteKeyEntry(const char *path, const char *line)
 {
     FILE *fp;
+    int dup_fd = -1;
+    struct stat st;
+    off_t orig_size = 0;
+    int have_size = 0;
+    int failed = 0;
+    int saved_errno = 0;
+
+    if (!path || !line) {
+        errno = EINVAL;
+        return (-1);
+    }
+
+    fp = fopen(path, "a");
+    if (!fp) {
+        return (-1);
+    }
+
+    if (fstat(fileno(fp), &st) == 0) {
+        orig_size = st.st_size;
+        have_size = 1;
+        dup_fd = dup(fileno(fp));
+    }
+
+    if (fprintf(fp, "%s\n", line) < 0) {
+        saved_errno = errno;
+        failed = 1;
+    }
+    if (!failed && fflush(fp) != 0) {
+        saved_errno = errno;
+        failed = 1;
+    }
+    if (fclose(fp) != 0) {
+        if (!failed) {
+            saved_errno = errno;
+        }
+        failed = 1;
+    }
+
+    if (failed) {
+        if (dup_fd >= 0 && have_size) {
+            if (ftruncate(dup_fd, orig_size) != 0) {
+                /* Best-effort rollback */
+            }
+        }
+        if (dup_fd >= 0) {
+            close(dup_fd);
+        }
+        errno = saved_errno ? saved_errno : EIO;
+        return (-1);
+    }
+
+    if (dup_fd >= 0) {
+        close(dup_fd);
+    }
+    return (0);
+}
+
+char *OS_AddNewAgent(const char *name, const char *ip, const char *id)
+{
     os_md5 md1;
     os_md5 md2;
     char str1[STR_SIZE + 1];
@@ -198,20 +261,21 @@ char *OS_AddNewAgent(const char *name, const char *ip, const char *id)
     char authentication_file[2048 + 1];
     snprintf(authentication_file, 2048, "%s", AUTH_FILE);
 
-    fp = fopen(authentication_file, "a");
-    if (!fp) {
-        return (NULL);
-    }
-
     os_calloc(2048, sizeof(char), finals);
     if (ip == NULL) {
         snprintf(finals, 2048, "%s %s any %s%s", id, name, md1, md2);
     } else {
         snprintf(finals, 2048, "%s %s %s %s%s", id, name, ip, md1, md2);
     }
-    fprintf(fp, "%s\n", finals);
 
-    fclose(fp);
+    if (OS_WriteKeyEntry(authentication_file, finals) < 0) {
+        merror("%s: ERROR: Unable to write key entry to '%s': %s",
+               ARGV0, authentication_file, strerror(errno));
+        memset_secure(finals, 0, 2048);
+        free(finals);
+        return (NULL);
+    }
+
     return (finals);
 }
 

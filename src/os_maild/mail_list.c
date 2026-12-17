@@ -178,14 +178,10 @@ void OS_RequeueMailBatch(MailNode *batch)
     newest = prev_next;
 
     if (n_node) {
-        MailNode *oldest = newest;
-
-        while (oldest->next) {
-            oldest = oldest->next;
-        }
-        oldest->next = n_node;
-        n_node->prev = oldest;
-        n_node = newest;
+        /* Append requeued (older) batch at the oldest end so FIFO order is
+         * preserved and overflow drops the oldest alerts first (ANT-2026-LSDKP724). */
+        lastnode->next = newest;
+        newest->prev = lastnode;
     } else {
         n_node = newest;
     }
@@ -280,6 +276,16 @@ void FreeMailMsg(MailMsg *ml)
 
     free(ml->gran_set);
     free(ml);
+}
+
+/* Free a detached batch of MailNodes linked via ->next */
+void OS_FreeMailBatch(MailNode *batch)
+{
+    while (batch) {
+        MailNode *next = batch->next;
+        FreeMail(batch);
+        batch = next;
+    }
 }
 
 /* Free mail node */

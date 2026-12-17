@@ -142,32 +142,36 @@ MailMsg *OS_RecvMailQ(file_queue *fileq, struct tm *p, MailConfig *Mail)
         }
     }
 
-    /* Subject: hostname part of "hostname->location" (see mail_subject_host_cut). */
-    subject_host = mail_subject_host_cut(al_data->location);
+    /* Subject: authenticated agent part of "hostname->(agent) addr->file",
+     * or hostname part of non-agent "hostname->location" (ANT-2026-AG6WLF3P). */
+    {
+        char *subject_loc = mail_subject_start(al_data->location);
 
-    /* We have two subject options - full and normal */
-    if (Mail->subject_full == 0) {
-        /* Option for a clean full subject (without ossec in the name) */
+        subject_host = mail_subject_host_cut(subject_loc);
+
+        /* We have two subject options - full and normal */
+        if (Mail->subject_full == 0) {
+            /* Option for a clean full subject (without ossec in the name) */
 #ifdef CLEANFULL
-        snprintf(mail->subject, SUBJECT_SIZE - 1, MAIL_SUBJECT_FULL2,
-                 al_data->level,
-                 al_data->comment,
-                 al_data->location);
+            snprintf(mail->subject, SUBJECT_SIZE - 1, MAIL_SUBJECT_FULL2,
+                     al_data->level,
+                     al_data->comment,
+                     subject_loc);
 #else
-        snprintf(mail->subject, SUBJECT_SIZE - 1, MAIL_SUBJECT_FULL,
-                 al_data->location,
-                 al_data->level,
-                 al_data->comment);
+            snprintf(mail->subject, SUBJECT_SIZE - 1, MAIL_SUBJECT_FULL,
+                     subject_loc,
+                     al_data->level,
+                     al_data->comment);
 #endif
-    } else {
-        snprintf(mail->subject, SUBJECT_SIZE - 1, MAIL_SUBJECT,
-                 al_data->location,
-                 al_data->level);
+        } else {
+            snprintf(mail->subject, SUBJECT_SIZE - 1, MAIL_SUBJECT,
+                     subject_loc,
+                     al_data->level);
+        }
+
+        /* Fix subject back */
+        mail_subject_host_restore(subject_host);
     }
-
-
-    /* Fix subject back */
-    mail_subject_host_restore(subject_host);
 
 #ifdef LIBGEOIP_ENABLED
     /* Get GeoIP information */

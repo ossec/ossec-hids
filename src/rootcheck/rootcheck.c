@@ -106,13 +106,8 @@ int rootcheck_init(int test_config)
     rootcheck.checks.rc_unixaudit = 1;
 #endif
 
-    /* We store up to 255 alerts in there */
-    os_calloc(256, sizeof(char *), rootcheck.alert_msg);
-    c = 0;
-    while (c <= 255) {
-        rootcheck.alert_msg[c] = NULL;
-        c++;
-    }
+    /* Initialize dynamic policy finding list (always NULL-terminated) */
+    rk_alert_clear();
 
 #ifndef OSSECHIDS
     rootcheck.notify = SYSLOG;

@@ -77,6 +77,20 @@ int OS_CleanMSG_ex(char *msg, Eventinfo *lf, time_t recv_time, int update_time_g
      */
     remove_control_characters(msg);
 
+    /* For agent events ("(<name>) <addr>-><file>"), neutralize any "->" inside
+     * the agent-controlled <file> suffix so it cannot spoof another agent's
+     * "(<other>) <addr>->" marker in event_location filters (ANT-2026-M98UL20X). */
+    if (msg[0] == '(') {
+        char *sep = strstr(msg, "->");
+        if (sep) {
+            char *p = sep + 2;
+            while ((p = strstr(p, "->")) != NULL) {
+                p[1] = '-';
+                p += 2;
+            }
+        }
+    }
+
     /* Proposed fix for CVE-2020-8664 */
     if (w_ref_parent_folder(msg) == 1) 
     {
@@ -514,14 +528,32 @@ int OS_CleanMSG_ex(char *msg, Eventinfo *lf, time_t recv_time, int update_time_g
 
             /* Get hostname */
             else if (strncmp(pieces, "Host ", 5) == 0) {
+                char *hstart;
+                char *hp;
+
                 pieces += 5;
-                lf->hostname = pieces;
+                hstart = pieces;
 
                 /* Get the closing brackets */
                 pieces = strchr(pieces, ']');
                 if (pieces) {
                     *pieces = '\0';
                     pieces++;
+                    /* Validate ASL hostname with isValidChar() like syslog
+                     * headers so spaces or "->" cannot spoof agent identity
+                     * (ANT-2026-AG6WLF3P, ANT-2026-M98UL20X). */
+                    if (hstart[0] != '\0') {
+                        int valid_host = 1;
+                        for (hp = hstart; *hp != '\0'; hp++) {
+                            if (isValidChar(*hp) != 1) {
+                                valid_host = 0;
+                                break;
+                            }
+                        }
+                        lf->hostname = valid_host ? hstart : NULL;
+                    } else {
+                        lf->hostname = NULL;
+                    }
                 }
 
                 /* Invalid hostname */

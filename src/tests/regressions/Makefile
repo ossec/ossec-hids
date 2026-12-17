@@ -186,7 +186,8 @@ REGRESSION_BINS = \
 	issue_syscheckd_posix_hardening \
 	issue_syscheckd_medium_related \
 	issue_analysisd_low_hardening \
-	issue_csyslogd_low_hardening
+	issue_csyslogd_low_hardening \
+	issue_manager_daemons_low_hardening
 
 .PHONY: all check clean
 
@@ -1143,6 +1144,37 @@ issue_csyslogd_low_hardening: \
 		libcJSON.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lz -lssl -lcrypto
 
+# Manager & support daemons Low hardening batch (ZXG2POO3, LSDKP724, AG6WLF3P, M98UL20X, 1SPTWHEW, 0KJ6QZN2, FEVHFLHS, SMTULW5O, AUQ62BNY, 7H490OG8, JTORBUCS, 80ZCP6U9).
+issue_manager_daemons_low_hardening: \
+		tests/regressions/issue_manager_daemons_low_hardening.c \
+		os_maild/sendmail.c os_maild/mail_list.c os_maild/mail_utils.c os_maild/mail_gran.c \
+		analysisd/cleanevent.c \
+		os_dbd/alert.c \
+		addagent/validate.c \
+		os_execd/timeout_dup.c \
+		monitord/compress_log.c \
+		rootcheck/common.c \
+		os_crypto.a shared.a os_net.a os_regex.a os_xml.a os_zlib.a
+	$(CC) $(CFLAGS) -DMAX_CACHED_LOCATIONS=32 -I./os_dbd -c os_dbd/alert.c \
+		-o os_dbd/alert-mdlow.o
+	$(CC) $(CFLAGS) -DRK_MAX_ALERTS_PER_OWNER=16 -I./rootcheck -c rootcheck/common.c \
+		-o rootcheck/common-mdlow.o
+	$(CC) $(CFLAGS) -DZLIB_SYSTEM -I./monitord -c monitord/compress_log.c \
+		-o monitord/compress_log-mdlow.o
+	$(CC) $(CFLAGS) -I./os_maild -I./os_execd -I./monitord -I./rootcheck \
+		-I./addagent -I./os_dbd -I./analysisd -I./external/cJSON -o $@ \
+		tests/regressions/issue_manager_daemons_low_hardening.c \
+		os_maild/sendmail.c os_maild/mail_list.c os_maild/mail_utils.c os_maild/mail_gran.c \
+		analysisd/cleanevent.c \
+		os_dbd/alert-mdlow.o os_dbd/db_op.c \
+		addagent/validate.c \
+		os_execd/timeout_dup.c \
+		monitord/compress_log-mdlow.o \
+		rootcheck/common-mdlow.o rootcheck/rk_limits.c \
+		-Wl,--start-group os_crypto.a shared.a os_net.a os_regex.a os_xml.a os_zlib.a \
+		libcJSON.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lz -lssl -lcrypto
+
 # ANT-2026-SNXGRHGA: execd must not strcmp NULL IP on incomplete AR requests.
 issue_snxgrhga_execd_null_deref: \
 		tests/regressions/issue_snxgrhga_execd_null_deref.c \
@@ -2030,4 +2062,5 @@ clean:
 		syscheckd/syscheck_path-wfu.o shared/win_path-wfu.o \
 		analysisd/decoders/syscheck-2508.o shared/read-agents-2508.o \
 		analysisd/fts-adlow.o analysisd/decoders/hostinfo-adlow.o analysisd/dodiff-adlow.o \
-		os_csyslogd/csyslog_tls-cslow.o os_csyslogd/csyslog_send-cslow.o
+		os_csyslogd/csyslog_tls-cslow.o os_csyslogd/csyslog_send-cslow.o \
+		os_dbd/alert-mdlow.o rootcheck/common-mdlow.o monitord/compress_log-mdlow.o

@@ -608,16 +608,20 @@ legacy_path:
         }
     }
 
-    /* Send subject */
-    memset(snd_msg, '\0', 128);
-    snprintf(snd_msg, 127, SUBJECT, sanitized_subject);
+    /* Send subject (dedicated buffer so 116+ char subjects keep CRLF,
+     * ANT-2026-ZXG2POO3). */
+    {
+        char subject_hdr[sizeof(SUBJECT) + sizeof(sanitized_subject)];
 
-    if (sendmail) {
-        fprintf(sendmail, "%s", snd_msg);
-        fprintf(sendmail, ENDHEADER);
-    } else {
-        OS_SendTCP(smtp_socket, snd_msg);
-        OS_SendTCP(smtp_socket, ENDHEADER);
+        snprintf(subject_hdr, sizeof(subject_hdr), SUBJECT, sanitized_subject);
+
+        if (sendmail) {
+            fprintf(sendmail, "%s", subject_hdr);
+            fprintf(sendmail, ENDHEADER);
+        } else {
+            OS_SendTCP(smtp_socket, subject_hdr);
+            OS_SendTCP(smtp_socket, ENDHEADER);
+        }
     }
 
 

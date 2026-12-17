@@ -68,12 +68,13 @@ static void execd_shutdown(int sig)
             continue;
         }
 
-        /* Timed out entries may have their "delete" running already */
+        /* Timed out entries may have their "delete" running already.
+         * Skip entries whose deferred "add" has not been launched yet. */
         if (list_entry->delete_pid > 0) {
             while (waitpid(list_entry->delete_pid, &status, 0) < 0 &&
                     errno == EINTR) {
             }
-        } else {
+        } else if (!list_entry->readd) {
             ExecCmd(list_entry->command);
             wait(&status);
         }
@@ -231,14 +232,16 @@ int CanonicalIP(const char *ip, char *dst, size_t dstlen)
 
 #ifndef WIN32
 
-/* Start "delete" for entries that have timed out. The entry stays listed
- * until that child is reaped, so an "add" for the same command and address
- * cannot run beside it.
+/* Start "delete" for entries that have timed out, and start deferred "add"
+ * for entries whose previous "delete" has been reaped (ANT-2026-AUQ62BNY).
+ * Returns the number of entries still waiting on an in-flight delete before
+ * their deferred "add" can run.
  */
 int ExecdTimeoutLaunchDeletes(OSList *timeout_list, time_t now,
                               int *childcount)
 {
     OSListNode *node;
+    int pending_readd = 0;
 
     if (!timeout_list) {
         return (0);
@@ -249,7 +252,23 @@ int ExecdTimeoutLaunchDeletes(OSList *timeout_list, time_t now,
         timeout_data *entry;
 
         entry = (timeout_data *)node->data;
-        if (entry && entry->delete_pid <= 0 && entry->time_to_block > 0 &&
+        if (entry && entry->readd) {
+            if (entry->delete_pid <= 0 && entry->command && entry->command[1]) {
+                char *saved_action = entry->command[1];
+                pid_t add_pid;
+
+                entry->command[1] = ADD_ENTRY;
+                add_pid = ExecCmd(entry->command);
+                entry->command[1] = saved_action;
+                entry->readd = 0;
+                entry->time_of_addition = now;
+                if (add_pid > 0 && childcount) {
+                    (*childcount)++;
+                }
+            } else if (entry->delete_pid > 0) {
+                pending_readd++;
+            }
+        } else if (entry && entry->delete_pid <= 0 && entry->time_to_block > 0 &&
                 (now - entry->time_of_addition) > entry->time_to_block) {
             entry->delete_pid = ExecCmd(entry->command);
             if (entry->delete_pid > 0 && childcount) {
@@ -260,7 +279,7 @@ int ExecdTimeoutLaunchDeletes(OSList *timeout_list, time_t now,
         node = OSList_GetNextNode(timeout_list);
     }
 
-    return (0);
+    return (pending_readd);
 }
 
 /* Main function on the execd. Does all the data receiving, etc. */
@@ -332,11 +351,11 @@ static void ExecdStart(int q)
 
         /* Check if there is any timed out command to execute.
          * The entry stays on the list until its "delete" has finished.
+         * Poll quickly while a deferred re-add is waiting for its delete.
          */
-        ExecdTimeoutLaunchDeletes(timeout_list, curr_time, &childcount);
-
-        /* Set timeout to EXECD_TIMEOUT */
-        socket_timeout.tv_sec = EXECD_TIMEOUT;
+        socket_timeout.tv_sec =
+            ExecdTimeoutLaunchDeletes(timeout_list, curr_time, &childcount) > 0
+            ? EXECD_READD_TIMEOUT : EXECD_TIMEOUT;
         socket_timeout.tv_usec = 0;
 
         /* Set FD values */
@@ -474,9 +493,7 @@ static void ExecdStart(int q)
             if (timeout_value) {
                 char *ntimes;
                 char rkey[256];
-                rkey[255] = '\0';
-                snprintf(rkey, 255, "%s %s %s", timeout_args[0],
-                         timeout_args[2], timeout_args[3]);
+                ExecdRepeatedKey(rkey, sizeof(rkey), timeout_args);
 
                 if (repeated_hash != NULL) {
                     if ((ntimes = (char *) OSHash_Get(repeated_hash, rkey))) {
