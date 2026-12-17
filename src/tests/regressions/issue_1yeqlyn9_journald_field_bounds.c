@@ -29,6 +29,10 @@ static int n_events;
 struct stub_entry {
     char id_blob[64];
     size_t id_len;
+    int has_id;
+    char comm_blob[64];
+    size_t comm_len;
+    int has_comm;
     char host_blob[64];
     size_t host_len;
     char msg_blob[128];
@@ -76,8 +80,9 @@ static void pack_field(char *blob, size_t blob_sz, size_t *out_len,
     }
 }
 
-int stub_journal_append(const char *identifier, const char *host,
-                        const char *message, uint64_t usec)
+int stub_journal_append_ex(const char *identifier, const char *comm,
+                           const char *host, const char *message,
+                           size_t message_len, uint64_t usec)
 {
     struct stub_entry *e;
 
@@ -85,15 +90,35 @@ int stub_journal_append(const char *identifier, const char *host,
         return -1;
     }
     e = &g_journal.entries[g_journal.n_entries];
-    pack_field(e->id_blob, sizeof(e->id_blob), &e->id_len,
-               "SYSLOG_IDENTIFIER", identifier, 0x02);
+    memset(e, 0, sizeof(*e));
+    if (identifier != NULL) {
+        pack_field(e->id_blob, sizeof(e->id_blob), &e->id_len,
+                   "SYSLOG_IDENTIFIER", identifier, 0x02);
+        e->has_id = 1;
+    }
+    if (comm != NULL) {
+        pack_field(e->comm_blob, sizeof(e->comm_blob), &e->comm_len,
+                   "_COMM", comm, 0x02);
+        e->has_comm = 1;
+    }
     pack_field(e->host_blob, sizeof(e->host_blob), &e->host_len,
                "_HOSTNAME", host, 0x02);
-    pack_field(e->msg_blob, sizeof(e->msg_blob), &e->msg_len,
-               "MESSAGE", message, 0x00);
+    if (message_len + 8 < sizeof(e->msg_blob)) {
+        memcpy(e->msg_blob, "MESSAGE=", 8);
+        memcpy(e->msg_blob + 8, message, message_len);
+        e->msg_len = 8 + message_len;
+        e->msg_blob[e->msg_len] = '\0';
+    }
     e->usec = usec;
     g_journal.n_entries++;
     return 0;
+}
+
+int stub_journal_append(const char *identifier, const char *host,
+                        const char *message, uint64_t usec)
+{
+    return stub_journal_append_ex(identifier, NULL, host, message,
+                                  strlen(message), usec);
 }
 
 int sd_journal_open(sd_journal **ret, int flags)
@@ -173,8 +198,19 @@ int sd_journal_get_data(sd_journal *j, const char *field,
     e = &j->entries[j->cursor];
 
     if (strcmp(field, "SYSLOG_IDENTIFIER") == 0) {
+        if (!e->has_id) {
+            return -ENOENT;
+        }
         *data = e->id_blob;
         *length = e->id_len;
+        return 0;
+    }
+    if (strcmp(field, "_COMM") == 0) {
+        if (!e->has_comm) {
+            return -ENOENT;
+        }
+        *data = e->comm_blob;
+        *length = e->comm_len;
         return 0;
     }
     if (strcmp(field, "_HOSTNAME") == 0) {
@@ -284,6 +320,50 @@ int main(void)
         failed = 1;
     } else {
         printf("ok: <location>NetworkManager</location> matches\n");
+    }
+
+    /* ANT-2026-7RQKIVJ9: untagged entries fall back to _COMM then "unknown". */
+    clear_events();
+    stub_journal_reset();
+    stub_journal_append_ex(NULL, "myworker", "testhost",
+                           "missing syslog id", strlen("missing syslog id"), t0);
+    reader.file = "all";
+    reader.ptr = NULL;
+    sd_read_journal(0, &rc, 0);
+    /* Now journal is open at index 0; append 2 more and read them. */
+    stub_journal_append_ex("", "altworker", "testhost",
+                           "empty syslog id", strlen("empty syslog id"), t0);
+    stub_journal_append_ex(NULL, NULL, "testhost",
+                           "no tags at all", strlen("no tags at all"), t0);
+    sd_read_journal(0, &rc, 0);
+    if (n_events != 3 ||
+            strstr(events[0], "myworker: missing syslog id") == NULL ||
+            strstr(events[1], "altworker: empty syslog id") == NULL ||
+            strstr(events[2], "unknown: no tags at all") == NULL) {
+        printf("FAIL: untagged journald fallback failed (n_events=%d)\n", n_events);
+        failed = 1;
+    } else {
+        printf("ok: untagged journald entries fall back to _COMM and unknown\n");
+    }
+
+    /* ANT-2026-3781RH59: embedded NUL in MESSAGE is mapped to space, not truncated. */
+    clear_events();
+    stub_journal_reset();
+    {
+        const char nul_msg[] = "prefix\0hidden_attack_payload";
+        stub_journal_append_ex("sshd", NULL, "testhost",
+                               nul_msg, sizeof(nul_msg) - 1, t0);
+    }
+    reader.file = "all";
+    reader.ptr = NULL;
+    sd_read_journal(0, &rc, 0);
+    if (n_events != 1 ||
+            strstr(events[0], "prefix hidden_attack_payload") == NULL) {
+        printf("FAIL: embedded NUL truncated journald MESSAGE: '%s'\n",
+               n_events > 0 && events[0] ? events[0] : "(none)");
+        failed = 1;
+    } else {
+        printf("ok: embedded NUL in journald MESSAGE mapped to space\n");
     }
 
     clear_events();

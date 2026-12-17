@@ -187,7 +187,8 @@ REGRESSION_BINS = \
 	issue_syscheckd_medium_related \
 	issue_analysisd_low_hardening \
 	issue_csyslogd_low_hardening \
-	issue_manager_daemons_low_hardening
+	issue_manager_daemons_low_hardening \
+	issue_logcollector_low_hardening
 
 .PHONY: all check clean
 
@@ -1968,6 +1969,27 @@ issue_win_fim_unicode_paths: \
 		syscheckd/fim_dir-wfu.o syscheckd/fim_hash-wfu.o \
 		syscheckd/fim_reconcile-wfu.o syscheckd/run_check-wfu.o \
 		syscheckd/syscheck_path-wfu.o shared/win_path-wfu.o \
+		-Wl,--start-group os_crypto.a shared.a os_regex.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
+
+# Logcollector POSIX Low hardening: command non-blocking, fullcommand empty/SHA256,
+# audit long/no-stall, djb_multilog, multiline, long continuations, modsec H, mysql.
+issue_logcollector_low_hardening: \
+		tests/regressions/issue_logcollector_low_hardening.c \
+		logcollector/read_command.o logcollector/read_fullcommand.o \
+		logcollector/read_audit.o logcollector/read_djb_multilog.o \
+		logcollector/read_multiline.o logcollector/read_mssql_log.o \
+		logcollector/read_postgresql_log.o logcollector/read_multiline_indented.o \
+		logcollector/read_modsec_audit.o logcollector/read_mysql_log.o \
+		logcollector/logr_fgets.o os_crypto.a shared.a os_regex.a
+	$(CC) $(CFLAGS) -o $@ \
+		tests/regressions/issue_logcollector_low_hardening.c \
+		logcollector/read_command.o logcollector/read_fullcommand.o \
+		logcollector/read_audit.o logcollector/read_djb_multilog.o \
+		logcollector/read_multiline.o logcollector/read_mssql_log.o \
+		logcollector/read_postgresql_log.o logcollector/read_multiline_indented.o \
+		logcollector/read_modsec_audit.o logcollector/read_mysql_log.o \
+		logcollector/logr_fgets.o \
 		-Wl,--start-group os_crypto.a shared.a os_regex.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 

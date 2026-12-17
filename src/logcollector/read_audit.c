@@ -13,35 +13,8 @@
 #define MAX_CACHE 16
 #define MAX_HEADER 64
 
-/* Compile message from cache and send through queue */
-static void audit_send_msg(char **cache, int top, const char *file, int drop_it) {
-    int i;
-    size_t n = 0;
-    size_t z;
-    char message[OS_MAXSTR];
-
-    message[0] = '\0';
-
-    for (i = 0; i < top; i++) {
-        z = strlen(cache[i]);
-
-        /* Cap join length; only copied records advance n. Still free every
-         * cache entry. Same form as modsec_send_msg().
-         */
-        if (n + z + 1 < sizeof(message)) {
-            if (n > 0) {
-                message[n++] = ' ';
-            }
-            memcpy(message + n, cache[i], z);
-            n += z;
-            message[n] = '\0';
-        }
-
-        free(cache[i]);
-        cache[i] = NULL;
-    }
-
-    if (!drop_it && n > 0) {
+static void audit_queue_msg(const char *message, const char *file, int drop_it) {
+    if (!drop_it && message[0] != '\0') {
         if (SendMSG(logr_queue, message, file, LOCALFILE_MQ) < 0) {
             merror(QUEUE_SEND, ARGV0);
 
@@ -49,6 +22,47 @@ static void audit_send_msg(char **cache, int top, const char *file, int drop_it)
                 ErrorExit(QUEUE_FATAL, ARGV0, DEFAULTQPATH);
             }
         }
+    }
+}
+
+/* Compile message from cache and send through queue. When a record does not
+ * fit behind already-joined records, flush and start a new message so no
+ * audit record is silently dropped, staying within OS_MAXSTR - OS_LOG_HEADER
+ * so ossec-agentd accepts it (ANT-2026-EATTWQ93). */
+static void audit_send_msg(char **cache, int top, const char *file, int drop_it) {
+    int i;
+    size_t n = 0;
+    size_t z;
+    size_t max_msg = OS_MAXSTR - OS_LOG_HEADER - 1;
+    char message[OS_MAXSTR];
+
+    message[0] = '\0';
+
+    for (i = 0; i < top; i++) {
+        z = strlen(cache[i]);
+        if (z > max_msg) {
+            z = max_msg;
+        }
+
+        if (n > 0 && n + 1 + z > max_msg) {
+            audit_queue_msg(message, file, drop_it);
+            n = 0;
+            message[0] = '\0';
+        }
+
+        if (n > 0) {
+            message[n++] = ' ';
+        }
+        memcpy(message + n, cache[i], z);
+        n += z;
+        message[n] = '\0';
+
+        free(cache[i]);
+        cache[i] = NULL;
+    }
+
+    if (n > 0) {
+        audit_queue_msg(message, file, drop_it);
     }
 }
 
@@ -86,12 +100,13 @@ void *read_audit(int pos, int *rc, int drop_it) {
             *p = '\0';
         else {
             if (strlen(buffer) == OS_MAXSTR - 1) {
-                // Message too large, discard line
-                while (logr_fgets(buffer, OS_MAXSTR, pos, drop_it) &&
-                       !strchr(buffer, '\n')) {
-                }
-                /* Budget or EOF mid-discard: finish through newline next visit. */
-                if (!strchr(buffer, '\n')) {
+                /* Over-long audit record: keep the leading OS_MAXSTR - OS_LOG_HEADER - 1
+                 * bytes, log it, and drain only the remainder through newline
+                 * (ANT-2026-EATTWQ93, ANT-2026-S4RXDHP2). */
+                buffer[OS_MAXSTR - OS_LOG_HEADER - 1] = '\0';
+                merror("%s: Large message size(length=%zu): '%.256s'",
+                       ARGV0, strlen(buffer), buffer);
+                if (!logr_fdrain_to_newline(pos, drop_it)) {
                     logff[pos].skip_to_nl = 1;
                 }
             } else {
@@ -101,9 +116,8 @@ void *read_audit(int pos, int *rc, int drop_it) {
                     merror(FSEEK_ERROR, ARGV0, logff[pos].file, errno, strerror(errno));
                     break;
                 }
+                break;
             }
-
-            break;
         }
 
         // Extract header: "type=\.* msg=audit(\d+.\d+:\d+):"
@@ -130,6 +144,10 @@ void *read_audit(int pos, int *rc, int drop_it) {
                 merror("%s: ERROR: discarding audit message because cache is full", ARGV0);
             else
                 cache[icache++] = strdup(buffer);
+        }
+
+        if (logff[pos].skip_to_nl) {
+            break;
         }
 
         offset = ftell(logff[pos].fp);

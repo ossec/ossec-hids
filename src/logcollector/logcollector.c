@@ -418,13 +418,20 @@ void LogCollectorStart()
             }
 #endif
             if (!logff[i].fp) {
-                /* Run periodic commands on the configured frequency. */
-                if (logff[i].read && logff[i].command && (f_check % 2)) {
-                    curr_time = time(0);
-                    if ((curr_time - logff[i].size) >= logff[i].ign) {
-                        logff[i].size = curr_time;
+                /* Run periodic commands on the configured frequency, and poll
+                 * any still-running command on every loop without double-spawning
+                 * (ANT-2026-2AZ70DGC). */
+                if (logff[i].read && logff[i].command) {
+                    if (logff[i].ptr != NULL) {
                         logr_begin_read();
                         logff[i].read(i, &r, 0);
+                    } else if (f_check % 2) {
+                        curr_time = time(0);
+                        if ((curr_time - logff[i].size) >= logff[i].ign) {
+                            logff[i].size = curr_time;
+                            logr_begin_read();
+                            logff[i].read(i, &r, 0);
+                        }
                     }
                 }
 #ifdef HAVE_SYSTEMD

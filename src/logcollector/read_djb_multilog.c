@@ -153,7 +153,7 @@ void *read_djbmultilog(int pos, int *rc, int drop_it)
             }
 
             /* If message has a valid syslog header, send as is */
-            if ((str_len > 44) &&
+            if ((strlen(p) > 17) &&
                     (p[3] == ' ') &&
                     (p[6] == ' ') &&
                     (p[9] == ':') &&
