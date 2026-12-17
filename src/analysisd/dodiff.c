@@ -11,6 +11,7 @@
 
 #include "shared.h"
 #include "eventinfo.h"
+#include "os_crypto/md5/md5_op.h"
 
 #ifndef WIN32
 static pthread_mutex_t do_diff_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -74,7 +75,6 @@ static int _add2last(const char *str, size_t strsize, const char *file)
 int doDiff(RuleInfo *rule, const Eventinfo *lf)
 {
     time_t date_of_change;
-    char *htpt = NULL;
     char flastfile[OS_SIZE_2048 + 1];
     char flastcontent[OS_SIZE_8192 + 1];
     int flastsize;
@@ -90,26 +90,20 @@ int doDiff(RuleInfo *rule, const Eventinfo *lf)
     flastcontent[OS_SIZE_8192] = '\0';
     OS_FreeRuleLastEvents(rule);
 
-    /* Diff state is keyed by OSSEC agent (or local hostname). Prefer
-     * agent_name after #1668 so device hostnames do not collide across agents. */
+    /* Diff state is keyed by OSSEC agent for agent events, and by
+     * hostname@md5(location) for non-agent events (manager full_command or
+     * remote syslog) so a same-named agent or syslog sender cannot collide
+     * with the manager's or another agent's check_diff baseline
+     * (ANT-2026-O4OQSADO). Agent names cannot contain '@'. */
     if (lf->agent_name && lf->agent_name[0] != '\0') {
         flastsize = snprintf(flastfile, OS_SIZE_2048, "%s/%s/%d/%s", DIFF_DIR, lf->agent_name,
                              rule->sigid, DIFF_LAST_FILE);
-    } else if (lf->hostname && lf->hostname[0] == '(') {
-        htpt = strchr(lf->hostname, ')');
-        if (htpt) {
-            *htpt = '\0';
-        }
-        flastsize = snprintf(flastfile, OS_SIZE_2048, "%s/%s/%d/%s", DIFF_DIR, lf->hostname + 1,
-                             rule->sigid, DIFF_LAST_FILE);
+    } else if (lf->hostname && lf->location) {
+        os_md5 lhash;
 
-        if (htpt) {
-            *htpt = ')';
-        }
-        htpt = NULL;
-    } else if (lf->hostname) {
-        flastsize = snprintf(flastfile, OS_SIZE_2048, "%s/%s/%d/%s", DIFF_DIR, lf->hostname,
-                             rule->sigid, DIFF_LAST_FILE);
+        OS_MD5_Str(lf->location, lhash);
+        flastsize = snprintf(flastfile, OS_SIZE_2048, "%s/%s@%s/%d/%s", DIFF_DIR, lf->hostname,
+                             lhash, rule->sigid, DIFF_LAST_FILE);
     } else {
         merror("%s: ERROR: unable to build diff path (no hostname).", ARGV0);
         goto out;

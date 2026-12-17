@@ -17,6 +17,77 @@
 
 
 
+/* Replace any byte not part of a well-formed UTF-8 sequence (rejecting
+ * overlong encodings, UTF-16 surrogates, and > U+10FFFF) in place with '?'
+ * so alerts.json / archives.json remain valid RFC 8259 UTF-8 JSON even when
+ * logs contain arbitrary bytes (ANT-2026-6FDVGL5B).
+ */
+static void json_force_utf8(char *s)
+{
+    unsigned char *p;
+
+    if (!s) {
+        return;
+    }
+
+    p = (unsigned char *)s;
+    while (*p != '\0') {
+        unsigned char b0 = p[0];
+
+        if (b0 < 0x80) {
+            p++;
+            continue;
+        }
+        /* 2-byte sequence: U+0080..U+07FF (C2..DF 80..BF) */
+        if (b0 >= 0xC2 && b0 <= 0xDF) {
+            if ((p[1] & 0xC0) == 0x80) {
+                p += 2;
+                continue;
+            }
+        }
+        /* 3-byte sequence: U+0800..U+FFFF excluding surrogates U+D800..U+DFFF */
+        else if (b0 >= 0xE0 && b0 <= 0xEF) {
+            unsigned char b1 = p[1];
+            unsigned char b2 = (b1 != '\0') ? p[2] : 0;
+            int b1_ok = 0;
+
+            if (b0 == 0xE0) {
+                b1_ok = (b1 >= 0xA0 && b1 <= 0xBF);
+            } else if (b0 == 0xED) {
+                b1_ok = (b1 >= 0x80 && b1 <= 0x9F);
+            } else {
+                b1_ok = (b1 >= 0x80 && b1 <= 0xBF);
+            }
+            if (b1_ok && (b2 & 0xC0) == 0x80) {
+                p += 3;
+                continue;
+            }
+        }
+        /* 4-byte sequence: U+10000..U+10FFFF */
+        else if (b0 >= 0xF0 && b0 <= 0xF4) {
+            unsigned char b1 = p[1];
+            unsigned char b2 = (b1 != '\0') ? p[2] : 0;
+            unsigned char b3 = (b2 != '\0') ? p[3] : 0;
+            int b1_ok = 0;
+
+            if (b0 == 0xF0) {
+                b1_ok = (b1 >= 0x90 && b1 <= 0xBF);
+            } else if (b0 == 0xF4) {
+                b1_ok = (b1 >= 0x80 && b1 <= 0x8F);
+            } else {
+                b1_ok = (b1 >= 0x80 && b1 <= 0xBF);
+            }
+            if (b1_ok && (b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80) {
+                p += 4;
+                continue;
+            }
+        }
+
+        *p = '?';
+        p++;
+    }
+}
+
 /* Convert Eventinfo to json */
 char *Eventinfo_to_jsonstr(const Eventinfo *lf)
 {
@@ -258,6 +329,7 @@ char *Eventinfo_to_jsonstr(const Eventinfo *lf)
 
     out = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
+    json_force_utf8(out);
     return out;
 }
 
@@ -432,5 +504,6 @@ char *Archiveinfo_to_jsonstr(const Eventinfo *lf)
 
     out = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
+    json_force_utf8(out);
     return out;
 }

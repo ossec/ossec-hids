@@ -12,6 +12,8 @@
 #ifndef __AR_H
 #define __AR_H
 
+#include <stddef.h>
+
 /* Recipient agents */
 #define ALL_AGENTS      0000001
 #define REMOTE_AGENT    0000002
@@ -67,6 +69,14 @@ int ar_safe_argument(const char *value);
  * Returns 1 if so, else 0.
  */
 int ar_safe_hostname(const char *value);
+
+/**
+ * Clean srcip for active response: strip "::ffff:" IPv4-mapped prefix and,
+ * for IPv6 link-local literals with a safe "%<zone>" suffix, copy the bare
+ * IPv6 address into buf and return buf. Any other value with '%' is returned
+ * unchanged so callers reject it (ANT-2026-N1BSOUYK).
+ */
+const char *ar_clean_srcip(const char *srcip, char *buf, size_t size);
 
 /**
  * Build the remoted active-response header that precedes the command.

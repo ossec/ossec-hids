@@ -124,6 +124,46 @@ int main(void)
     expect_eq("host netgroup", ar_safe_hostname("@admins"), 0);
     expect_eq("host semi", ar_safe_hostname("host.example.com;x"), 0);
 
+    /* ar_clean_srcip: ::ffff: and IPv6 %zone stripping (ANT-2026-N1BSOUYK). */
+    {
+        char buf[64];
+
+        expect_str("clean ipv4", ar_clean_srcip("192.0.2.1", buf, sizeof(buf)),
+                   "192.0.2.1");
+        expect_str("clean mapped", ar_clean_srcip("::ffff:192.0.2.1", buf, sizeof(buf)),
+                   "192.0.2.1");
+        expect_str("clean ipv6 plain", ar_clean_srcip("2001:db8::1", buf, sizeof(buf)),
+                   "2001:db8::1");
+        expect_str("clean ipv6 zone eth0",
+                   ar_clean_srcip("fe80::5054:ff:fe12:3456%eth0", buf, sizeof(buf)),
+                   "fe80::5054:ff:fe12:3456");
+        expect_str("clean ipv6 zone vlan",
+                   ar_clean_srcip("fe80::1%eth0.100", buf, sizeof(buf)),
+                   "fe80::1");
+        expect_str("clean ipv6 zone index",
+                   ar_clean_srcip("fe80::1%12", buf, sizeof(buf)),
+                   "fe80::1");
+        /* Invalid/unsafe zoned values must be returned unchanged so callers reject them. */
+        expect_str("reject empty zone",
+                   ar_clean_srcip("fe80::1%", buf, sizeof(buf)),
+                   "fe80::1%");
+        expect_str("reject semi zone",
+                   ar_clean_srcip("fe80::1%eth0;x", buf, sizeof(buf)),
+                   "fe80::1%eth0;x");
+        expect_str("reject dash zone",
+                   ar_clean_srcip("fe80::1%-x", buf, sizeof(buf)),
+                   "fe80::1%-x");
+        expect_str("reject ipv4 zone",
+                   ar_clean_srcip("192.0.2.1%eth0", buf, sizeof(buf)),
+                   "192.0.2.1%eth0");
+        expect_str("reject host zone",
+                   ar_clean_srcip("host.example.com%eth0", buf, sizeof(buf)),
+                   "host.example.com%eth0");
+        expect_str("reject small buf",
+                   ar_clean_srcip("fe80::1%eth0", buf, 4),
+                   "fe80::1%eth0");
+    }
+
     if (failures) {
         fprintf(stderr, "FAIL: ar_expect_test (%d)\n", failures);
         return 1;

@@ -254,10 +254,10 @@ int analysisd_analyze_event(Eventinfo *lf)
 
     /* Flood window is TLS per process/match shard (no global lastmsg_mutex). */
     if (lf->decoder_info->type == SYSLOG) {
-        if (LastMsg_Stats(lf->full_log) == 1) {
+        if (LastMsg_Stats(lf->full_log, lf->location) == 1) {
             return 0;
         }
-        LastMsg_Change(lf->full_log);
+        LastMsg_Change(lf->full_log, lf->location);
     }
 
     if (lf->decoder_info->accumulate == 1) {
@@ -458,15 +458,30 @@ int analysisd_analyze_event(Eventinfo *lf)
 
                 if ((*rule_ar)->ar_cmd->expect & USERNAME) {
                     const char *uname = OS_ARUsername(lf);
-                    if (!uname || !OS_PRegex(uname, "^[a-zA-Z._0-9@?-]*$")) {
-                        if (uname) {
-                            merror(CRAFTED_USER, ARGV0, uname);
+                    int has_srcip = ((*rule_ar)->ar_cmd->expect & SRCIP) != 0;
+                    int has_raw_user = ((lf->dstuser && lf->dstuser[0]) ||
+                                        (lf->srcuser && lf->srcuser[0]));
+
+                    if (!uname) {
+                        /* For srcip,user commands, a decoded "-" must not
+                         * cancel the IP block (ANT-2026-196RVVV9). */
+                        if (!has_srcip || !has_raw_user) {
+                            do_ar = 0;
                         }
-                        do_ar = 0;
+                    } else if (!OS_PRegex(uname, "^[a-zA-Z._0-9@?-]*$")) {
+                        merror(CRAFTED_USER, ARGV0, uname);
+                        /* Only cancel if this response does not also block
+                         * srcip; OS_Exec() replaces unsafe names with '-'. */
+                        if (!has_srcip) {
+                            do_ar = 0;
+                        }
                     }
                 }
                 if ((*rule_ar)->ar_cmd->expect & SRCIP) {
-                    if (!lf->srcip || !OS_PRegex(lf->srcip, "^[a-zA-Z.:_0-9-]*$")) {
+                    char ip_buf[128];
+                    const char *clean_ip = ar_clean_srcip(lf->srcip, ip_buf, sizeof(ip_buf));
+
+                    if (!clean_ip || !OS_PRegex(clean_ip, "^[a-zA-Z.:_0-9-]*$")) {
                         if (lf->srcip) {
                             merror(CRAFTED_IP, ARGV0, lf->srcip);
                         }

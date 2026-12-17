@@ -406,7 +406,9 @@ int FTS_Init()
         }
 
         ig_file_lines++;
-        if (*_line != '\0') {
+        /* Skip all-space records written by older versions for events lacking
+         * the rule's <ignore> fields (ANT-2026-P3VJF1T3). */
+        if (_line[strspn(_line, " ")] != '\0') {
             IG_Add(_line);
         }
     }
@@ -421,10 +423,31 @@ int FTS_Init()
     return (1);
 }
 
+/* Check if the rule ignores on a field that the event does not have. */
+static int IG_Missing(int named, const char *field)
+{
+    return (named && (!field || *field == '\0'));
+}
+
 /* Add a pattern to be ignored */
 void AddtoIGnore(Eventinfo *lf)
 {
     char _line[OS_FLSIZE + 1];
+    int fields = lf->generated_rule->ignore;
+
+    /* A field that the rule ignores on and the event does not have would
+     * be stored empty, like an unselected field, and match every other
+     * event lacking that field (ANT-2026-P3VJF1T3). Store nothing instead. */
+    if (IG_Missing(fields & FTS_NAME, lf->decoder_info->name) ||
+            IG_Missing(fields & FTS_ID, lf->id) ||
+            IG_Missing(fields & FTS_DSTUSER, lf->dstuser) ||
+            IG_Missing(fields & FTS_SRCIP, lf->srcip) ||
+            IG_Missing(fields & FTS_DSTIP, lf->dstip) ||
+            IG_Missing(fields & FTS_DATA, lf->data) ||
+            IG_Missing(fields & FTS_SYSTEMNAME, lf->systemname) ||
+            IG_Missing(fields & FTS_LOCATION, lf->location)) {
+        return;
+    }
 
     _line[OS_FLSIZE] = '\0';
 
@@ -549,17 +572,54 @@ int FTS(Eventinfo *lf)
 
     /* Check if from the last FTS events, we had at least 3 "similars" before.
      * If yes, we just ignore it.
+     *
+     * When the decoder's <fts> includes location or system_name, prefix the
+     * similarity string with that origin and grow the prefix threshold by its
+     * length so probes on one host cannot suppress first-time alerts on
+     * another host (ANT-2026-E109DXC9).
      */
     if (lf->decoder_info->type == IDS) {
+        char sim_line[OS_FLSIZE + 1];
+        size_t prefix_len = 0;
+        size_t sim_min = fts_minsize_for_str;
+
+        sim_line[OS_FLSIZE] = '\0';
+        if ((lf->decoder_info->fts & (FTS_LOCATION | FTS_SYSTEMNAME)) != 0) {
+            const char *loc = (lf->decoder_info->fts & FTS_LOCATION) && lf->location
+                              ? lf->location : "";
+            const char *sys = (lf->decoder_info->fts & FTS_SYSTEMNAME) && lf->systemname
+                              ? lf->systemname : "";
+            int n = snprintf(sim_line, sizeof(sim_line), "%s %s ", loc, sys);
+
+            if (n > 0 && (size_t)n < OS_FLSIZE) {
+                size_t copy_len = strlen(_line);
+                prefix_len = (size_t)n;
+                if (copy_len > OS_FLSIZE - prefix_len) {
+                    copy_len = OS_FLSIZE - prefix_len;
+                }
+                memcpy(sim_line + prefix_len, _line, copy_len);
+                sim_line[prefix_len + copy_len] = '\0';
+                sim_min = prefix_len + fts_minsize_for_str;
+                if (sim_min > OS_FLSIZE) {
+                    sim_min = OS_FLSIZE;
+                }
+            } else {
+                memcpy(sim_line, _line, sizeof(sim_line));
+            }
+        } else {
+            memcpy(sim_line, _line, sizeof(sim_line));
+        }
+
         fts_node = OSList_GetLastNode(fts_list);
         while (fts_node) {
-            if (OS_StrHowClosedMatch((char *)fts_node->data, _line) >
-                    fts_minsize_for_str) {
+            if (OS_StrHowClosedMatch((char *)fts_node->data, sim_line) >
+                    sim_min) {
                 number_of_matches++;
 
                 /* We go and add this new entry to the list */
                 if (number_of_matches > 2) {
-                    _line[fts_minsize_for_str] = '\0';
+                    sim_line[sim_min] = '\0';
+                    memcpy(_line, sim_line, sim_min + 1);
                     break;
                 }
             }
@@ -567,7 +627,7 @@ int FTS(Eventinfo *lf)
             fts_node = OSList_GetPrevNode(fts_list);
         }
 
-        os_strdup(_line, line_for_list);
+        os_strdup(sim_line, line_for_list);
         if (!OSList_AddData(fts_list, line_for_list)) {
             free(line_for_list);
         }

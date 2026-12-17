@@ -184,7 +184,8 @@ REGRESSION_BINS = \
 	issue_logcollector_rotation \
 	issue_2508_fim_maint_race \
 	issue_syscheckd_posix_hardening \
-	issue_syscheckd_medium_related
+	issue_syscheckd_medium_related \
+	issue_analysisd_low_hardening
 
 .PHONY: all check clean
 
@@ -1094,6 +1095,31 @@ issue_syscheckd_medium_related: \
 		-Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lz -lssl -lcrypto
 
+# analysisd Low hardening batch (4UZC3FU2, E109DXC9, P3VJF1T3, AB8Q8UYK, PCEZVF2S, O4OQSADO, 6FDVGL5B, HYO32RRF).
+issue_analysisd_low_hardening: \
+		tests/regressions/issue_analysisd_low_hardening.c \
+		analysisd/stats.c analysisd/fts.c analysisd/decoders/hostinfo.c \
+		analysisd/dodiff.c analysisd/format/to_json.c analysisd/format/json_extended.c \
+		analysisd/accumulator.c analysisd/eventinfo.c analysisd/eventinfo_list.c \
+		os_crypto.a shared.a libcJSON.a
+	$(CC) $(CFLAGS) -DTESTRULE -DOSSEC_IG_TEST -DFTS_QUEUE=\"queue/fts/fts-queue\" \
+		-DIG_QUEUE=\"queue/fts/ig-queue\" \
+		-I./analysisd -c analysisd/fts.c -o analysisd/fts-adlow.o
+	$(CC) $(CFLAGS) -DOSSEC_HOSTINFO_TEST -DHOSTINFO_FILE=\"queue/fts/hostinfo\" \
+		-I./analysisd -I./analysisd/decoders -c analysisd/decoders/hostinfo.c \
+		-o analysisd/decoders/hostinfo-adlow.o
+	$(CC) $(CFLAGS) -DDIFF_DIR=\"queue/diff\" \
+		-I./analysisd -c analysisd/dodiff.c -o analysisd/dodiff-adlow.o
+	$(CC) $(CFLAGS) -I./analysisd -I./external/cJSON -o $@ \
+		tests/regressions/issue_analysisd_low_hardening.c \
+		analysisd/stats.c analysisd/fts-adlow.o \
+		analysisd/decoders/hostinfo-adlow.o analysisd/dodiff-adlow.o \
+		analysisd/format/to_json.c analysisd/format/json_extended.c \
+		analysisd/accumulator.c analysisd/eventinfo.c analysisd/eventinfo_list.c \
+		-Wl,--start-group os_crypto.a shared.a os_regex.a os_net.a os_xml.a os_zlib.a \
+		libcJSON.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lz -lssl -lcrypto
+
 # ANT-2026-SNXGRHGA: execd must not strcmp NULL IP on incomplete AR requests.
 issue_snxgrhga_execd_null_deref: \
 		tests/regressions/issue_snxgrhga_execd_null_deref.c \
@@ -1979,4 +2005,5 @@ clean:
 		syscheckd/fim_dir-wfu.o syscheckd/fim_hash-wfu.o \
 		syscheckd/fim_reconcile-wfu.o syscheckd/run_check-wfu.o \
 		syscheckd/syscheck_path-wfu.o shared/win_path-wfu.o \
-		analysisd/decoders/syscheck-2508.o shared/read-agents-2508.o
+		analysisd/decoders/syscheck-2508.o shared/read-agents-2508.o \
+		analysisd/fts-adlow.o analysisd/decoders/hostinfo-adlow.o analysisd/dodiff-adlow.o
