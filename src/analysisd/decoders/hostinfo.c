@@ -16,20 +16,118 @@
 #include "eventinfo.h"
 #include "alerts/alerts.h"
 
+#ifndef HOSTINFO_FILE
 #define HOSTINFO_FILE   "/queue/fts/hostinfo"
+#endif
 #define HOST_HOST       "Host: "
-/*#define HOST_PORT       " open ports: "
-#define HOST_CHANGED    "Host information changed."
-#define HOST_NEW        "New host information added."*/
-#define PREV_OPEN       "Previously"
+#define HI_DEFAULT_STORE_SIZE 16384
+
+typedef struct _hi_entry {
+    char *ip;
+    char *ports;
+} hi_entry;
 
 /* Local variables */
 static int hi_err = 0;
+static int hi_store_size = HI_DEFAULT_STORE_SIZE;
+static unsigned long hi_file_lines = 0;
+static unsigned long hi_live_count = 0;
 static char _hi_buf[OS_MAXSTR + 1];
 static FILE *_hi_fp = NULL;
+static OSHash *_hi_store = NULL;
+static OSList *_hi_list = NULL;
 #ifndef WIN32
 static pthread_mutex_t hostinfo_mutex = PTHREAD_MUTEX_INITIALIZER;
 #endif
+
+static void HI_FreeEntry(void *data)
+{
+    hi_entry *ent = (hi_entry *)data;
+
+    if (!ent) {
+        return;
+    }
+    if (_hi_store && ent->ip) {
+        (void)OSHash_Delete(_hi_store, ent->ip);
+    }
+    if (hi_live_count > 0) {
+        hi_live_count--;
+    }
+    free(ent->ip);
+    free(ent->ports);
+    free(ent);
+}
+
+/* Rewrite queue/fts/hostinfo from the in-memory store once superseded/evicted
+ * lines exceed half the file (ANT-2026-AB8Q8UYK). */
+static void HI_Compact(void)
+{
+    OSListNode *node;
+    unsigned long min_lines = (hi_live_count > 0) ? (hi_live_count * 2) : 64;
+
+    if (!_hi_fp || !_hi_list || hi_file_lines <= 64 || hi_file_lines < min_lines) {
+        return;
+    }
+
+    fflush(_hi_fp);
+    if (ftruncate(fileno(_hi_fp), 0) == -1) {
+        return;
+    }
+    fseek(_hi_fp, 0, SEEK_SET);
+
+    hi_file_lines = 0;
+    node = OSList_GetFirstNode(_hi_list);
+    while (node) {
+        hi_entry *ent = (hi_entry *)node->data;
+        if (ent && ent->ip && ent->ports) {
+            fprintf(_hi_fp, "%s%s\n", ent->ip, ent->ports);
+            hi_file_lines++;
+        }
+        node = OSList_GetNextNode(_hi_list);
+    }
+    fflush(_hi_fp);
+}
+
+/* Insert or update an entry in the bounded in-memory hostinfo store.
+ * Returns: 0 if unchanged, 1 if new host, 2 if existing host ports changed. */
+static int HI_Set(const char *ip, const char *ports)
+{
+    hi_entry *ent;
+
+    if (!_hi_store || !_hi_list) {
+        return (1);
+    }
+
+    ent = (hi_entry *)OSHash_Get(_hi_store, ip);
+    if (ent != NULL) {
+        char *new_ports;
+
+        if (strcmp(ent->ports, ports) == 0) {
+            return (0);
+        }
+        os_strdup(ports, new_ports);
+        free(ent->ports);
+        ent->ports = new_ports;
+        return (2);
+    }
+
+    os_calloc(1, sizeof(hi_entry), ent);
+    os_strdup(ip, ent->ip);
+    os_strdup(ports, ent->ports);
+
+    if (!OSList_AddData(_hi_list, ent)) {
+        free(ent->ip);
+        free(ent->ports);
+        free(ent);
+        return (1);
+    }
+    if (OSHash_Add(_hi_store, ent->ip, ent) != 2) {
+        /* Duplicate or OOM; entry remains owned by _hi_list */
+        return (1);
+    }
+    hi_live_count++;
+    return (1);
+}
 
 /* Hostinfo decoders, one per event type. Events keep pointing at theirs after
  * they left the decode thread, so they are never written after HostinfoInit().
@@ -102,6 +200,72 @@ void HostinfoInit()
         return;
     }
 
+#ifdef OSSEC_HOSTINFO_TEST
+    hi_store_size = HI_DEFAULT_STORE_SIZE;
+#else
+    hi_store_size = getDefine_Int("analysisd",
+                                  "hostinfo_store_size",
+                                  1024, 1000000);
+#endif
+
+    if (_hi_list != NULL) {
+        OSListNode *node;
+
+        while ((node = OSList_GetFirstNode(_hi_list)) != NULL) {
+            OSList_DeleteThisNode(_hi_list, node);
+        }
+        free(_hi_list);
+        _hi_list = NULL;
+    }
+    if (_hi_store != NULL) {
+        OSHash_Free(_hi_store);
+        _hi_store = NULL;
+    }
+    hi_file_lines = 0;
+    hi_live_count = 0;
+
+    _hi_store = OSHash_Create();
+    if (_hi_store) {
+        OSHash_setSize(_hi_store, (unsigned int)hi_store_size);
+    }
+    _hi_list = OSList_Create();
+    if (_hi_list) {
+        OSList_SetMaxSize(_hi_list, hi_store_size);
+        OSList_SetFreeDataPointer(_hi_list, HI_FreeEntry);
+    }
+
+    /* Load existing hostinfo database once into memory (ANT-2026-AB8Q8UYK). */
+    fseek(_hi_fp, 0, SEEK_SET);
+    while (fgets(_hi_buf, OS_MAXSTR - 1, _hi_fp) != NULL) {
+        char *nl;
+        char *sp;
+
+        if (_hi_buf[0] == '\n' || _hi_buf[0] == '#') {
+            continue;
+        }
+        nl = strchr(_hi_buf, '\n');
+        if (nl) {
+            *nl = '\0';
+        }
+        hi_file_lines++;
+
+        sp = strchr(_hi_buf, ' ');
+        if (!sp || sp == _hi_buf) {
+            continue;
+        }
+        *sp = '\0';
+        /* Restore leading space on ports (matches DecodeHostinfo format). */
+        {
+            char ports_buf[OS_MAXSTR + 1];
+
+            snprintf(ports_buf, sizeof(ports_buf), " %s", sp + 1);
+            (void)HI_Set(_hi_buf, ports_buf);
+        }
+    }
+#ifndef TESTRULE
+    HI_Compact();
+#endif
+
     /* Clear the buffer */
     memset(_hi_buf, '\0', OS_MAXSTR + 1);
 
@@ -125,27 +289,23 @@ static FILE *HI_File(void)
  */
 static int DecodeHostinfo_unlocked(Eventinfo *lf)
 {
-    int changed = 0;
-    size_t bf_size;
-
+    int state;
     char *ip;
     char *portss;
     char *tmpstr;
 
     char buffer[OS_MAXSTR + 1];
-    char opened[OS_MAXSTR + 1];
     FILE *fp;
 
-    /* Check maximum number of errors */
+    /* Check maximum number of database errors */
     if (hi_err > 30) {
         merror("%s: Too many errors handling host information db. "
                "Ignoring it.", ARGV0);
         return (0);
     }
 
-    /* Zero buffers */
+    /* Zero buffer */
     buffer[OS_MAXSTR] = '\0';
-    opened[OS_MAXSTR] = '\0';
     fp = HI_File();
     if (!fp) {
         merror("%s: Error handling host information database.", ARGV0);
@@ -156,12 +316,10 @@ static int DecodeHostinfo_unlocked(Eventinfo *lf)
     /* Copy log to buffer */
     strncpy(buffer, lf->log, OS_MAXSTR);
 
-    /* Get IP */
+    /* Get IP: malformed input must not increment hi_err (ANT-2026-PCEZVF2S). */
     tmpstr = __go_after(buffer, HOST_HOST);
     if (!tmpstr) {
-        merror("%s: Error handling host information database.", ARGV0);
-        hi_err++;
-
+        debug1("%s: DEBUG: Invalid host information message received.", ARGV0);
         return (0);
     }
 
@@ -169,9 +327,7 @@ static int DecodeHostinfo_unlocked(Eventinfo *lf)
     ip = tmpstr;
     tmpstr = strchr(tmpstr, ',');
     if (!tmpstr) {
-        merror("%s: Error handling host information database.", ARGV0);
-        hi_err++;
-
+        debug1("%s: DEBUG: Invalid host information message received.", ARGV0);
         return (0);
     }
     *tmpstr = '\0';
@@ -183,44 +339,29 @@ static int DecodeHostinfo_unlocked(Eventinfo *lf)
     if (tmpstr) {
         *tmpstr = '\0';
     }
-    bf_size = strlen(ip);
-
-    /* Read the file and search for a possible entry */
-    while (fgets(_hi_buf, OS_MAXSTR - 1, fp) != NULL) {
-        /* Ignore blank lines and lines with a comment */
-        if (_hi_buf[0] == '\n' || _hi_buf[0] == '#') {
-            continue;
-        }
-
-        /* Remove newline */
-        tmpstr = strchr(_hi_buf, '\n');
-        if (tmpstr) {
-            *tmpstr = '\0';
-        }
-
-        /* Check for IP */
-        if (strncmp(ip, _hi_buf, bf_size) == 0) {
-            /* Cannot use strncmp to avoid errors with crafted files */
-            if (strcmp(portss, _hi_buf + bf_size) == 0) {
-                return (0);
-            } else {
-                char *tmp_ports;
-
-                tmp_ports = _hi_buf + (bf_size + 1);
-                snprintf(opened, OS_MAXSTR, "%s %s", PREV_OPEN, tmp_ports);
-                changed = 1;
-            }
-        }
+    if (ip[0] == '\0') {
+        debug1("%s: DEBUG: Invalid host information message received.", ARGV0);
+        return (0);
     }
 
-    /* Add the new entry at the end of the file */
+    /* O(1) lookup/update in bounded memory store (ANT-2026-AB8Q8UYK). */
+    state = HI_Set(ip, portss);
+    if (state == 0) {
+        return (0);
+    }
+
+    /* Persist new/updated entry and compact when superseded lines grow. */
     fseek(fp, 0, SEEK_END);
     fprintf(fp, "%s%s\n", ip, portss);
+    fflush(fp);
+    hi_file_lines++;
+#ifndef TESTRULE
+    HI_Compact();
+#endif
 
     /* Set decoder */
-    if (changed == 1) {
+    if (state == 2) {
         lf->decoder_info = hostinfo_dec_mod;
-        /* lf->generated_rule->last_events[0] = opened; */
     } else {
         lf->decoder_info = hostinfo_dec_new;
     }

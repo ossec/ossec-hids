@@ -90,6 +90,50 @@ int ar_safe_hostname(const char *value)
     return isalpha((unsigned char)*label) ? 1 : 0;
 }
 
+const char *ar_clean_srcip(const char *srcip, char *buf, size_t size)
+{
+    const char *pct;
+    const char *p;
+    size_t addr_len;
+    int colons = 0;
+
+    if (!srcip) {
+        return NULL;
+    }
+
+    if (strncmp(srcip, "::ffff:", 7) == 0) {
+        srcip += 7;
+    }
+
+    pct = strchr(srcip, '%');
+    if (!pct) {
+        return srcip;
+    }
+
+    addr_len = (size_t)(pct - srcip);
+    if (addr_len == 0 || !buf || addr_len >= size) {
+        return srcip;
+    }
+
+    /* Only strip %<zone> from an IPv6 literal (hex digits and >= 2 colons)
+     * whose zone identifier itself is a safe argument with no '%'. */
+    for (p = srcip; p < pct; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c == ':') {
+            colons++;
+        } else if (!isxdigit(c)) {
+            return srcip;
+        }
+    }
+    if (colons < 2 || !ar_safe_argument(pct + 1)) {
+        return srcip;
+    }
+
+    memcpy(buf, srcip, addr_len);
+    buf[addr_len] = '\0';
+    return buf;
+}
+
 int ar_parse_expect(const char *expect_str)
 {
     int expect = 0;

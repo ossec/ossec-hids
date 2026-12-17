@@ -47,19 +47,29 @@ static int mindiff = 0;
 static int percent_diff = 20;
 
 /* Last msgs flood window. TLS so each process/match shard owns private state
- * (LastMsg runs only on the analyze path; one process thread owns each shard). */
-static __thread char *_lastmsg;
-static __thread char *_prevlast;
-static __thread char *_pprevlast;
+ * (LastMsg runs only on the analyze path; one process thread owns each shard).
+ * Each entry stores both log text and location so one agent or remote syslog
+ * device cannot drop another source's identical event (ANT-2026-4UZC3FU2). */
+typedef struct _lastmsg_entry {
+    char *log;
+    char *location;
+} lastmsg_entry;
+
+static __thread lastmsg_entry _lastmsg_win[3];
+static __thread int _lastmsg_ready = 0;
 
 static void lastmsg_ensure_init(void)
 {
-    if (_lastmsg) {
+    int i;
+
+    if (_lastmsg_ready) {
         return;
     }
-    os_strdup(" ", _lastmsg);
-    os_strdup(" ", _prevlast);
-    os_strdup(" ", _pprevlast);
+    for (i = 0; i < 3; i++) {
+        os_strdup(" ", _lastmsg_win[i].log);
+        os_strdup("", _lastmsg_win[i].location);
+    }
+    _lastmsg_ready = 1;
 }
 
 
@@ -455,21 +465,21 @@ int Start_Hour()
     return (0);
 }
 
-/* Check if the message received is repeated to avoid
- * floods of the same message
+/* Check if the message received is repeated from the same location to avoid
+ * floods of the same message (ANT-2026-4UZC3FU2).
  */
-int LastMsg_Stats(const char *log)
+int LastMsg_Stats(const char *log, const char *location)
 {
+    const char *loc = location ? location : "";
+    int i;
+
     lastmsg_ensure_init();
 
-    if (strcmp(log, _lastmsg) == 0) {
-        return 1;
-    }
-    if (strcmp(log, _prevlast) == 0) {
-        return 1;
-    }
-    if (strcmp(log, _pprevlast) == 0) {
-        return 1;
+    for (i = 0; i < 3; i++) {
+        if (strcmp(log, _lastmsg_win[i].log) == 0 &&
+                strcmp(loc, _lastmsg_win[i].location) == 0) {
+            return 1;
+        }
     }
     return 0;
 }
@@ -477,13 +487,17 @@ int LastMsg_Stats(const char *log)
 /* If the message is not repeated, rearrange the last
  * received messages
  */
-void LastMsg_Change(const char *log)
+void LastMsg_Change(const char *log, const char *location)
 {
+    const char *loc = location ? location : "";
+
     lastmsg_ensure_init();
 
-    free(_pprevlast);
-    _pprevlast = _prevlast;
-    _prevlast = _lastmsg;
-    os_strdup(log, _lastmsg);
+    free(_lastmsg_win[2].log);
+    free(_lastmsg_win[2].location);
+    _lastmsg_win[2] = _lastmsg_win[1];
+    _lastmsg_win[1] = _lastmsg_win[0];
+    os_strdup(log, _lastmsg_win[0].log);
+    os_strdup(loc, _lastmsg_win[0].location);
 }
 

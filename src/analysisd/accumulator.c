@@ -196,13 +196,25 @@ Eventinfo *Accumulate(Eventinfo *lf)
     /* Accumulator state is keyed by OSSEC agent as well as hostname: since
      * #1668 lf->hostname is the syslog hostname parsed from the log line,
      * which any agent can forge to seed the entries another agent's events
-     * will read srcip/dstuser from. Prefer agent_name as doDiff() does. */
-    result = snprintf(_key, sizeof(_key), "%s %s %s %s",
-                      lf->agent_name ? lf->agent_name : "",
-                      lf->hostname ? lf->hostname : "",
-                      lf->decoder_info->name,
-                      lf->id
-                     );
+     * will read srcip/dstuser from. For non-agent events (remote syslog or
+     * manager-local files), scope by lf->location so one syslog sender cannot
+     * poison another host's alerts; wrap agent_name in parentheses so an agent
+     * named like an IP cannot collide with a syslog sender (ANT-2026-HYO32RRF). */
+    if (lf->agent_name && lf->agent_name[0] != '\0') {
+        result = snprintf(_key, sizeof(_key), "(%s) %s %s %s",
+                          lf->agent_name,
+                          lf->hostname ? lf->hostname : "",
+                          lf->decoder_info->name,
+                          lf->id
+                         );
+    } else {
+        result = snprintf(_key, sizeof(_key), "%s %s %s %s",
+                          lf->location ? lf->location : "",
+                          lf->hostname ? lf->hostname : "",
+                          lf->decoder_info->name,
+                          lf->id
+                         );
+    }
     if (result < 0 || (unsigned)result >= sizeof(_key)) {
         debug1("accumulator: DEBUG: error setting accumulator key, id:%s,name:%s",
                lf->id, lf->decoder_info->name);

@@ -17,8 +17,12 @@
 #define FTS_QUEUE "queue/fts/fts-queue"
 #define IG_QUEUE  "queue/fts/ig-queue"
 #else
+#ifndef FTS_QUEUE
 #define FTS_QUEUE "/queue/fts/fts-queue"
+#endif
+#ifndef IG_QUEUE
 #define IG_QUEUE  "/queue/fts/ig-queue"
+#endif
 #endif
 
 int FTS_Init(void);

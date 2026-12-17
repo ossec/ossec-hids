@@ -30,6 +30,7 @@ const char *OS_ARUsername(const Eventinfo *lf)
 void OS_Exec(int execq, int arq, const Eventinfo *lf, const active_response *ar)
 {
     char exec_msg[OS_SIZE_1024 + 1];
+    char ip_buf[128];
     const char *ip;
     const char *user;
     char *filename = NULL;
@@ -41,9 +42,12 @@ void OS_Exec(int execq, int arq, const Eventinfo *lf, const active_response *ar)
 
     /* Clean the IP */
     if (lf->srcip && (ar->ar_cmd->expect & SRCIP)) {
-        if (strncmp(lf->srcip, "::ffff:", 7) == 0) {
-            ip = lf->srcip + 7;
-        } else {
+        ip = ar_clean_srcip(lf->srcip, ip_buf, sizeof(ip_buf));
+        /* A link-local address is meaningful only on its own link: do not
+         * strip %zone for responses targeting other hosts (all, server,
+         * defined-agent), so ar_safe_argument() refuses them (ANT-2026-N1BSOUYK). */
+        if (ip == ip_buf &&
+                (ar->location & (AS_ONLY | ALL_AGENTS | SPECIFIC_AGENT))) {
             ip = lf->srcip;
         }
 
@@ -96,11 +100,13 @@ void OS_Exec(int execq, int arq, const Eventinfo *lf, const active_response *ar)
     if (ar->ar_cmd->expect & USERNAME) {
         const char *uname = OS_ARUsername(lf);
         if (uname) {
-            /* A bad account name must not cancel a response that also
-             * blocks the source address. "-" is the existing placeholder
-             * and the account scripts reject it.
+            /* A bad or over-long account name must not cancel a response that
+             * also blocks the source address. "-" is the existing placeholder
+             * and the account scripts reject it (ANT-2026-196RVVV9).
              */
-            if (ar_safe_argument(uname)) {
+            if (ar_safe_argument(uname) &&
+                    strchr(uname, ':') == NULL &&
+                    strlen(uname) <= 256) {
                 user = uname;
             } else {
                 merror("%s: Active response '%s': unsafe user name replaced with '-'.",
