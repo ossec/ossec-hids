@@ -51,7 +51,10 @@ static int alert_has(const char *needle)
 {
     int i;
 
-    for (i = 0; i < 256 && rootcheck.alert_msg[i]; i++) {
+    if (!rootcheck.alert_msg) {
+        return (0);
+    }
+    for (i = 0; rootcheck.alert_msg[i]; i++) {
         if (strstr(rootcheck.alert_msg[i], needle) != NULL) {
             return (1);
         }
@@ -61,12 +64,7 @@ static int alert_has(const char *needle)
 
 static void clear_alerts(void)
 {
-    int i;
-
-    for (i = 0; i < 256 && rootcheck.alert_msg[i]; i++) {
-        free(rootcheck.alert_msg[i]);
-        rootcheck.alert_msg[i] = NULL;
-    }
+    rk_alert_clear();
 }
 
 int main(void)
@@ -75,7 +73,6 @@ int main(void)
     char comma_dir[sizeof(uploads) + 4];
     char marker[sizeof(comma_dir) + 16];
     char comma_file[sizeof(uploads) + 20];
-    char *alert_slot[256];
     int rc;
     int failed = 0;
     int i;
@@ -88,8 +85,7 @@ int main(void)
     }
 
     memset(&rootcheck, 0, sizeof(rootcheck));
-    memset(alert_slot, 0, sizeof(alert_slot));
-    rootcheck.alert_msg = alert_slot;
+    rk_alert_clear();
     rootcheck.notify = SYSLOG;
 
     snprintf(uploads, sizeof(uploads), "%s/uploads", workdir);

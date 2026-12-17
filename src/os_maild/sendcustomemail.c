@@ -295,16 +295,31 @@ int OS_SendCustomEmail(char **to, char *subject, char *smtpserver, char *from, c
         }
     }
 
-    /* Send subject */
-    memset(snd_msg, '\0', 128);
-    snprintf(snd_msg, 127, SUBJECT, subject);
+    /* Send subject (dedicated buffer so 116+ char subjects keep CRLF,
+     * ANT-2026-ZXG2POO3). */
+    {
+        char safe_subj[256];
+        char subject_hdr[sizeof(SUBJECT) + sizeof(safe_subj)];
+        size_t i = 0, j = 0;
 
-    if (sendmail) {
-        fprintf(sendmail, "%s", snd_msg);
-        fprintf(sendmail, ENDHEADER);
-    } else {
-        OS_SendTCP(socket, snd_msg);
-        OS_SendTCP(socket, ENDHEADER);
+        if (subject) {
+            while (subject[i] != '\0' && j < sizeof(safe_subj) - 1) {
+                if (subject[i] != '\r' && subject[i] != '\n') {
+                    safe_subj[j++] = subject[i];
+                }
+                i++;
+            }
+        }
+        safe_subj[j] = '\0';
+        snprintf(subject_hdr, sizeof(subject_hdr), SUBJECT, safe_subj);
+
+        if (sendmail) {
+            fprintf(sendmail, "%s", subject_hdr);
+            fprintf(sendmail, ENDHEADER);
+        } else {
+            OS_SendTCP(socket, subject_hdr);
+            OS_SendTCP(socket, ENDHEADER);
+        }
     }
 
     /* Send body */

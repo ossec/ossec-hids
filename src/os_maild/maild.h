@@ -16,6 +16,10 @@
 #define MAX_SEND_ERRORS     6    /* SMTP failures before backoff (issue #1890) */
 #define SMTP_BACKOFF_SEC    30   /* Pause after too many SMTP failures */
 
+/* Return code from OS_Sendmail() when the SMTP relay explicitly answered
+ * 4xx/5xx after end-of-DATA (not a timeout/no-reply) (ANT-2026-LSDKP724). */
+#define MAIL_MSG_REFUSED    (-2)
+
 /* Each timeout is x * 5 */
 #define NEXTMAIL_TIMEOUT    2    /* Time to check for next msg - 5 */
 #define DEFAULT_TIMEOUT     18   /* socket read timeout - 18 (*5)*/
@@ -83,7 +87,8 @@ int OS_Sendsms(MailConfig *mail, struct tm *p, MailMsg *sms_msg,
  * Every alert of the batch goes to every recipient marked FULL_FORMAT in
  * gran_set_override, so pass one OS_SplitMailBatch() group and its gran_set.
  * group_subject/group_subject_level: grouped subject (level 0 or empty = per-message).
- * Frees all batch nodes. */
+ * Caller owns and frees batch. Returns 0 on success, MAIL_MSG_REFUSED when
+ * the relay explicitly refused the message after DATA, or OS_INVALID. */
 int OS_Sendmail(MailConfig *mail, struct tm *p, MailNode *batch,
                 const int *gran_set_override, const char *group_subject,
                 unsigned int group_subject_level) __attribute__((nonnull(1, 2, 3)));

@@ -537,25 +537,24 @@ int rkcl_get_entry(FILE *fp, const char *msg, OSList *p_list)
             char **p_alert_msg = rootcheck.alert_msg;
 
             while (1) {
+                const char *entry_msg = (p_alert_msg && p_alert_msg[j])
+                                        ? p_alert_msg[j] : "";
+
                 if (ref[0] != '\0') {
                     snprintf(op_msg, OS_SIZE_1024, "%s %s.%s"
                              " Reference: %s .", msg, name,
-                             p_alert_msg[j] ? p_alert_msg[j] : "\0",
-                             ref);
+                             entry_msg, ref);
                 } else {
                     snprintf(op_msg, OS_SIZE_1024, "%s %s.%s", msg,
-                             name, p_alert_msg[j] ? p_alert_msg[j] : "\0");
+                             name, entry_msg);
                 }
 
                 if ((type == RKCL_TYPE_DIR) || (j == 0)) {
                     notify_rk(ALERT_POLICY_VIOLATION, op_msg);
                 }
 
-                if (p_alert_msg[j]) {
-                    free(p_alert_msg[j]);
-                    p_alert_msg[j] = NULL;
+                if (p_alert_msg && p_alert_msg[j]) {
                     j++;
-
                     if (!p_alert_msg[j]) {
                         break;
                     }
@@ -563,13 +562,9 @@ int rkcl_get_entry(FILE *fp, const char *msg, OSList *p_list)
                     break;
                 }
             }
+            rk_alert_clear();
         } else {
-            int j = 0;
-            while (rootcheck.alert_msg[j]) {
-                free(rootcheck.alert_msg[j]);
-                rootcheck.alert_msg[j] = NULL;
-                j++;
-            }
+            rk_alert_clear();
 
             /* Check if this entry is required for the rest of the file */
             if (condition & RKCL_COND_REQ) {

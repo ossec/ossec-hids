@@ -35,12 +35,126 @@ void FreeTimeoutEntry(timeout_data *timeout_entry)
     free(timeout_entry);
 }
 
+/* Returns index of filename argument for filename-only commands (user == "-"
+ * and srcip == "-"), or 0 if the command is keyed on user or srcip.
+ * An address or account identifies the response on its own (ANT-2026-7H490OG8). */
+static int ExecdFilenameArg(char *const *args)
+{
+    int last = 0;
+
+    if (!args || !args[0] || !args[2] || !args[3]) {
+        return (0);
+    }
+    if (strcmp(args[2], "-") != 0 || strcmp(args[3], "-") != 0) {
+        return (0);
+    }
+    while (args[last]) {
+        last++;
+    }
+    last--;
+    if (last < 7 || strcmp(args[last], "-") == 0) {
+        return (0);
+    }
+    return (last);
+}
+
+/* Compare location and filename (args[6..end]) when either command is
+ * filename-only. Returns 1 if both refer to the same file (or neither is
+ * filename-only), 0 otherwise (ANT-2026-7H490OG8). */
+static int ExecdSameFile(char *const *a, char *const *b)
+{
+    int fa = ExecdFilenameArg(a);
+    int fb = ExecdFilenameArg(b);
+    int k;
+
+    if (fa == 0 && fb == 0) {
+        return (1);
+    }
+    if (fa != fb) {
+        return (0);
+    }
+    for (k = 6; k <= fa; k++) {
+        if (!a[k] || !b[k] || strcmp(a[k], b[k]) != 0) {
+            return (0);
+        }
+    }
+    return (1);
+}
+
+/* Replace entry->command with a copy of new_args while preserving entry's
+ * stored action (DELETE_ENTRY in command[1]) so host-deny.sh sees the new
+ * alert id on both the deferred add and its later delete (ANT-2026-AUQ62BNY). */
+static void TakeTimeoutArgs(timeout_data *entry, char *const *new_args)
+{
+    char **copy;
+    int count = 0;
+    int k;
+    char **old;
+
+    if (!entry || !new_args) {
+        return;
+    }
+
+    while (new_args[count]) {
+        count++;
+    }
+    os_calloc((size_t)(count + 1), sizeof(char *), copy);
+    for (k = 0; k < count; k++) {
+        if (k == 1 && entry->command && entry->command[1]) {
+            os_strdup(entry->command[1], copy[k]);
+        } else {
+            os_strdup(new_args[k], copy[k]);
+        }
+    }
+    copy[count] = NULL;
+
+    old = entry->command;
+    entry->command = copy;
+    if (old) {
+        char **p = old;
+        while (*p) {
+            free(*p);
+            p++;
+        }
+        free(old);
+    }
+}
+
+void ExecdRepeatedKey(char *dst, size_t dst_sz, char *const *args)
+{
+    int fidx;
+    size_t used;
+    int k;
+
+    if (!dst || dst_sz == 0) {
+        return;
+    }
+    dst[0] = '\0';
+    if (!args || !args[0] || !args[2] || !args[3]) {
+        return;
+    }
+
+    snprintf(dst, dst_sz, "%s %s %s", args[0], args[2], args[3]);
+    fidx = ExecdFilenameArg(args);
+    if (fidx > 0) {
+        used = strlen(dst);
+        for (k = 6; k <= fidx && used + 2 < dst_sz; k++) {
+            int n = snprintf(dst + used, dst_sz - used, " %s", args[k]);
+            if (n < 0 || (size_t)n >= dst_sz - used) {
+                break;
+            }
+            used += (size_t)n;
+        }
+    }
+}
+
 /* Walk the timeout list for a duplicate of timeout_args.
  * Returns 1 if the request is incomplete or already pending (caller must
  * not ExecCmd / re-add). Incomplete requests (missing user/IP) must not
- * strcmp NULL slots (ANT-2026-SNXGRHGA). Match script, user, and IP so
- * user-keyed commands like disable-account (IP always '-') do not suppress
- * other accounts (ANT-2026-2LGOJR12).
+ * strcmp NULL slots (ANT-2026-SNXGRHGA). Match script, user, IP, and (for
+ * filename-only commands) location + filename (ANT-2026-2LGOJR12,
+ * ANT-2026-7H490OG8). When a matching entry's delete is still running,
+ * queue a deferred re-add instead of blocking in waitpid() (ANT-2026-AUQ62BNY).
  */
 int ExecdTimeoutDupCheck(OSList *timeout_list, char **timeout_args,
                          int timeout_value,
@@ -49,6 +163,8 @@ int ExecdTimeoutDupCheck(OSList *timeout_list, char **timeout_args,
 {
     OSListNode *timeout_node;
     int added_before = 0;
+
+    (void)childcount;
 
     if (!timeout_args) {
         return (1);
@@ -75,31 +191,18 @@ int ExecdTimeoutDupCheck(OSList *timeout_list, char **timeout_args,
 
         if ((strcmp(list_entry->command[3], timeout_args[3]) == 0) &&
                 (strcmp(list_entry->command[2], timeout_args[2]) == 0) &&
-                (strcmp(list_entry->command[0], timeout_args[0]) == 0)) {
-            /* It timed out and its "delete" is still running. Let that
-             * finish before the command is added again. Only this request
-             * waits; the entry is no longer an active block. Windows runs
-             * each command synchronously and does not record a pid.
-             */
-#ifndef WIN32
-            if (list_entry->delete_pid > 0) {
-                pid_t got;
-
-                do {
-                    got = waitpid(list_entry->delete_pid, NULL, 0);
-                } while (got < 0 && errno == EINTR);
-
-                if (got > 0 && childcount && *childcount > 0) {
-                    (*childcount)--;
-                }
-
-                OSList_DeleteCurrentlyNode(timeout_list);
-                FreeTimeoutEntry(list_entry);
-                return (0);
+                (strcmp(list_entry->command[0], timeout_args[0]) == 0) &&
+                ExecdSameFile(list_entry->command, timeout_args)) {
+            /* If its "delete" is still running, do not block the main loop in
+             * waitpid(). Queue a deferred re-add on this entry so the new
+             * "add" runs right after the delete child is reaped
+             * (ANT-2026-AUQ62BNY). */
+            if (list_entry->delete_pid > 0 && !list_entry->readd) {
+                TakeTimeoutArgs(list_entry, timeout_args);
+                list_entry->readd = 1;
+                list_entry->time_to_block = timeout_value;
+                return (1);
             }
-#else
-            (void)childcount;
-#endif
 
             added_before = 1;
             list_entry->time_of_addition = curr_time;
@@ -111,9 +214,7 @@ int ExecdTimeoutDupCheck(OSList *timeout_list, char **timeout_args,
                 char *ntimes = NULL;
                 char rkey[256];
 
-                rkey[255] = '\0';
-                snprintf(rkey, 255, "%s %s %s", list_entry->command[0],
-                         timeout_args[2], timeout_args[3]);
+                ExecdRepeatedKey(rkey, sizeof(rkey), timeout_args);
 
                 if ((ntimes = (char *) OSHash_Get(repeated_hash, rkey))) {
                     int ntimes_int = 0;
@@ -172,6 +273,14 @@ int ExecdTimeoutReapDelete(OSList *timeout_list, pid_t pid)
 
         entry = (timeout_data *)node->data;
         if (entry && entry->delete_pid == pid) {
+            if (entry->readd) {
+                /* A new "add" was queued while this delete ran; clear
+                 * delete_pid and leave the entry listed so the next
+                 * ExecdTimeoutLaunchDeletes() pass launches the "add"
+                 * (ANT-2026-AUQ62BNY). */
+                entry->delete_pid = 0;
+                return (1);
+            }
             OSList_DeleteCurrentlyNode(timeout_list);
             FreeTimeoutEntry(entry);
             return (1);

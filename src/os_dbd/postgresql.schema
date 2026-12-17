@@ -65,6 +65,7 @@ CREATE TABLE location
     name            VARCHAR(128)    NOT NULL,
     PRIMARY KEY  (id, server_id)
     );
+CREATE INDEX location_server_name ON location (server_id, name);
 
 CREATE TABLE data
     (

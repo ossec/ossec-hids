@@ -128,6 +128,16 @@ void *OSSECAlert_Decoder_Exec(Eventinfo *lf)
         agent_file[0] = '\0';
     }
 
+    /* Neutralize "->" in forwarded Location: text so a log line cannot inject
+     * another agent's "(name) addr->" marker into lf->location (ANT-2026-M98UL20X). */
+    {
+        char *p = oa_location;
+        while ((p = strstr(p, "->")) != NULL) {
+            p[1] = '-';
+            p += 2;
+        }
+    }
+
     snprintf(oa_newlocation, 255, "%s|%s", lf->location, oa_location);
     free(lf->location);
     os_strdup(oa_newlocation, lf->location);

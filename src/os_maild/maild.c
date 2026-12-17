@@ -10,6 +10,7 @@
 #include "shared.h"
 #include "maild.h"
 #include "mail_list.h"
+#include "mail_utils.h"
 #include "sms_queue.h"
 #ifdef USE_SMTP_CURL
 #include <curl/curl.h>
@@ -445,21 +446,60 @@ static void *mail_send_worker(void *arg)
             }
         }
 
-        /* OS_Sendmail frees the group */
+        int send_rc;
+
         strncpy(subject, highest->mail->subject, SUBJECT_SIZE);
         subject[SUBJECT_SIZE] = '\0';
         subject_level = highest->mail->level;
         gran_set = group->mail->gran_set;
-        group->mail->gran_set = NULL;
 
-        if (OS_Sendmail(mail, &tm_copy, group, gran_set, subject,
-                        subject_level) < 0) {
+        send_rc = OS_Sendmail(mail, &tm_copy, group, gran_set, subject,
+                              subject_level);
+        if (send_rc == MAIL_MSG_REFUSED && group->next != NULL) {
+            /* Relay explicitly refused the grouped mail (4xx/5xx after DATA).
+             * Retry each alert individually so one rejected alert cannot drop
+             * others grouped with it, respecting maxperhour (ANT-2026-LSDKP724). */
+            MailNode *cur = group;
+            group = NULL;
+
+            while (cur) {
+                MailNode *next = cur->next;
+
+                if (mail->maxperhour > 0 && sent >= mail->maxperhour) {
+                    os_mutex_lock(&mail_send_mu);
+                    OS_MailListLock();
+                    OS_RequeueMailBatch(cur);
+                    OS_MailListUnlock();
+                    os_mutex_unlock(&mail_send_mu);
+                    break;
+                }
+
+                cur->next = NULL;
+                strncpy(subject, cur->mail->subject, SUBJECT_SIZE);
+                subject[SUBJECT_SIZE] = '\0';
+                if (OS_Sendmail(mail, &tm_copy, cur, cur->mail->gran_set,
+                                subject, cur->mail->level) < 0) {
+                    char safe_subj[SUBJECT_SIZE + 1];
+                    mail_sanitize_header_value(subject, safe_subj,
+                                               sizeof(safe_subj));
+                    merror("%s: ERROR: SMTP server '%s' refused alert mail "
+                           "(Subject: %s).", ARGV0, mail->smtpserver,
+                           safe_subj);
+                } else {
+                    sent++;
+                }
+                OS_FreeMailBatch(cur);
+                cur = next;
+            }
+        } else if (send_rc < 0) {
             merror(SNDMAIL_ERROR, ARGV0, mail->smtpserver);
         } else {
             sent++;
         }
 
-        free(gran_set);
+        if (group) {
+            OS_FreeMailBatch(group);
+        }
     }
 
     mail_worker_finished(sent);

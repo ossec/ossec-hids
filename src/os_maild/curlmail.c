@@ -605,7 +605,14 @@ static int send_one_mail(CURL *curl, MailConfig *mail, struct tm *p,
 
     res = curl_easy_perform(curl);
     if (res != CURLE_OK) {
+        long resp_code = 0;
+
         log_smtp_curl_perform_failure(curl, res, curl_errbuf);
+        if (!sms_only &&
+                curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &resp_code) == CURLE_OK &&
+                resp_code >= 400 && resp_code <= 599) {
+            ret = MAIL_MSG_REFUSED;
+        }
         goto done;
     }
 
@@ -613,9 +620,6 @@ static int send_one_mail(CURL *curl, MailConfig *mail, struct tm *p,
 done:
     curl_slist_free_all(recipients);
     curl_slist_free_all(resolve_list);
-    if (!sms_only) {
-        free_mail_batch(mailmsg);
-    }
     return ret;
 }
 
@@ -633,21 +637,17 @@ int OS_Sendmail(MailConfig *mail, struct tm *p, MailNode *batch,
     if (mail->smtpserver && mail->smtpserver[0] == '/') {
         /* Local sendmail path (e.g. /usr/sbin/sendmail) is not supported in USE_SMTP_CURL builds. */
         merror("%s: Invalid smtp_server configuration: local sendmail paths are not supported when built with USE_SMTP_CURL. Please configure smtp_server as an SMTP host[:port].", ARGV0);
-        free_mail_batch(batch);
         return (OS_INVALID);
     }
 
     curl = curl_easy_init();
     if (!curl) {
         merror("%s: curl_easy_init failed.", ARGV0);
-        free_mail_batch(batch);
         return (OS_INVALID);
     }
 
-    if (send_one_mail(curl, mail, p, batch, gran_override, group_subject,
-                      group_subject_level, 0) < 0) {
-        ret = OS_INVALID;
-    }
+    ret = send_one_mail(curl, mail, p, batch, gran_override, group_subject,
+                        group_subject_level, 0);
 
     curl_easy_cleanup(curl);
     return ret;

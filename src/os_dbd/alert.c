@@ -16,6 +16,40 @@
 static int __DBSelectLocation(const char *location, const DBConfig *db_config) __attribute__((nonnull));
 static int __DBInsertLocation(const char *location, const DBConfig *db_config) __attribute__((nonnull));
 
+#ifndef MAX_CACHED_LOCATIONS
+/* Upper bound on db_config->location_hash entries so one agent cannot
+ * exhaust ossec-dbd memory via unique location strings (ANT-2026-0KJ6QZN2). */
+#define MAX_CACHED_LOCATIONS 32768
+#endif
+
+static unsigned int cached_locations = 0;
+
+static void __DBFlushLocations(DBConfig *db_config)
+{
+    unsigned int row;
+
+    if (!db_config || !db_config->location_hash) {
+        cached_locations = 0;
+        return;
+    }
+
+    for (row = 0; row <= db_config->location_hash->rows; row++) {
+        OSHashNode *curr_node = db_config->location_hash->table[row];
+        while (curr_node) {
+            free(curr_node->data);
+            curr_node->data = NULL;
+            curr_node = curr_node->next;
+        }
+    }
+
+    OSHash_Free(db_config->location_hash);
+    db_config->location_hash = OSHash_Create();
+    if (!db_config->location_hash) {
+        ErrorExit(MEM_ERROR, ARGV0, errno, strerror(errno));
+    }
+    cached_locations = 0;
+}
+
 /*
  * Build a SQL token for a nullable string column: unquoted NULL, or a
  * single-quoted literal. Escapes the field in place when present (same
@@ -162,6 +196,10 @@ int OS_Alert_InsertDB(const alert_data *al_data, DBConfig *db_config)
      * srcip/dstip already go through sql_nullable_str() → osdb_escapestr()
      */
     osdb_escapestr(al_data->location);
+    /* location.name is VARCHAR(128). Cap once here for the hash key and both
+     * location queries so over-long names cannot truncate the SQL statement or
+     * exceed the column width (ANT-2026-1SPTWHEW). */
+    osdb_cap_field(al_data->location, 128);
     if (al_data->srcgeoip) {
         /* MySQL tld column takes %.2s of srcgeoip; still must not carry '. */
         osdb_escapestr(al_data->srcgeoip);
@@ -205,10 +243,17 @@ int OS_Alert_InsertDB(const alert_data *al_data, DBConfig *db_config)
             return (0);
         }
 
-        /* Add to hash */
+        /* Add to hash (flush if full so memory stays bounded, ANT-2026-0KJ6QZN2) */
+        if (cached_locations >= MAX_CACHED_LOCATIONS) {
+            __DBFlushLocations(db_config);
+        }
         os_calloc(1, sizeof(int), loc_id);
         *loc_id = location_id;
-        OSHash_Add(db_config->location_hash, al_data->location, loc_id);
+        if (OSHash_Add(db_config->location_hash, al_data->location, loc_id) == 2) {
+            cached_locations++;
+        } else {
+            free(loc_id);
+        }
     }
 
     i = 0;

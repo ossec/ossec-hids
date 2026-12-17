@@ -54,6 +54,9 @@ void OS_CreateMailList(int maxsize);
 /* Free an email node */
 void FreeMail(MailNode *ml);
 
+/* Free an entire detached batch linked via ->next */
+void OS_FreeMailBatch(MailNode *batch);
+
 /* Free email msg */
 void FreeMailMsg(MailMsg *ml);
 

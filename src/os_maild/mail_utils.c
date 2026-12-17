@@ -116,6 +116,32 @@ int mail_safe_envelope_value(const char *src, char *dst, size_t dst_size)
     return (dst[0] != '\0') ? 0 : -1;
 }
 
+char *mail_subject_start(char *location)
+{
+    char *sep;
+    const char *p;
+
+    if (!location) {
+        return (NULL);
+    }
+
+    /* For "hostname->(agent) addr->file", advance past "hostname->" so the
+     * mail subject identifies the authenticated agent rather than the log
+     * line's forged hostname. A hostname contains no spaces, distinguishing
+     * it from "(agent) addr->..." (ANT-2026-AG6WLF3P). */
+    sep = strstr(location, "->");
+    if (sep && sep[2] == '(') {
+        for (p = location; p < sep; p++) {
+            if (*p == ' ' || *p == '\t') {
+                return (location);
+            }
+        }
+        return (sep + 2);
+    }
+
+    return (location);
+}
+
 char *mail_subject_host_cut(char *location)
 {
     char *subject_host;

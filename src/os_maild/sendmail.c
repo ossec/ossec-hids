@@ -62,21 +62,6 @@ static int mail_gran_format(const MailConfig *mail, const int *gran_override,
     return 0;
 }
 
-static void free_mail_batch(MailNode *batch)
-{
-    MailNode *n;
-
-    if (!batch) {
-        return;
-    }
-
-    while (batch) {
-        n = batch;
-        batch = batch->next;
-        FreeMail(n);
-    }
-}
-
 static int sms_gran_format(const MailConfig *mail, const int *gran_override, int i)
 {
     if (gran_override) {
@@ -420,12 +405,13 @@ int OS_Sendsms(MailConfig *mail, struct tm *p, MailMsg *sms_msg,
         OS_SendTCP(socket, snd_msg);
     }
 
-    memset(snd_msg, '\0', 128);
+    char subject_hdr[sizeof(SUBJECT) + sizeof(safe_addr)];
+
     mail_safe_header_addr(sms_msg->subject, safe_addr, sizeof(safe_addr));
-    snprintf(snd_msg, 127, SUBJECT, safe_addr);
+    snprintf(subject_hdr, sizeof(subject_hdr), SUBJECT, safe_addr);
 
     if (sendmail) {
-        fprintf(sendmail, "%s", snd_msg);
+        fprintf(sendmail, "%s", subject_hdr);
         fprintf(sendmail, ENDHEADER);
         mail_send_body(sendmail, socket, sms_msg->body);
 
@@ -433,7 +419,7 @@ int OS_Sendsms(MailConfig *mail, struct tm *p, MailMsg *sms_msg,
             merror(WAITPID_ERROR, ARGV0, errno, strerror(errno));
         }
     } else {
-        OS_SendTCP(socket, snd_msg);
+        OS_SendTCP(socket, subject_hdr);
         OS_SendTCP(socket, ENDHEADER);
         mail_send_body(sendmail, socket, sms_msg->body);
 
@@ -540,6 +526,7 @@ int OS_Sendmail(MailConfig *mail, struct tm *p, MailNode *batch,
     char *msg;
     char snd_msg[128];
     char safe_addr[256];
+    char subject_hdr[sizeof(SUBJECT) + sizeof(safe_addr)];
     char cc_addrs[MAIL_CC_VALUE_MAX + 1];
     char cc_hdr[MAIL_HEADER_LINE_MAX + 3];
     int crlf_warned = 0;
@@ -553,11 +540,10 @@ int OS_Sendmail(MailConfig *mail, struct tm *p, MailNode *batch,
     }
 
     if (!mail->smtpserver || !mail->from) {
-        free_mail_batch(batch);
         return (OS_INVALID);
     }
 
-#define mail_send_fail(code) do { free_mail_batch(batch); return (code); } while (0)
+#define mail_send_fail(code) do { return (code); } while (0)
 
     /* Finalize Cc set before any RCPT TO so envelope and headers stay aligned. */
     if (mail_build_full_cc(mail, gran_override, cc_addrs, sizeof(cc_addrs),
@@ -847,22 +833,20 @@ int OS_Sendmail(MailConfig *mail, struct tm *p, MailNode *batch,
         }
     }
 
-    /* Send subject */
-    memset(snd_msg, '\0', 128);
-
-    /* Use snapshotted grouped subject when provided */
+    /* Send subject (dedicated buffer so 116+ char subjects never lose CRLF,
+     * ANT-2026-ZXG2POO3). */
     if (group_subject_level != 0 && group_subject && group_subject[0] != '\0') {
         mail_safe_header_addr(group_subject, safe_addr, sizeof(safe_addr));
     } else {
         mail_safe_header_addr(mailmsg->mail->subject, safe_addr, sizeof(safe_addr));
     }
-    snprintf(snd_msg, 127, SUBJECT, safe_addr);
+    snprintf(subject_hdr, sizeof(subject_hdr), SUBJECT, safe_addr);
 
     if (sendmail) {
-        fprintf(sendmail, "%s", snd_msg);
+        fprintf(sendmail, "%s", subject_hdr);
         fprintf(sendmail, ENDHEADER);
     } else {
-        OS_SendTCP(socket, snd_msg);
+        OS_SendTCP(socket, subject_hdr);
         OS_SendTCP(socket, ENDHEADER);
     }
 
@@ -874,9 +858,6 @@ int OS_Sendmail(MailConfig *mail, struct tm *p, MailNode *batch,
         mailmsg = mailmsg->next;
     } while (mailmsg);
 
-    free_mail_batch(batch);
-    batch = NULL;
-
     if (sendmail) {
         if (pclose(sendmail) == -1) {
             merror(WAITPID_ERROR, ARGV0, errno, strerror(errno));
@@ -886,12 +867,18 @@ int OS_Sendmail(MailConfig *mail, struct tm *p, MailNode *batch,
         OS_SendTCP(socket, ENDDATA);
         msg = OS_RecvTCP(socket, OS_SIZE_1024);
         if (mail->strict_checking && ((msg == NULL) || (!OS_Match(VALIDMAIL, msg)))) {
+            int rc = OS_INVALID;
             merror(END_DATA_ERROR);
+            /* Only return MAIL_MSG_REFUSED when the relay explicitly answered
+             * 4xx/5xx (not on timeout/NULL reply where it may have accepted). */
             if (msg) {
+                if (msg[0] == '4' || msg[0] == '5') {
+                    rc = MAIL_MSG_REFUSED;
+                }
                 free(msg);
             }
             close(socket);
-            return (OS_INVALID);
+            return (rc);
         }
 
         /* Check msg, since it may be null */

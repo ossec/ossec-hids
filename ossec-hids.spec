@@ -382,7 +382,9 @@ install -m 0644 src/os_dbd/mysql.schema ${RPM_BUILD_ROOT}%{_datadir}/ossec/contr
 install -m 0644 src/os_dbd/postgresql.schema ${RPM_BUILD_ROOT}%{_datadir}/ossec/contrib
 install -m 0644 src/os_dbd/upgrade-agent-1363-mysql.sql ${RPM_BUILD_ROOT}%{_datadir}/ossec/contrib
 install -m 0644 src/os_dbd/upgrade-location-id-mysql.sql ${RPM_BUILD_ROOT}%{_datadir}/ossec/contrib
+install -m 0644 src/os_dbd/upgrade-location-index-mysql.sql ${RPM_BUILD_ROOT}%{_datadir}/ossec/contrib
 install -m 0644 src/os_dbd/upgrade-agent-1363-postgresql.sql ${RPM_BUILD_ROOT}%{_datadir}/ossec/contrib
+install -m 0644 src/os_dbd/upgrade-location-index-postgresql.sql ${RPM_BUILD_ROOT}%{_datadir}/ossec/contrib
 install -m 0644 src/os_dbd/convert-db-ipv6.sql ${RPM_BUILD_ROOT}%{_datadir}/ossec/contrib
 install -m 0550 src/init/ossec-{client,server}.sh ${RPM_BUILD_ROOT}%{_localstatedir}/ossec/bin
 install -m 0550 src/agentlessd/scripts/* ${RPM_BUILD_ROOT}%{_localstatedir}/ossec/agentless
@@ -793,6 +795,7 @@ fi
 %{_datadir}/ossec/contrib/mysql.schema
 %{_datadir}/ossec/contrib/upgrade-agent-1363-mysql.sql
 %{_datadir}/ossec/contrib/upgrade-location-id-mysql.sql
+%{_datadir}/ossec/contrib/upgrade-location-index-mysql.sql
 %{_datadir}/ossec/contrib/convert-db-ipv6.sql
 
 %files postgres
@@ -800,6 +803,7 @@ fi
 %{_localstatedir}/ossec/bin/ossec-pgsql-dbd
 %{_datadir}/ossec/contrib/postgresql.schema
 %{_datadir}/ossec/contrib/upgrade-agent-1363-postgresql.sql
+%{_datadir}/ossec/contrib/upgrade-location-index-postgresql.sql
 
 # Changes
 %changelog
