@@ -120,9 +120,11 @@ int realtime_checksumfile(const char *file_name)
 
                     /* fim_win_acl_change_text() already no-ops unless the
                      * new sum carries an ACL digest/snapshot that changed,
-                     * so do not gate on sum_off (legacy 7/8-flag cache). */
+                     * so do not gate on sum_off (legacy 7/8-flag cache).
+                     * Cap ACL diff text at 4096 bytes so alerts stay under
+                     * OS_MAXSTR - OS_HEADER_SIZE (ANT-2026-BWI3SKMH). */
                     if (fim_win_acl_change_text(buf + sum_off, c_sum,
-                                                acl_txt, (size_t)OS_MAXSTR + 1) > 0) {
+                                                acl_txt, 4096) > 0) {
                         snprintf(alert_msg, OS_MAXSTR, "%s %s\n%s",
                                  sum_only, fim_msg_name(file_name), acl_txt);
                     } else {
@@ -227,27 +229,53 @@ int realtime_checksumfile(const char *file_name)
         /* New file */
         char *c;
         int i;
+        int found = 0;
         int read_rc = 0;
         buf = strdup(file_name);
 
-        /* Find container directory */
+        /* Find container directory (normalize trailing slashes so
+         * "/srv/slash/" matches "/srv/slash" and "/" itself,
+         * ANT-2026-K4MNBCDL). */
+        while (buf != NULL) {
+            size_t blen;
 
-        while (c = strrchr(buf, '/'), c && c != buf) {
-            *c = '\0';
+            c = strrchr(buf, '/');
+            if (c == NULL) {
+                break;
+            }
+            if (c == buf) {
+                if (buf[1] == '\0') {
+                    break;
+                }
+                buf[1] = '\0';
+            } else {
+                *c = '\0';
+            }
+            blen = strlen(buf);
+            while (blen > 1 && buf[blen - 1] == '/') {
+                blen--;
+                buf[blen] = '\0';
+            }
 
-            for (i = 0; syscheck.dir[i]; i++) {
-                if (strcmp(syscheck.dir[i], buf) == 0) {
+            for (i = 0; syscheck.dir && syscheck.dir[i]; i++) {
+                size_t dlen = strlen(syscheck.dir[i]);
+
+                while (dlen > 1 && syscheck.dir[i][dlen - 1] == '/') {
+                    dlen--;
+                }
+                if (dlen == blen && strncmp(syscheck.dir[i], buf, dlen) == 0) {
                     debug1("%s: DEBUG: Scanning new file '%s' with options for directory '%s'.", ARGV0, file_name, buf);
                     /* New realtime paths are files; read_dir() would opendir()
                      * and WARN on ENOENT races for ephemeral names (#1792).
                      */
                     read_rc = read_file(file_name, syscheck.opts[i],
                                         syscheck.filerestrict[i]);
+                    found = 1;
                     break;
                 }
             }
 
-            if (syscheck.dir[i]) {
+            if (found) {
                 break;
             }
         }
@@ -283,8 +311,27 @@ typedef struct _rt_pend {
     unsigned long long due;
     int attempts;
     int missing_seen;
+    int moved_dir;
     struct _rt_pend *next;
 } rt_pend;
+
+static const char *rt_dir_sep(const char *dir)
+{
+    size_t len;
+
+    if (dir == NULL || dir[0] == '\0') {
+        return ("");
+    }
+    len = strlen(dir);
+    if (dir[len - 1] == '/'
+#ifdef WIN32
+            || dir[len - 1] == '\\'
+#endif
+       ) {
+        return ("");
+    }
+    return ("/");
+}
 
 static rt_pend *rt_pend_head = NULL;
 static OSHash *rt_pend_hash = NULL;
@@ -365,7 +412,11 @@ static int rt_path_missing(const char *path)
 #ifdef WIN32
     if (fim_win_stat(path, &st) < 0 && (errno == ENOENT || errno == ENOTDIR))
 #else
-    if (lstat(path, &st) < 0 && (errno == ENOENT || errno == ENOTDIR))
+    /* Use fim_lstat_monitored() and treat ELOOP as missing so replacing a
+     * moved directory with a symlink cannot keep stale entries alive
+     * (ANT-2026-2RRKV12F). */
+    if (fim_lstat_monitored(path, &st) < 0 &&
+            (errno == ENOENT || errno == ENOTDIR || errno == ELOOP))
 #endif
     {
         return (1);
@@ -387,7 +438,7 @@ static void rt_pend_drop(rt_pend *prev, rt_pend *entry)
     free(entry);
 }
 
-void realtime_enqueue(const char *file_name)
+static void realtime_enqueue_ex(const char *file_name, int moved_dir)
 {
     rt_pend *entry;
     unsigned long long soon;
@@ -417,6 +468,9 @@ void realtime_enqueue(const char *file_name)
         /* Another notification arrived. Look again shortly, but do not
          * push the due time out or a busy file would never be read. */
         entry->missing_seen = 0;
+        if (moved_dir) {
+            entry->moved_dir = 1;
+        }
         if (rt_until(entry->due) > RT_FIRST_DELAY_MS) {
             entry->due = soon;
         }
@@ -426,6 +480,7 @@ void realtime_enqueue(const char *file_name)
     os_calloc(1, sizeof(rt_pend), entry);
     os_strdup(file_name, entry->path);
     entry->due = soon;
+    entry->moved_dir = moved_dir ? 1 : 0;
     if (OSHash_Add(rt_pend_hash, entry->path, entry) != 2) {
         free(entry->path);
         free(entry);
@@ -436,8 +491,19 @@ void realtime_enqueue(const char *file_name)
     rt_pend_head = entry;
 }
 
+void realtime_enqueue(const char *file_name)
+{
+    realtime_enqueue_ex(file_name, 0);
+}
+
 #if defined(INOTIFY_ENABLED) || defined(WIN32)
 static int realtime_overflow_pending(void);
+#endif
+#ifdef INOTIFY_ENABLED
+#define RT_ROOT_POLL_MS 1000
+static int rt_roots_have_watched(void);
+static unsigned long long rt_roots_next_ms(void);
+static void realtime_check_roots(void);
 #endif
 
 int realtime_pending_ms(void)
@@ -450,6 +516,13 @@ int realtime_pending_ms(void)
     /* Keep the main loop tight while overflow recoveries remain. */
     if (realtime_overflow_pending()) {
         return (0);
+    }
+#endif
+
+#ifdef INOTIFY_ENABLED
+    if (rt_roots_have_watched()) {
+        best = rt_roots_next_ms();
+        have = 1;
     }
 #endif
 
@@ -735,6 +808,15 @@ void realtime_pending_process(void)
     rt_pend *entry;
     rt_pend *prev;
     rt_pend *next;
+#ifdef INOTIFY_ENABLED
+    char **moved_dirs = NULL;
+    size_t moved_count = 0;
+    size_t moved_cap = 0;
+#endif
+
+#ifdef INOTIFY_ENABLED
+    realtime_check_roots();
+#endif
 
 #if defined(INOTIFY_ENABLED) || defined(WIN32)
     /* Run deferred overflow recovery before per-path checksums. */
@@ -753,7 +835,7 @@ void realtime_pending_process(void)
 
         /* Do not alert a delete on the first look. Editors replace a
          * file by unlinking it, and the new name appears a moment later. */
-        if (rt_path_missing(entry->path) && !entry->missing_seen) {
+        if (!entry->moved_dir && rt_path_missing(entry->path) && !entry->missing_seen) {
             entry->missing_seen = 1;
             entry->due = rt_due_after(RT_DELETE_CONFIRM_MS);
             prev = entry;
@@ -825,20 +907,409 @@ void realtime_pending_process(void)
             continue;
         }
 
+#ifdef INOTIFY_ENABLED
+        if (entry->moved_dir) {
+            char *mp = strdup(entry->path);
+            if (mp != NULL) {
+                if (moved_count >= moved_cap) {
+                    size_t ncap = moved_cap ? moved_cap * 2 : 8;
+                    char **tmp = (char **)realloc(moved_dirs, ncap * sizeof(char *));
+                    if (tmp != NULL) {
+                        moved_dirs = tmp;
+                        moved_cap = ncap;
+                    }
+                }
+                if (moved_count < moved_cap) {
+                    moved_dirs[moved_count++] = mp;
+                } else {
+                    free(mp);
+                }
+            }
+        }
+#endif
         rt_pend_drop(prev, entry);
     }
+
+#ifdef INOTIFY_ENABLED
+    /* Queue missing cached children of moved-away directories after the
+     * loop so rt_overflow_queue_missing() can safely append to rt_pend_head
+     * (ANT-2026-2RRKV12F). */
+    if (moved_dirs != NULL) {
+        size_t mi;
+
+        for (mi = 0; mi < moved_count; mi++) {
+            rt_overflow_queue_missing(moved_dirs[mi]);
+            free(moved_dirs[mi]);
+        }
+        free(moved_dirs);
+    }
+#endif
 }
 
 #ifdef INOTIFY_ENABLED
 #include <sys/inotify.h>
 
 #ifdef IN_DONT_FOLLOW
-#define REALTIME_MONITOR_FLAGS  IN_MODIFY|IN_ATTRIB|IN_MOVED_FROM|IN_MOVED_TO|IN_CREATE|IN_DELETE|IN_DELETE_SELF|IN_DONT_FOLLOW
+#define REALTIME_MONITOR_FLAGS  (IN_MODIFY|IN_ATTRIB|IN_MOVED_FROM|IN_MOVED_TO|IN_CREATE|IN_DELETE|IN_DELETE_SELF|IN_DONT_FOLLOW)
 #else
-#define REALTIME_MONITOR_FLAGS  IN_MODIFY|IN_ATTRIB|IN_MOVED_FROM|IN_MOVED_TO|IN_CREATE|IN_DELETE|IN_DELETE_SELF
+#define REALTIME_MONITOR_FLAGS  (IN_MODIFY|IN_ATTRIB|IN_MOVED_FROM|IN_MOVED_TO|IN_CREATE|IN_DELETE|IN_DELETE_SELF)
 #endif
 #define REALTIME_EVENT_SIZE     (sizeof (struct inotify_event))
 #define REALTIME_EVENT_BUFFER   (2048 * (REALTIME_EVENT_SIZE + 16))
+
+/* Per-daemon and per-owner inotify watch limits (ANT-2026-LY51GNUF). */
+typedef struct _rt_uid_quota {
+    uid_t uid;
+    int count;
+    time_t last_warn;
+} rt_uid_quota_t;
+
+static OSHash *rt_watch_owners = NULL;
+static rt_uid_quota_t *rt_uid_table = NULL;
+static size_t rt_uid_count = 0;
+static size_t rt_uid_cap = 0;
+static int rt_watch_total = 0;
+static int rt_watch_nonroot_total = 0;
+static time_t rt_daemon_limit_warn = 0;
+static int rt_kernel_max_watches = 0;
+
+/* Configured realtime root watch tracking (ANT-2026-QRSMMFBH). */
+typedef struct _rt_root_watch {
+    int cfg_idx;
+    int wd;
+    int missing;
+} rt_root_watch_t;
+
+static rt_root_watch_t *rt_roots = NULL;
+static size_t rt_roots_count = 0;
+static size_t rt_roots_cap = 0;
+static unsigned long long rt_root_next_check = 0;
+
+static int rt_is_configured_root(const char *dir)
+{
+    int i;
+    size_t dlen;
+
+    if (dir == NULL || syscheck.dir == NULL) {
+        return (-1);
+    }
+    dlen = strlen(dir);
+    while (dlen > 1 && dir[dlen - 1] == '/') {
+        dlen--;
+    }
+
+    for (i = 0; syscheck.dir[i] != NULL; i++) {
+        size_t clen = strlen(syscheck.dir[i]);
+
+        while (clen > 1 && syscheck.dir[i][clen - 1] == '/') {
+            clen--;
+        }
+        if (clen == dlen && strncmp(syscheck.dir[i], dir, dlen) == 0) {
+            return (i);
+        }
+    }
+    return (-1);
+}
+
+static unsigned int rt_watch_flags(const char *dir)
+{
+    unsigned int flags = REALTIME_MONITOR_FLAGS;
+
+#ifdef IN_DONT_FOLLOW
+    /* Follow symlinks only when watching a configured root entry itself
+     * (ANT-2026-QRSMMFBH). */
+    if (rt_is_configured_root(dir) >= 0) {
+        flags &= ~IN_DONT_FOLLOW;
+    }
+#else
+    (void)dir;
+#endif
+    return (flags);
+}
+
+static int rt_effective_max_watches(void)
+{
+    if (syscheck.max_watches > 0) {
+        return (syscheck.max_watches);
+    }
+    if (rt_kernel_max_watches <= 0) {
+        FILE *fp = fopen("/proc/sys/fs/inotify/max_user_watches", "r");
+        long val = 8192;
+
+        if (fp != NULL) {
+            if (fscanf(fp, "%ld", &val) != 1 || val < 128) {
+                val = 8192;
+            }
+            fclose(fp);
+        }
+        rt_kernel_max_watches = (val > 2097152) ? 2097152 : (int)val;
+    }
+    return (rt_kernel_max_watches / 2);
+}
+
+static rt_uid_quota_t *rt_uid_slot(uid_t uid, int create)
+{
+    size_t i;
+
+    for (i = 0; i < rt_uid_count; i++) {
+        if (rt_uid_table[i].uid == uid) {
+            return (&rt_uid_table[i]);
+        }
+    }
+    if (!create) {
+        return (NULL);
+    }
+    if (rt_uid_count >= rt_uid_cap) {
+        size_t ncap = rt_uid_cap ? rt_uid_cap * 2 : 16;
+        rt_uid_quota_t *tmp = (rt_uid_quota_t *)realloc(
+            rt_uid_table, ncap * sizeof(rt_uid_quota_t));
+        if (tmp == NULL) {
+            return (NULL);
+        }
+        rt_uid_table = tmp;
+        rt_uid_cap = ncap;
+    }
+    rt_uid_table[rt_uid_count].uid = uid;
+    rt_uid_table[rt_uid_count].count = 0;
+    rt_uid_table[rt_uid_count].last_warn = 0;
+    return (&rt_uid_table[rt_uid_count++]);
+}
+
+static int rt_watch_allow(uid_t uid, const char *dir)
+{
+    int daemon_lim = rt_effective_max_watches();
+    time_t now = time(NULL);
+
+    if (daemon_lim <= 0) {
+        return (1);
+    }
+
+    if (rt_watch_total >= daemon_lim) {
+        if (now - rt_daemon_limit_warn >= 3600) {
+            rt_daemon_limit_warn = now;
+            merror("%s: WARN: Realtime watch limit reached (%d); refusing new "
+                   "watch on '%s'. Raise syscheck.max_watches if needed.",
+                   ARGV0, daemon_lim, dir);
+        }
+        return (0);
+    }
+
+    if (uid != 0) {
+        int nonroot_pool = daemon_lim / 2;
+        int per_uid_lim = daemon_lim / 8;
+        rt_uid_quota_t *slot = rt_uid_slot(uid, 1);
+
+        if (nonroot_pool < 1) {
+            nonroot_pool = 1;
+        }
+        if (per_uid_lim < 1) {
+            per_uid_lim = 1;
+        }
+
+        if (rt_watch_nonroot_total >= nonroot_pool ||
+                (slot != NULL && slot->count >= per_uid_lim)) {
+            if (slot == NULL || (now - slot->last_warn) >= 3600) {
+                if (slot != NULL) {
+                    slot->last_warn = now;
+                }
+                merror("%s: WARN: Per-owner realtime watch limit reached for "
+                       "uid %lu (%d/%d); refusing watch on '%s'.",
+                       ARGV0, (unsigned long)uid,
+                       slot ? slot->count : 0, per_uid_lim, dir);
+            }
+            return (0);
+        }
+    }
+
+    return (1);
+}
+
+static void rt_watch_record(const char *wdchar, uid_t uid)
+{
+    rt_uid_quota_t *slot;
+    uid_t *stored;
+
+    if (rt_watch_owners == NULL) {
+        rt_watch_owners = OSHash_Create();
+    }
+    if (rt_watch_owners != NULL) {
+        stored = (uid_t *)malloc(sizeof(uid_t));
+        if (stored != NULL) {
+            *stored = uid;
+            if (OSHash_Add(rt_watch_owners, wdchar, stored) != 2) {
+                free(stored);
+            }
+        }
+    }
+
+    rt_watch_total++;
+    if (uid != 0) {
+        rt_watch_nonroot_total++;
+        slot = rt_uid_slot(uid, 1);
+        if (slot != NULL) {
+            slot->count++;
+        }
+    }
+}
+
+static void rt_watch_forget(const char *wdchar)
+{
+    uid_t *stored;
+
+    if (rt_watch_owners == NULL) {
+        return;
+    }
+    stored = (uid_t *)OSHash_Delete(rt_watch_owners, wdchar);
+    if (stored == NULL) {
+        return;
+    }
+
+    if (rt_watch_total > 0) {
+        rt_watch_total--;
+    }
+    if (*stored != 0) {
+        rt_uid_quota_t *slot = rt_uid_slot(*stored, 0);
+
+        if (rt_watch_nonroot_total > 0) {
+            rt_watch_nonroot_total--;
+        }
+        if (slot != NULL && slot->count > 0) {
+            slot->count--;
+        }
+    }
+    free(stored);
+}
+
+static void rt_root_record(const char *dir, int wd)
+{
+    int cfg = rt_is_configured_root(dir);
+    size_t i;
+
+    if (cfg < 0 || !(syscheck.opts[cfg] & CHECK_REALTIME)) {
+        return;
+    }
+
+    for (i = 0; i < rt_roots_count; i++) {
+        if (rt_roots[i].cfg_idx == cfg) {
+            rt_roots[i].wd = wd;
+            rt_roots[i].missing = 0;
+            return;
+        }
+    }
+    if (rt_roots_count >= rt_roots_cap) {
+        size_t ncap = rt_roots_cap ? rt_roots_cap * 2 : 16;
+        rt_root_watch_t *tmp = (rt_root_watch_t *)realloc(
+            rt_roots, ncap * sizeof(rt_root_watch_t));
+        if (tmp == NULL) {
+            return;
+        }
+        rt_roots = tmp;
+        rt_roots_cap = ncap;
+    }
+    rt_roots[rt_roots_count].cfg_idx = cfg;
+    rt_roots[rt_roots_count].wd = wd;
+    rt_roots[rt_roots_count].missing = 0;
+    rt_roots_count++;
+    if (rt_root_next_check == 0) {
+        rt_root_next_check = rt_due_after(RT_ROOT_POLL_MS);
+    }
+}
+
+static int rt_roots_have_watched(void)
+{
+    return (rt_roots_count > 0 && syscheck.realtime != NULL &&
+            syscheck.realtime->fd >= 0);
+}
+
+static unsigned long long rt_roots_next_ms(void)
+{
+    if (rt_root_next_check == 0) {
+        return (RT_ROOT_POLL_MS);
+    }
+    return (rt_until(rt_root_next_check));
+}
+
+static void realtime_purge_dirtb(void);
+
+static void realtime_check_roots(void)
+{
+    size_t i;
+
+    if (!rt_roots_have_watched()) {
+        return;
+    }
+    if (rt_root_next_check != 0 && rt_until(rt_root_next_check) > 0) {
+        return;
+    }
+    rt_root_next_check = rt_due_after(RT_ROOT_POLL_MS);
+
+    for (i = 0; i < rt_roots_count; i++) {
+        int cfg = rt_roots[i].cfg_idx;
+        const char *dir;
+        int probe_wd;
+
+        if (syscheck.dir == NULL || syscheck.dir[cfg] == NULL) {
+            continue;
+        }
+        dir = syscheck.dir[cfg];
+        probe_wd = inotify_add_watch(syscheck.realtime->fd, dir,
+                                     rt_watch_flags(dir));
+
+        if (!rt_roots[i].missing && probe_wd == rt_roots[i].wd && probe_wd >= 0) {
+            continue;
+        }
+
+        if (!rt_roots[i].missing) {
+            char old_wdchar[32 + 1];
+            char *old_dir;
+
+            merror("%s: WARN: Realtime directory '%s' was removed or replaced.",
+                   ARGV0, dir);
+            if (rt_roots[i].wd >= 0) {
+                inotify_rm_watch(syscheck.realtime->fd, rt_roots[i].wd);
+                old_wdchar[32] = '\0';
+                snprintf(old_wdchar, 32, "%d", rt_roots[i].wd);
+                old_dir = (char *)OSHash_Delete(syscheck.realtime->dirtb, old_wdchar);
+                rt_watch_forget(old_wdchar);
+                free(old_dir);
+            }
+            rt_roots[i].wd = -1;
+            rt_roots[i].missing = 1;
+            if (probe_wd >= 0) {
+                char probe_wdchar[32 + 1];
+                probe_wdchar[32] = '\0';
+                snprintf(probe_wdchar, 32, "%d", probe_wd);
+                if (OSHash_Get(syscheck.realtime->dirtb, probe_wdchar) == NULL) {
+                    inotify_rm_watch(syscheck.realtime->fd, probe_wd);
+                }
+            }
+            realtime_purge_dirtb();
+            rt_overflow_queue_missing(dir);
+
+            /* Re-probe: if a replacement directory is already present, resume. */
+            if (probe_wd >= 0) {
+                if (realtime_adddir(dir, syscheck.opts[cfg]) > 0) {
+                    verbose("%s: INFO: Realtime monitoring resumed for '%s'.",
+                            ARGV0, dir);
+                    rt_overflow_schedule(dir, syscheck.opts[cfg]);
+                }
+            }
+        } else if (probe_wd >= 0) {
+            char probe_wdchar[32 + 1];
+
+            probe_wdchar[32] = '\0';
+            snprintf(probe_wdchar, 32, "%d", probe_wd);
+            if (OSHash_Get(syscheck.realtime->dirtb, probe_wdchar) == NULL) {
+                inotify_rm_watch(syscheck.realtime->fd, probe_wd);
+            }
+            if (realtime_adddir(dir, syscheck.opts[cfg]) > 0) {
+                verbose("%s: INFO: Realtime monitoring resumed for '%s'.",
+                        ARGV0, dir);
+                rt_overflow_schedule(dir, syscheck.opts[cfg]);
+            }
+        }
+    }
+}
 
 /* Start real time monitoring using inotify */
 int realtime_start()
@@ -934,22 +1405,23 @@ int realtime_adddir_fd(int dir_fd, const char *dir, __attribute__((unused)) int 
             if (wd < 0 && (errno == ENOENT || errno == ENOTDIR)) {
                 wd = inotify_add_watch(syscheck.realtime->fd,
                                        dir,
-                                       REALTIME_MONITOR_FLAGS);
+                                       rt_watch_flags(dir));
             }
         } else {
             wd = inotify_add_watch(syscheck.realtime->fd,
                                    dir,
-                                   REALTIME_MONITOR_FLAGS);
+                                   rt_watch_flags(dir));
         }
 #else
         (void)dir_fd;
         wd = inotify_add_watch(syscheck.realtime->fd,
                                dir,
-                               REALTIME_MONITOR_FLAGS);
+                               rt_watch_flags(dir));
 #endif
         if (wd < 0) {
             merror("%s: ERROR: Unable to add directory to real time "
                    "monitoring: '%s'. %d %s", ARGV0, dir, wd, strerror(errno));
+            return (-1);
         } else {
             char wdchar[32 + 1];
             char *odir;
@@ -959,9 +1431,24 @@ int realtime_adddir_fd(int dir_fd, const char *dir, __attribute__((unused)) int 
 
             odir = (char *)OSHash_Get(syscheck.realtime->dirtb, wdchar);
 
-            /* Entry not present */
+            /* Entry not present: enforce watch quotas only on new watches so
+             * renames of already-watched directories keep updating dirtb
+             * (ANT-2026-LY51GNUF). */
             if (!odir) {
+                struct stat st;
+                uid_t dir_uid = 0;
                 char *ndir;
+
+                if (dir_fd >= 0 && fstat(dir_fd, &st) == 0) {
+                    dir_uid = st.st_uid;
+                } else if (lstat(dir, &st) == 0) {
+                    dir_uid = st.st_uid;
+                }
+
+                if (!rt_watch_allow(dir_uid, dir)) {
+                    inotify_rm_watch(syscheck.realtime->fd, wd);
+                    return (-1);
+                }
 
                 ndir = strdup(dir);
                 if (ndir == NULL) {
@@ -969,6 +1456,7 @@ int realtime_adddir_fd(int dir_fd, const char *dir, __attribute__((unused)) int 
                 }
 
                 OSHash_Add(syscheck.realtime->dirtb, wdchar, ndir);
+                rt_watch_record(wdchar, dir_uid);
                 debug1("%s: DEBUG: Directory added for real time monitoring: "
                        "'%s'.", ARGV0, ndir);
             }
@@ -993,6 +1481,7 @@ int realtime_adddir_fd(int dir_fd, const char *dir, __attribute__((unused)) int 
                     free(ndir);
                 }
             }
+            rt_root_record(dir, wd);
         }
     }
 
@@ -1034,7 +1523,7 @@ static void realtime_purge_dirtb(void)
              * descriptor (inotify_add_watch returns the existing one) */
             wd = inotify_add_watch(syscheck.realtime->fd,
                                    (char *)curr->data,
-                                   REALTIME_MONITOR_FLAGS);
+                                   rt_watch_flags((char *)curr->data));
             if (wd == oldwd) {
                 continue;
             }
@@ -1046,6 +1535,7 @@ static void realtime_purge_dirtb(void)
             inotify_rm_watch(syscheck.realtime->fd, oldwd);
             snprintf(wdchar, 32, "%d", oldwd);
             dir = (char *)OSHash_Delete(dirtb, wdchar);
+            rt_watch_forget(wdchar);
 
             if (wd >= 0) {
                 snprintf(wdchar, 32, "%d", wd);
@@ -1087,6 +1577,7 @@ int realtime_process()
              * the table, or every removed directory leaks its entry. */
             if (event->mask & IN_IGNORED) {
                 dir = (char *)OSHash_Delete(syscheck.realtime->dirtb, wdchar);
+                rt_watch_forget(wdchar);
                 if (dir) {
                     debug1("%s: DEBUG: Directory removed from real time "
                            "monitoring: '%s'.", ARGV0, dir);
@@ -1112,15 +1603,26 @@ int realtime_process()
             }
 
             dir = (char *)OSHash_Get(syscheck.realtime->dirtb, wdchar);
+
+            /* Attribute changes (touch, chmod, chown) on a directory do not
+             * create new files and nothing is cached for directories; avoid
+             * triggering a full subtree re-walk (ANT-2026-G616UKHO). */
+            if ((event->mask & IN_ATTRIB) && (event->mask & IN_ISDIR)) {
+                dir = NULL;
+            }
+
             if (event->len && dir) {
                 char final_name[MAX_LINE + 1];
+                int is_moved_dir = ((event->mask & IN_MOVED_FROM) &&
+                                    (event->mask & IN_ISDIR)) ? 1 : 0;
 
                 final_name[MAX_LINE] = '\0';
 
-                snprintf(final_name, MAX_LINE, "%s/%s", dir, event->name);
+                snprintf(final_name, MAX_LINE, "%s%s%s",
+                         dir, rt_dir_sep(dir), event->name);
                 /* Delay the read so a vim replace is not seen as a delete.
                  * The daemon loop drains the queue; do not sleep here. */
-                realtime_enqueue(final_name);
+                realtime_enqueue_ex(final_name, is_moved_dir);
             }
 
             i += REALTIME_EVENT_SIZE + event->len;
@@ -1234,17 +1736,32 @@ void CALLBACK RTCallBack(DWORD dwerror, DWORD dwBytes, LPOVERLAPPED overlap)
                  * Credit: Brad Lhotsky (@reyjrar) for identifying the realtime vs
                  * full-scan slash mismatch in PR #235.
                  */
-                n = snprintf(final_path, sizeof(final_path), "%s/%s",
-                             rtlocald->dir, finalfile);
+                n = snprintf(final_path, sizeof(final_path), "%s%s%s",
+                             rtlocald->dir, rt_dir_sep(rtlocald->dir), finalfile);
                 if (n < 0 || (size_t)n >= sizeof(final_path)) {
                     merror("%s: ERROR: Real time path too long under '%s'; "
                            "skipping event.", ARGV0, rtlocald->dir);
                 } else {
+                    int skip_win_event = 0;
+
                     os_normalize_path(final_path);
+
+#ifdef FILE_ACTION_MODIFIED
+                    /* Skip directory metadata modifications (ANT-2026-G616UKHO). */
+                    if (pinfo->Action == FILE_ACTION_MODIFIED) {
+                        DWORD fattrs = fim_win_get_file_attributes(final_path);
+                        if (fattrs != INVALID_FILE_ATTRIBUTES &&
+                                (fattrs & FILE_ATTRIBUTE_DIRECTORY)) {
+                            skip_win_event = 1;
+                        }
+                    }
+#endif
 
                     /* Queue the change. A locked truncate must be retried after
                      * this callback returns; closing the file is not a new event. */
-                    realtime_enqueue(final_path);
+                    if (!skip_win_event) {
+                        realtime_enqueue(final_path);
+                    }
                 }
             }
         }

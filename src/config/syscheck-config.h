@@ -55,6 +55,10 @@ typedef struct _config {
     /* report_changes copies stop after this many bytes (0 = no limit). */
     size_t diff_max_size;
     size_t diff_quota_size;
+    /* Cumulative diff seconds allowed per minute (0 = no limit). ANT-2026-VQ0DF7OJ */
+    int diff_max_time;
+    /* Max inotify watches on Unix (0 = half of kernel max_user_watches). ANT-2026-LY51GNUF */
+    int max_watches;
     int rootcheck;                  /* set to 0 when rootcheck is disabled */
     int disabled;                   /* is syscheck disabled? */
     int scan_on_start;
@@ -79,6 +83,7 @@ typedef struct _config {
     OSMatch **nodiff_regex;         /* regex of files/dirs to never output diff */
 
     char **dir;                     /* array of directories to be scanned */
+    size_t *dir_literal;            /* leading literal prefix length per dir[] (ANT-2026-JT5K9E27) */
     OSMatch **filerestrict;
 
     /* Windows only registry checking */

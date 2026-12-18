@@ -10,6 +10,10 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "shared.h"
@@ -50,6 +54,137 @@ int is_text(magic_t cookie, const void *buf, size_t len)
     return (0);
 }
 #endif
+
+/* Run diff(1) with a per-minute cumulative time budget and RLIMIT_CPU cap
+ * so crafted files cannot stall FIM (ANT-2026-VQ0DF7OJ). Small files
+ * (<= 64 KiB) always get a 1-second slice so ordinary config diffs survive
+ * even if a large file exhausted the minute's budget. */
+#define DIFF_SMALL_FILE_MAX 65536
+
+static double seechanges_mono_sec(void)
+{
+    struct timespec ts;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+        return ((double)ts.tv_sec + (double)ts.tv_nsec / 1000000000.0);
+    }
+    return ((double)time(NULL));
+}
+
+static int seechanges_run_diff(const char *filename, const char *new_tmp,
+                               const char *old_tmp, const char *diff_tmp)
+{
+    static double win_start = 0.0;
+    static double win_used = 0.0;
+    double now;
+    double elapsed;
+    unsigned int cpu_lim = 0;
+    pid_t pid;
+    int wstatus = 0;
+    struct stat st;
+    size_t fsize = 0;
+
+    if (stat(new_tmp, &st) == 0 && st.st_size > 0) {
+        fsize = (size_t)st.st_size;
+    }
+
+    now = seechanges_mono_sec();
+    if (win_start == 0.0 || (now - win_start) >= 60.0) {
+        win_start = now;
+        win_used = 0.0;
+    }
+
+    if (syscheck.diff_max_time > 0) {
+        double rem = (double)syscheck.diff_max_time - win_used;
+
+        if (rem <= 0.0) {
+            if (fsize <= DIFF_SMALL_FILE_MAX) {
+                cpu_lim = 1;
+            } else {
+                merror("%s: WARN: No diff for '%s': syscheck.diff_max_time "
+                       "(%d s/min) exhausted.",
+                       ARGV0, filename, syscheck.diff_max_time);
+                return (-1);
+            }
+        } else {
+            cpu_lim = (unsigned int)rem;
+            if ((double)cpu_lim < rem) {
+                cpu_lim++;
+            }
+            if (cpu_lim < 1) {
+                cpu_lim = 1;
+            }
+        }
+    }
+
+    pid = fork();
+    if (pid < 0) {
+        merror("%s: ERROR: Unable to fork diff for '%s': %s",
+               ARGV0, filename, strerror(errno));
+        return (-1);
+    }
+
+    if (pid == 0) {
+        int out_fd = open(diff_tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        int null_fd = open("/dev/null", O_RDWR);
+
+        if (out_fd < 0) {
+            _exit(126);
+        }
+        if (dup2(out_fd, STDOUT_FILENO) < 0) {
+            _exit(126);
+        }
+        if (out_fd != STDOUT_FILENO) {
+            close(out_fd);
+        }
+        if (null_fd >= 0) {
+            (void)dup2(null_fd, STDIN_FILENO);
+            (void)dup2(null_fd, STDERR_FILENO);
+            if (null_fd > STDERR_FILENO) {
+                close(null_fd);
+            }
+        }
+
+        if (cpu_lim > 0) {
+            struct rlimit rl;
+
+            rl.rlim_cur = (rlim_t)cpu_lim;
+            rl.rlim_max = (rlim_t)cpu_lim;
+            (void)setrlimit(RLIMIT_CPU, &rl);
+        }
+
+        execlp("diff", "diff", new_tmp, old_tmp, (char *)NULL);
+        _exit(127);
+    }
+
+    while (waitpid(pid, &wstatus, 0) < 0) {
+        if (errno != EINTR) {
+            merror("%s: ERROR: waitpid failed for diff on '%s': %s",
+                   ARGV0, filename, strerror(errno));
+            return (-1);
+        }
+    }
+
+    elapsed = seechanges_mono_sec() - now;
+    if (elapsed > 0.0) {
+        win_used += elapsed;
+    }
+
+    if (WIFEXITED(wstatus) && WEXITSTATUS(wstatus) <= 1) {
+        return (0);
+    }
+
+    if (WIFSIGNALED(wstatus) &&
+            (WTERMSIG(wstatus) == SIGXCPU || WTERMSIG(wstatus) == SIGKILL)) {
+        merror("%s: WARN: No diff for '%s': diff exceeded "
+               "syscheck.diff_max_time (%d s/min).",
+               ARGV0, filename, syscheck.diff_max_time);
+        return (-1);
+    }
+
+    merror("%s: ERROR: Unable to run diff on '%s'.", ARGV0, filename);
+    return (-1);
+}
 
 /* Return TRUE if the file name match one of the ``nodiff`` entries.
    Return FALSE otherwise */
@@ -1064,25 +1199,10 @@ char *seechanges_addfile(const char *filename)
         /* Success */
         status = 0;
     } else {
-        /* OK, run diff */
-        snprintf(
-            diff_cmd,
-            2048,
-            "diff \"%s\" \"%s\" > \"%s\" 2> /dev/null",
-            new_tmp,
-            old_tmp,
-            diff_tmp
-        );
-
-        {
-            int diff_status = system(diff_cmd);
-
-            if (diff_status == -1 ||
-                !WIFEXITED(diff_status) ||
-                WEXITSTATUS(diff_status) > 1) {
-                merror("%s: ERROR: Unable to run `%s`", ARGV0, diff_cmd);
-                goto cleanup;
-            }
+        /* OK, run diff with per-minute time budget (ANT-2026-VQ0DF7OJ) */
+        (void)diff_cmd;
+        if (seechanges_run_diff(filename, new_tmp, old_tmp, diff_tmp) != 0) {
+            goto cleanup;
         }
 
         /* Success */

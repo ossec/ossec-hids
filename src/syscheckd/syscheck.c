@@ -59,6 +59,10 @@ static void read_internal(int debug_level)
     syscheck.diff_max_size = (size_t) getDefine_Int("syscheck", "diff_max_size", 0, 1048576) * 1024;
     /* Kilobytes. 0 disables the cap on the whole queue/diff store. */
     syscheck.diff_quota_size = (size_t) getDefine_Int("syscheck", "diff_quota_size", 0, 2097151) * 1024;
+    /* Seconds per minute for report_changes diff (0 disables). */
+    syscheck.diff_max_time = getDefine_Int_default("syscheck", "diff_max_time", 0, 60, 10);
+    /* Max Unix inotify watches (0 = half of kernel max_user_watches). */
+    syscheck.max_watches = getDefine_Int_default("syscheck", "max_watches", 0, 1048576, 0);
 
     /* Check current debug_level
      * Command line setting takes precedence
