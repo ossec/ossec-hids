@@ -332,6 +332,7 @@ void readel(os_el *el, int printit)
     int size_left;
     int str_size;
     int id;
+    int events = 0;
 
     char mbuffer[BUFFER_SIZE + 1];
     LPSTR sstr = NULL;
@@ -541,10 +542,18 @@ void readel(os_el *el, int printit)
             /* Change the point to the er */
             read -= el->er->Length;
             el->er = (EVENTLOGRECORD *)((LPBYTE) el->er + el->er->Length);
+            events++;
         }
 
         /* Set er to the beginning of the buffer */
         el->er = (EVENTLOGRECORD *)&mbuffer;
+
+        /* After max_lines events the other logs and files get their turn
+         * and this log continues on the next loop (ANT-2026-8X0N59D2).
+         * Only checked between reads so buffered records are never lost. */
+        if (printit && max_lines && events >= max_lines) {
+            return;
+        }
     }
 
     id = GetLastError();

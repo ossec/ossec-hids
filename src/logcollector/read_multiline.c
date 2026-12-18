@@ -10,6 +10,10 @@
 #include "shared.h"
 #include "logcollector.h"
 
+/* Seconds to wait for an incomplete multi-line:N record at EOF before
+ * dropping it so subsequent records recover alignment (ANT-2026-N9GI9MJA). */
+#define MULTILINE_WAIT 10
+
 
 /* Read multiline logs */
 void *read_multiline(int pos, int *rc, int drop_it)
@@ -136,14 +140,32 @@ void *read_multiline(int pos, int *rc, int drop_it)
             break;
         }
 
+        logff[pos].ml_lines = 0;
+        logff[pos].ml_since = 0;
         fgetpos(logff[pos].fp, &fp_pos);
         continue;
     }
 
-    /* Budget cut an incomplete multiline group — retry from its start. */
-    if (!logff[pos].skip_to_nl && logr_budget_exhausted() &&
-            linesgot > 0 && linesgot < linecount) {
-        fsetpos(logff[pos].fp, &fp_pos);
+    /* Rewind an incomplete multiline group on budget exhaustion or while
+     * waiting up to MULTILINE_WAIT seconds for remaining lines at EOF
+     * (ANT-2026-N9GI9MJA). */
+    if (!logff[pos].skip_to_nl && linesgot > 0 && linesgot < linecount) {
+        if (logr_budget_exhausted()) {
+            fsetpos(logff[pos].fp, &fp_pos);
+        } else {
+            time_t now = time(NULL);
+
+            if (logff[pos].ml_lines != linesgot) {
+                logff[pos].ml_lines = linesgot;
+                logff[pos].ml_since = now;
+                fsetpos(logff[pos].fp, &fp_pos);
+            } else if ((now - logff[pos].ml_since) < MULTILINE_WAIT) {
+                fsetpos(logff[pos].fp, &fp_pos);
+            } else {
+                logff[pos].ml_lines = 0;
+                logff[pos].ml_since = 0;
+            }
+        }
     }
 
     return (NULL);

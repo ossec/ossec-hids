@@ -72,6 +72,9 @@ typedef struct _logreader {
      * written while the new file could not be opened are not skipped.
      */
     char reopen_head;
+    /* Incomplete multi-line:N group pending at EOF (ANT-2026-N9GI9MJA). */
+    int ml_lines;
+    time_t ml_since;
 } logreader;
 
 typedef struct _logreader_config {

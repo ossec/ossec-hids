@@ -1014,6 +1014,8 @@ int handle_file(int i, int do_fseek, int do_log)
     logff[i].ign = 0;
     logff[i].reopen_head = 0;
     logff[i].skip_to_nl = 0;
+    logff[i].ml_lines = 0;
+    logff[i].ml_since = 0;
     return (0);
 }
 
