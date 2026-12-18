@@ -193,7 +193,8 @@ REGRESSION_BINS = \
 	issue_win_logcollector_low_hardening \
 	issue_win_syscheckd_low_hardening \
 	issue_related_low_hardening \
-	issue_analysisd_bugs
+	issue_analysisd_bugs \
+	issue_win_rootcheck_bugs
 
 .PHONY: all check clean
 
@@ -2082,6 +2083,22 @@ issue_analysisd_bugs: \
 		-Wl,--start-group shared.a os_regex.a os_xml.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto -lz
 
+# 8 Windows agent & rootcheck ordinary bugs (bookmark off-by-one, el_sstring
+# stale slots, truncated DACLs, Unix agent policy FIFO, ADS UTF-16LE names,
+# Win32 registry view || bug, comma-separated f: lists, long-path truncation).
+issue_win_rootcheck_bugs: \
+		tests/regressions/issue_win_rootcheck_bugs.c \
+		rootcheck/win-common.c rootcheck/rk_policy_open.c \
+		rootcheck/common.c rootcheck/rk_limits.c \
+		shared.a os_regex.a os_crypto.a
+	$(CC) $(CFLAGS) -DCLIENT -I./rootcheck -c rootcheck/rk_policy_open.c -o rootcheck/rk_policy_open-winrk.o
+	$(CC) $(CFLAGS) -I./rootcheck -o $@ \
+		tests/regressions/issue_win_rootcheck_bugs.c \
+		rootcheck/win-common.c rootcheck/rk_policy_open-winrk.o \
+		rootcheck/common.c rootcheck/rk_limits.c \
+		-Wl,--start-group shared.a os_regex.a os_crypto.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
+
 clean:
 	rm -f $(REGRESSION_BINS) config-pund.a \
 		os_execd/timeout_dup-snx.o \
@@ -2177,4 +2194,5 @@ clean:
 		os_dbd/alert-mdlow.o rootcheck/common-mdlow.o monitord/compress_log-mdlow.o \
 		logcollector/read_win_el-winlc.o \
 		syscheckd/win-registry-winsk.o \
-		analysisd/fts-adbugs.o analysisd/cleanevent-adbugs.o analysisd/stats-adbugs.o
+		analysisd/fts-adbugs.o analysisd/cleanevent-adbugs.o analysisd/stats-adbugs.o \
+		rootcheck/rk_policy_open-winrk.o

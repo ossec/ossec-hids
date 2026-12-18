@@ -49,6 +49,7 @@ void fim_acl_free(fim_acl_t *acl)
     acl->aces = NULL;
     acl->count = 0;
     acl->special = FIM_ACL_NORMAL;
+    acl->truncated = 0;
 }
 
 static int ace_cmp(const void *a, const void *b)
@@ -334,6 +335,7 @@ int fim_win_acl_parse_snapshot(const char *text, fim_acl_t *out)
             break;
         }
         if (strncmp(line, "... truncated", 13) == 0) {
+            out->truncated = 1;
             continue;
         }
         if (sscanf(line, "%u|%191[^|]|%d|%u|%u", &ord, sid, &type, &flags, &mask) == 5) {
@@ -441,18 +443,26 @@ int fim_win_acl_format(const fim_acl_t *acl, char *buf, size_t buflen)
         return ((int)used);
     }
 
-    for (i = 0; i < acl->count; i++) {
-        int len;
+    {
+        int hit_limit = 0;
 
-        format_one_ace(&acl->aces[i], line, sizeof(line), 1);
-        len = (int)strlen(line);
-        if (used + 2 + (size_t)len + 1 + sizeof("  ... truncated ...\n") >= buflen) {
-            append_str(buf, buflen, &used, "  ... truncated ...\n");
-            break;
+        for (i = 0; i < acl->count; i++) {
+            int len;
+
+            format_one_ace(&acl->aces[i], line, sizeof(line), 1);
+            len = (int)strlen(line);
+            if (used + 2 + (size_t)len + 1 + sizeof("  ... truncated ...\n") >= buflen) {
+                append_str(buf, buflen, &used, "  ... truncated ...\n");
+                hit_limit = 1;
+                break;
+            }
+            append_str(buf, buflen, &used, "  ");
+            append_str(buf, buflen, &used, line);
+            append_str(buf, buflen, &used, "\n");
         }
-        append_str(buf, buflen, &used, "  ");
-        append_str(buf, buflen, &used, line);
-        append_str(buf, buflen, &used, "\n");
+        if (!hit_limit && acl->truncated) {
+            append_str(buf, buflen, &used, "  ... truncated ...\n");
+        }
     }
     return ((int)used);
 }
@@ -626,10 +636,18 @@ int fim_win_acl_change_text(const char *old_sum_entry, const char *new_sum_entry
             fim_acl_free(&new_acl);
             return (-1);
         }
+        if ((old_acl.truncated || new_acl.truncated) &&
+            old_acl.special == new_acl.special) {
+            fim_acl_free(&old_acl);
+            fim_acl_free(&new_acl);
+            snprintf(buf, buflen,
+                     "Permissions:\n  ACL changed (too many entries to compare)\n");
+            return ((int)strlen(buf));
+        }
         rc = fim_win_acl_diff(&old_acl, &new_acl, buf, buflen);
         fim_acl_free(&old_acl);
         if (rc <= 0) {
-            /* Digests differ but ACE walk found nothing (e.g. truncation) —
+            /* Digests differ but ACE walk found nothing —
              * fall back to the full new matrix. */
             rc = fim_win_acl_format(&new_acl, buf, buflen);
         }

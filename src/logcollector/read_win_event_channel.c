@@ -440,7 +440,8 @@ EVT_HANDLE read_bookmark(os_channel *channel)
         return (NULL);
     }
 
-    size = fread(bookmark_xml, sizeof(wchar_t), OS_MAXSTR, fp);
+    /* Leave room for the trailing NUL terminator (ANT-2026-4T2PX1DK). */
+    size = fread(bookmark_xml, sizeof(wchar_t), OS_MAXSTR - 1, fp);
     if (ferror(fp)) {
         log2file(
             "%s: ERROR: Could not fread() bookmark (%s) for (%s) which returned [(%d)-(%s)]",

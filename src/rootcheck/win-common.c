@@ -29,7 +29,8 @@ int os_check_ads(const char *full_path)
     void *context = NULL;
     /* UTF-16 ":name:$DATA", sized as WIN32_FIND_STREAM_DATA.cStreamName */
     char stream_name[OS_ADS_STREAM_NAME_BYTES];
-    char final_name[MAX_PATH + 1];
+    char stream_text[OS_ADS_STREAM_NAME_TEXT];
+    char final_name[PATH_MAX + OS_ADS_STREAM_NAME_TEXT + 2];
     DWORD dwRead, shs, dw1, dw2;
 
     /* Open file */
@@ -71,30 +72,27 @@ int os_check_ads(const char *full_path)
                        sid.dwStreamNameSize,
                        &dwRead, FALSE, FALSE, &context)) {
             if (dwRead != 0) {
-                DWORD i = 0;
-                int max_path_size = 0;
                 char *tmp_pt;
-                char op_msg[OS_SIZE_1024 + 1];
+                char op_msg[OS_MAXSTR + 1];
 
-                snprintf(final_name, MAX_PATH, "%s", full_path);
-                max_path_size = strlen(final_name);
+                /* Decode UTF-16LE stream name losslessly (ANT-2026-AOM61KMN). */
+                os_ads_stream_name_text((const unsigned char *)stream_name,
+                                        (size_t)dwRead,
+                                        stream_text, sizeof(stream_text));
 
-                /* Copy from wide char to char */
-                while ((i < dwRead) && (max_path_size < MAX_PATH)) {
-                    if (stream_name[i] != 0) {
-                        final_name[max_path_size] = stream_name[i];
-                        max_path_size++;
-                        final_name[max_path_size] = '\0';
+                /* Strip trailing :$DATA (or :<type>) from stream_text before
+                 * combining with full_path so a drive-letter ':' is never cut. */
+                if (stream_text[0] == ':') {
+                    tmp_pt = strrchr(stream_text + 1, ':');
+                    if (tmp_pt) {
+                        *tmp_pt = '\0';
                     }
-                    i++;
                 }
 
-                tmp_pt = strrchr(final_name, ':');
-                if (tmp_pt) {
-                    *tmp_pt = '\0';
-                }
+                snprintf(final_name, sizeof(final_name), "%s%s",
+                         full_path, stream_text);
 
-                snprintf(op_msg, OS_SIZE_1024, "NTFS Alternate data stream "
+                snprintf(op_msg, OS_MAXSTR, "NTFS Alternate data stream "
                          "found: '%s'. Possible hidden"
                          " content.",
                          final_name);
@@ -356,31 +354,36 @@ int __os_winreg_querykey(HKEY hKey,
     return (0);
 }
 
-/* Open the registry key */
+/* Open the registry key (check both 64-bit and 32-bit views, ANT-2026-PLX947XP) */
 int __os_winreg_open_key(char *subkey, char *full_key_name,
                          char *reg_option, char *reg_value)
 {
-    int ret = 1;
-    HKEY oshkey;
+    int i;
+    const REGSAM views[2] = {
+        KEY_READ | KEY_WOW64_64KEY,
+        KEY_READ | KEY_WOW64_32KEY
+    };
 
-    int REG64MASK = (KEY_READ | KEY_WOW64_64KEY);
-    int REG32MASK = (KEY_READ | KEY_WOW64_32KEY);
+    for (i = 0; i < 2; i++) {
+        HKEY oshkey = NULL;
+        int found = 1;
 
-    if((RegOpenKeyEx(rk_sub_tree, subkey, 0, REG64MASK, &oshkey) ||
-        (RegOpenKeyEx(rk_sub_tree, subkey, 0, REG32MASK, &oshkey))
-        ) != ERROR_SUCCESS)
-    {
-        return(0);
+        if (RegOpenKeyEx(rk_sub_tree, subkey, 0, views[i], &oshkey) != ERROR_SUCCESS) {
+            continue;
+        }
+
+        if (reg_option) {
+            found = __os_winreg_querykey(oshkey, subkey, full_key_name,
+                                         reg_option, reg_value);
+        }
+
+        RegCloseKey(oshkey);
+        if (found) {
+            return (1);
+        }
     }
 
-    /* If option is set, return the value of query key */
-    if (reg_option) {
-        ret = __os_winreg_querykey(oshkey, subkey, full_key_name,
-                                   reg_option, reg_value);
-    }
-
-    RegCloseKey(oshkey);
-    return (ret);
+    return (0);
 }
 
 /* Check if the entry is present in the registry */
@@ -420,6 +423,49 @@ int is_registry(__attribute__((unused)) char *entry_name,
 int os_ads_stream_name_fits(size_t nbytes)
 {
     return (nbytes <= (size_t)OS_ADS_STREAM_NAME_BYTES);
+}
+
+int os_ads_stream_name_text(const unsigned char *utf16, size_t nbytes,
+                            char *out, size_t out_sz)
+{
+    size_t i;
+    size_t pos = 0;
+
+    if (!out || out_sz == 0) {
+        return (0);
+    }
+    out[0] = '\0';
+
+    if (!utf16 && nbytes > 0) {
+        return (0);
+    }
+
+    for (i = 0; i + 1 < nbytes; i += 2) {
+        unsigned int u = (unsigned int)utf16[i] | ((unsigned int)utf16[i + 1] << 8);
+
+        if (u >= 0x20 && u <= 0x7e && u != '\\') {
+            if (pos + 2 > out_sz) {
+                out[pos] = '\0';
+                return (0);
+            }
+            out[pos++] = (char)u;
+        } else {
+            int n;
+            if (pos + 7 > out_sz) {
+                out[pos] = '\0';
+                return (0);
+            }
+            n = snprintf(out + pos, out_sz - pos, "\\u%04x", u);
+            if (n != 6) {
+                out[pos] = '\0';
+                return (0);
+            }
+            pos += (size_t)n;
+        }
+    }
+
+    out[pos] = '\0';
+    return (1);
 }
 
 

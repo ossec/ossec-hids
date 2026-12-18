@@ -121,8 +121,30 @@ FILE *rk_fopen_policy(const char *file)
         errno = EACCES;
         return (NULL);
     }
-#endif
     return (fopen(file, "r"));
+#else
+    /* Agents receive policy files from the manager (owned by the agent
+     * user under etc/shared/). Do not check ownership, but still refuse
+     * non-regular files such as FIFOs so open() cannot block syscheckd
+     * (ANT-2026-PXEJ8X7V).
+     */
+    {
+        FILE *fp = fopen_regular(file);
+        if (!fp && errno != ENOENT) {
+            int saved = errno;
+            if (saved == EINVAL || saved == ELOOP ||
+                    saved == EISDIR || saved == ENXIO) {
+                merror("%s: ERROR: Refusing non-regular rootcheck policy file '%s'.",
+                       ARGV0, file);
+                rk_fopen_policy_refused = 1;
+                errno = EACCES;
+            } else {
+                errno = saved;
+            }
+        }
+        return (fp);
+    }
+#endif
 }
 
 #endif

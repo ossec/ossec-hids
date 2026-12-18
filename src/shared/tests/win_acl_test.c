@@ -162,6 +162,56 @@ int main(void)
         }
     }
 
+    /* ANT-2026-B72J2DCL: truncated DACL snapshots must not emit false Removed:
+     * lines or oversized dumps; fim_win_acl_format preserves truncation marker. */
+    {
+        fim_acl_t t_acl;
+        char old_e[2048];
+        char new_e[2048];
+        char snap_full[1024];
+        const char *trunc_snap =
+            "0|S-1-5-32-545|0|3|1179785\n"
+            "... truncated ...\n";
+
+        expect_int("parse truncated snap",
+                   fim_win_acl_parse_snapshot(trunc_snap, &t_acl), 0);
+        expect_int("truncated flag set", t_acl.truncated, 1);
+
+        buf[0] = '\0';
+        expect_int("format truncated snap",
+                   fim_win_acl_format(&t_acl, buf, sizeof(buf)) > 0, 1);
+        if (!strstr(buf, "... truncated ...")) {
+            printf("FAIL format truncated missing marker: got '%s'\n", buf);
+            failures++;
+        }
+        fim_acl_free(&t_acl);
+        expect_int("truncated flag cleared on free", t_acl.truncated, 0);
+
+        fim_win_acl_snapshot(&a, snap_full, sizeof(snap_full));
+        snprintf(old_e, sizeof(old_e), "0:0:0:0:aaa:bbb:xxx:0:%s\n%s",
+                 "11111111111111111111111111111111", snap_full);
+        snprintf(new_e, sizeof(new_e), "0:0:0:0:aaa:bbb:xxx:0:%s\n%s",
+                 "22222222222222222222222222222222", trunc_snap);
+        buf[0] = '\0';
+        expect_int("change_text complete->truncated",
+                   fim_win_acl_change_text(old_e, new_e, buf, sizeof(buf)) > 0, 1);
+        if (!strstr(buf, "ACL changed (too many entries to compare)") ||
+                strstr(buf, "Removed:")) {
+            printf("FAIL change_text complete->truncated: got '%s'\n", buf);
+            failures++;
+        }
+
+        snprintf(old_e, sizeof(old_e), "0:0:0:0:aaa:bbb:xxx:0:%s\n%s",
+                 "11111111111111111111111111111111", trunc_snap);
+        buf[0] = '\0';
+        expect_int("change_text truncated->truncated",
+                   fim_win_acl_change_text(old_e, new_e, buf, sizeof(buf)) > 0, 1);
+        if (!strstr(buf, "ACL changed (too many entries to compare)")) {
+            printf("FAIL change_text truncated->truncated: got '%s'\n", buf);
+            failures++;
+        }
+    }
+
     fim_acl_free(&a);
     fim_acl_free(&b);
 
