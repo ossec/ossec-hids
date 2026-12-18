@@ -212,8 +212,21 @@ char *ExpandRuleComment(const Eventinfo *lf, const char *tmpl);
 void EventExpandComment(Eventinfo *lf);
 
 /* Description to print: the filled copy, otherwise the rule template.
- * NULL when neither is set. */
-const char *EventRuleComment(const Eventinfo *lf);
+ * NULL when neither is set. Inline so alert writers can be linked without
+ * the rest of eventinfo.c. */
+static inline const char *EventRuleComment(const Eventinfo *lf)
+{
+    if (!lf) {
+        return NULL;
+    }
+    if (lf->comment) {
+        return lf->comment;
+    }
+    if (lf->generated_rule) {
+        return lf->generated_rule->comment;
+    }
+    return NULL;
+}
 
 /* Zero the eventinfo structure */
 void Zero_Eventinfo(Eventinfo *lf);

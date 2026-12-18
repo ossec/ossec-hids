@@ -812,20 +812,6 @@ void EventExpandComment(Eventinfo *lf)
     }
 }
 
-const char *EventRuleComment(const Eventinfo *lf)
-{
-    if (!lf) {
-        return NULL;
-    }
-    if (lf->comment) {
-        return lf->comment;
-    }
-    if (lf->generated_rule) {
-        return lf->generated_rule->comment;
-    }
-    return NULL;
-}
-
 /* Zero the loginfo structure */
 void Zero_Eventinfo(Eventinfo *lf)
 {
