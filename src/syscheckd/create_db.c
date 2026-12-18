@@ -358,18 +358,14 @@ stat_failed:
                         merror("%s: WARN: Unable to read ACL for '%s'; "
                                "continuing without ACL baseline",
                                ARGV0, file_name);
-                    } else if (fim_win_acl_digest(&acl, acl_digest) != 0 ||
-                               (acl_snap = fim_win_acl_snapshot_dup(&acl)) == NULL) {
+                    } else if (fim_win_acl_digest(&acl, acl_digest) != 0) {
                         fim_acl_free(&acl);
-                        free(acl_snap);
-                        acl_snap = NULL;
                         merror("%s: WARN: Unable to digest ACL for '%s'; "
                                "continuing without ACL baseline",
                                ARGV0, file_name);
                         acl_digest[0] = '\0';
                     } else {
                         have_acl = 1;
-                        fim_acl_free(&acl);
                     }
                 }
 
@@ -394,17 +390,35 @@ stat_failed:
                              opts & CHECK_SHA256SUM ? sha256_sum : "xxx",
                              (opts & CHECK_ATTRS) ? (unsigned long)win_attrs : 0UL,
                              acl_digest);
+                    /* Bound the cached ACL snapshot to OS_MAXSTR (matching
+                     * c_read_file()) so large inheritable DACLs cannot
+                     * exhaust agent memory (ANT-2026-BWI3SKMH). */
                     {
                         size_t he_len = strlen(hash_entry);
-                        size_t snap_len = acl_snap ? strlen(acl_snap) : 0;
+                        size_t snap_cap = (he_len + 2 < (size_t)OS_MAXSTR)
+                                          ? ((size_t)OS_MAXSTR - he_len - 1) : 0;
 
-                        os_calloc(he_len + 1 + snap_len + 1, sizeof(char), hash_full);
-                        memcpy(hash_full, hash_entry, he_len);
-                        hash_full[he_len] = '\n';
-                        if (acl_snap) {
-                            memcpy(hash_full + he_len + 1, acl_snap, snap_len + 1);
-                        } else {
-                            hash_full[he_len + 1] = '\0';
+                        if (snap_cap > 1) {
+                            os_calloc(snap_cap, sizeof(char), acl_snap);
+                            if (fim_win_acl_snapshot(&acl, acl_snap, snap_cap) != 0) {
+                                free(acl_snap);
+                                acl_snap = NULL;
+                            }
+                        }
+                        fim_acl_free(&acl);
+
+                        {
+                            size_t snap_len = acl_snap ? strlen(acl_snap) : 0;
+
+                            os_calloc(he_len + (snap_len ? (1 + snap_len) : 0) + 1,
+                                      sizeof(char), hash_full);
+                            memcpy(hash_full, hash_entry, he_len);
+                            if (snap_len > 0) {
+                                hash_full[he_len] = '\n';
+                                memcpy(hash_full + he_len + 1, acl_snap, snap_len + 1);
+                            } else {
+                                hash_full[he_len] = '\0';
+                            }
                         }
                     }
                 } else if (opts & CHECK_ATTRS) {
@@ -654,9 +668,11 @@ stat_failed:
 
                         /* fim_win_acl_change_text() already no-ops unless the
                          * new sum carries an ACL digest/snapshot that changed,
-                         * so do not gate on sum_off (legacy 7/8-flag cache). */
+                         * so do not gate on sum_off (legacy 7/8-flag cache).
+                         * Cap ACL diff text at 4096 bytes so alerts stay under
+                         * OS_MAXSTR - OS_HEADER_SIZE (ANT-2026-BWI3SKMH). */
                         if (fim_win_acl_change_text(buf + sum_off, c_sum,
-                                                    acl_txt, (size_t)OS_MAXSTR + 1) > 0) {
+                                                    acl_txt, 4096) > 0) {
                             snprintf(alert_msg, OS_MAXSTR, "%s %s\n%s",
                                      sum_only, fim_msg_name(file_name), acl_txt);
                         } else {
@@ -748,8 +764,9 @@ stat_failed:
             }
         }
 
-        /* Sleep here too */
-        if (__counter >= (syscheck.sleep_after)) {
+        /* Sleep here too (skip during realtime processing so directory events
+         * cannot stall the single-threaded realtime loop, ANT-2026-G616UKHO). */
+        if (!c_read_holding_baseline() && __counter >= (syscheck.sleep_after)) {
             sleep(syscheck.tsleep);
             __counter = 0;
         }
@@ -1030,10 +1047,11 @@ int read_dir(const char *dir_name, int opts, OSMatch *restriction)
     }
 
 
-    /* Open the directory given */
-    dp = opendir(dir_name);
+    /* Open the directory without following symlinks past the literal
+     * configured prefix (ANT-2026-JT5K9E27). */
+    dp = fim_opendir_monitored(dir_name);
     if (!dp) {
-        if (errno == ENOTDIR) {
+        if (errno == ENOTDIR || errno == ELOOP) {
             if (read_file(dir_name, opts, restriction) == 0) {
                 return (0);
             }
@@ -1162,11 +1180,13 @@ static int read_dir_on(DIR *dp, const char *dir_name, int opts,
          * PATH_MAX - dir_size - 2 strncpy size (ANT-2026-1UF4D24F). */
         if (OS_SyscheckJoinEntryPath(f_name, sizeof(f_name), dir_name, dir_size,
                                      entry->d_name) != 0) {
-            if (!warned_long) {
+            static fim_warn_rl_t path_long_rl = {0, 0, 0};
+            if (!warned_long &&
+                    fim_warn_ratelimit(&path_long_rl, "paths too long to scan")) {
                 merror("%s: WARN: Path too long, skipping entries under '%s'",
                        ARGV0, dir_name);
-                warned_long = 1;
             }
+            warned_long = 1;
             if (read_dir_track_complete) {
                 read_dir_incomplete = 1;
             }

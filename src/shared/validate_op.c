@@ -145,6 +145,39 @@ int getDefine_Int(const char *high_name, const char *low_name, int min, int max)
     return (ret);
 }
 
+/* Get an integer definition, returning default_val if the key is absent. */
+int getDefine_Int_default(const char *high_name, const char *low_name,
+                          int min, int max, int default_val)
+{
+    int ret;
+    char *value;
+    char *pt;
+
+    value = _read_file(high_name, low_name, OSSEC_LDEFINES);
+    if (!value) {
+        value = _read_file(high_name, low_name, OSSEC_DEFINES);
+        if (!value) {
+            return (default_val);
+        }
+    }
+
+    pt = value;
+    while (*pt != '\0') {
+        if (!isdigit((int)*pt)) {
+            ErrorExit(INV_DEF, __local_name, high_name, low_name, value);
+        }
+        pt++;
+    }
+
+    ret = atoi(value);
+    if ((ret < min) || (ret > max)) {
+        ErrorExit(INV_DEF, __local_name, high_name, low_name, value);
+    }
+
+    free(value);
+    return (ret);
+}
+
 /* Cached monitord.notify_time for status / remoted send eligibility (#874, #1022). */
 int get_notify_time(void)
 {

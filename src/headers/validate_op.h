@@ -19,6 +19,7 @@ typedef struct _os_ip {
 
 /* Run-time definitions */
 int getDefine_Int(const char *high_name, const char *low_name, int min, int max) __attribute__((nonnull));
+int getDefine_Int_default(const char *high_name, const char *low_name, int min, int max, int default_val) __attribute__((nonnull));
 
 /* Server-side agent keepalive window from monitord.notify_time (cached).
  * Defaults match NOTIFY_TIME / internal_options.conf (60-3600).

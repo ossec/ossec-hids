@@ -174,14 +174,21 @@ static int configured_prefix(const char *path, size_t *len_out)
     if (best < 0) {
         return (-1);
     }
+    /* For wildcard-expanded entries, trust only the literal prefix spelled
+     * out before the first wildcard component (ANT-2026-JT5K9E27). */
+    if (syscheck.dir_literal != NULL && syscheck.dir_literal[best] < best_len) {
+        best_len = syscheck.dir_literal[best];
+    }
     *len_out = best_len;
     return (best);
 }
 
 /* Walk path. Intermediate components below the configured directory are
- * opened with O_NOFOLLOW. The final component is lstat'd, and if out_fd
- * is set it is opened (O_NOFOLLOW unless follow_leaf). */
-static int walk_monitored(const char *path, int follow_leaf,
+ * opened with O_NOFOLLOW. When want_dir is 0, the final component is lstat'd
+ * and if out_fd is set it is opened as a regular file (O_NOFOLLOW unless
+ * follow_leaf). When want_dir is 1, the final component is opened as a
+ * directory with O_DIRECTORY | O_NOFOLLOW and returned in *out_fd. */
+static int walk_monitored(const char *path, int follow_leaf, int want_dir,
                           struct stat *out_st, int *out_fd)
 {
     char pending[PATH_MAX + 1];
@@ -208,12 +215,35 @@ static int walk_monitored(const char *path, int follow_leaf,
     memcpy(pending, path, n + 1);
 
     if (configured_prefix(path, &prefix) >= 0) {
-        char saved = pending[prefix];
+        if (prefix == 0) {
+            if (pending[0] == '/') {
+                dirfd = open_directory("/");
+                cursor = pending + 1;
+            } else {
+                dirfd = open_directory(".");
+                cursor = pending;
+            }
+        } else {
+            char saved = pending[prefix];
 
-        pending[prefix] = '\0';
-        dirfd = open_directory(pending[0] ? pending : "/");
-        pending[prefix] = saved;
-        cursor = pending + prefix;
+            pending[prefix] = '\0';
+            dirfd = open_directory(pending[0] ? pending : "/");
+            pending[prefix] = saved;
+            cursor = pending + prefix;
+            if (!want_dir && dirfd < 0 && errno == ENOTDIR && saved == '\0') {
+                /* The configured entry is a file, not a directory (listed by
+                 * name). Start at its parent so the entry is the final
+                 * component (ANT-2026-8WNTFNKS). */
+                cursor = strrchr(pending, '/');
+                if (cursor != NULL) {
+                    *cursor++ = '\0';
+                    dirfd = open_directory(pending[0] ? pending : "/");
+                } else {
+                    cursor = pending;
+                    dirfd = open_directory(".");
+                }
+            }
+        }
     } else if (pending[0] == '/') {
         dirfd = open_directory("/");
         cursor = pending + 1;
@@ -229,6 +259,10 @@ static int walk_monitored(const char *path, int follow_leaf,
         cursor++;
     }
     if (*cursor == '\0') {
+        if (want_dir) {
+            *out_fd = dirfd;
+            return (0);
+        }
         if (fstat(dirfd, out_st) < 0) {
             saved_errno = errno;
             close(dirfd);
@@ -279,6 +313,22 @@ static int walk_monitored(const char *path, int follow_leaf,
             }
             cursor = slash + 1;
             continue;
+        }
+
+        if (want_dir) {
+            fd = openat(dirfd, cursor, O_RDONLY | O_DIRECTORY | O_NOFOLLOW
+#ifdef O_CLOEXEC
+                        | O_CLOEXEC
+#endif
+                        );
+            saved_errno = errno;
+            close(dirfd);
+            if (fd < 0) {
+                errno = saved_errno;
+                return (-1);
+            }
+            *out_fd = fd;
+            return (0);
         }
 
         if (out_fd == NULL) {
@@ -406,7 +456,7 @@ DIR *fim_opendir_entry(DIR *parent, const char *name, const char *path)
 
 int fim_lstat_monitored(const char *path, struct stat *st)
 {
-    return (walk_monitored(path, 0, st, NULL));
+    return (walk_monitored(path, 0, 0, st, NULL));
 }
 
 FILE *fim_fopen_monitored(const char *path, int follow_leaf)
@@ -416,7 +466,7 @@ FILE *fim_fopen_monitored(const char *path, int follow_leaf)
     FILE *fp;
     int saved;
 
-    if (walk_monitored(path, follow_leaf, &st, &fd) < 0) {
+    if (walk_monitored(path, follow_leaf, 0, &st, &fd) < 0) {
         return (NULL);
     }
     fp = fdopen(fd, "r");
@@ -426,6 +476,24 @@ FILE *fim_fopen_monitored(const char *path, int follow_leaf)
         errno = saved;
     }
     return (fp);
+}
+
+DIR *fim_opendir_monitored(const char *path)
+{
+    int fd = -1;
+    DIR *dp;
+    int saved;
+
+    if (walk_monitored(path, 0, 1, NULL, &fd) < 0) {
+        return (NULL);
+    }
+    dp = fdopendir(fd);
+    if (dp == NULL) {
+        saved = errno;
+        close(fd);
+        errno = saved;
+    }
+    return (dp);
 }
 
 #else /* WIN32 */

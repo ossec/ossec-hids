@@ -9,10 +9,47 @@
 
 #include <errno.h>
 #include <string.h>
+#include <time.h>
 
 #include "shared.h"
 #include "syscheck.h"
 #include "os_crypto/md5_sha1/md5_sha1_op.h"
+
+#define FIM_WARN_BURST    20
+#define FIM_WARN_INTERVAL 60
+
+static fim_warn_rl_t fim_size_warn_rl = {0, 0, 0};
+
+/* Allow up to FIM_WARN_BURST warnings per FIM_WARN_INTERVAL seconds,
+ * logging a summary of suppressed lines when the window rolls
+ * (ANT-2026-31O9JL5Q). */
+int fim_warn_ratelimit(fim_warn_rl_t *rl, const char *what)
+{
+    time_t now;
+
+    if (rl == NULL) {
+        return (1);
+    }
+
+    now = time(NULL);
+    if (rl->window_start == 0 || (now - rl->window_start) >= FIM_WARN_INTERVAL) {
+        if (rl->suppressed > 0) {
+            merror("%s: WARN: %u more warnings about %s were suppressed.",
+                   ARGV0, rl->suppressed, what ? what : "repeated events");
+        }
+        rl->window_start = now;
+        rl->logged = 0;
+        rl->suppressed = 0;
+    }
+
+    if (rl->logged < FIM_WARN_BURST) {
+        rl->logged++;
+        return (1);
+    }
+
+    rl->suppressed++;
+    return (0);
+}
 
 static int c_hash_stream(const char *file_name, FILE *fp, const struct stat *st,
                          os_md5 mf_sum, os_sha1 sf_sum, os_sha256 sha256_sum)
@@ -26,8 +63,12 @@ static int c_hash_stream(const char *file_name, FILE *fp, const struct stat *st,
         if (fp != NULL) {
             fclose(fp);
         }
-        c_read_warn("%s: WARN: File '%s' is over the checksum size limit.",
-                    ARGV0, file_name);
+        if (!c_read_is_quiet() &&
+                fim_warn_ratelimit(&fim_size_warn_rl,
+                                   "files over the checksum size limit")) {
+            merror("%s: WARN: File '%s' is over the checksum size limit.",
+                   ARGV0, file_name);
+        }
         return (1);
     }
 
@@ -42,8 +83,12 @@ static int c_hash_stream(const char *file_name, FILE *fp, const struct stat *st,
         strncpy(sf_sum, "xxx", 4);
         strncpy(sha256_sum, "xxx", 4);
         if (errno == EFBIG) {
-            c_read_warn("%s: WARN: File '%s' grew past the checksum size limit.",
-                        ARGV0, file_name);
+            if (!c_read_is_quiet() &&
+                    fim_warn_ratelimit(&fim_size_warn_rl,
+                                       "files over the checksum size limit")) {
+                merror("%s: WARN: File '%s' grew past the checksum size limit.",
+                       ARGV0, file_name);
+            }
             return (1);
         }
         return (-1);

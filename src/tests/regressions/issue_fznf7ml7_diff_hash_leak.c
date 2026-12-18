@@ -27,7 +27,8 @@ syscheck_config syscheck;
 
 static int failures;
 static char captured_cmd[OS_MAXSTR + 1];
-static int system_calls;
+static int diff_calls;
+static char cmd_log_path[PATH_MAX];
 
 #define CHECK(cond, msg) do { \
         if (cond) { printf("  ok:   %s\n", msg); } \
@@ -49,19 +50,23 @@ static int write_bytes(const char *path, const char *data)
     return (0);
 }
 
-/* Capture the diff command line that would be visible in /proc. */
-int system(const char *command)
+/* Read captured diff invocations written by our PATH wrapper script. */
+static void load_captured_diff(void)
 {
-    int (*real_system)(const char *) = dlsym(RTLD_NEXT, "system");
+    FILE *fp;
+    char line[OS_MAXSTR + 1];
 
-    system_calls++;
-    if (command) {
-        snprintf(captured_cmd, sizeof(captured_cmd), "%s", command);
+    diff_calls = 0;
+    captured_cmd[0] = '\0';
+    fp = fopen(cmd_log_path, "r");
+    if (!fp) {
+        return;
     }
-    if (!real_system) {
-        return (-1);
+    while (fgets(line, sizeof(line), fp) != NULL) {
+        diff_calls++;
+        snprintf(captured_cmd, sizeof(captured_cmd), "%s", line);
     }
-    return (real_system(command));
+    fclose(fp);
 }
 
 static int source_has(const char *rel, const char *needle)
@@ -139,9 +144,34 @@ int main(void)
         return (1);
     }
     if (mkdir("queue", 0755) != 0 || mkdir("queue/diff", 0755) != 0 ||
-            mkdir("queue/diff/local", 0755) != 0 || mkdir("tmp", 0755) != 0) {
+            mkdir("queue/diff/local", 0755) != 0 || mkdir("tmp", 0755) != 0 ||
+            mkdir("bin", 0755) != 0) {
         perror("mkdir");
         return (1);
+    }
+
+    /* Install a PATH wrapper for diff(1) to capture the exact command line
+     * passed via fork/execlp (what /proc/<pid>/cmdline exposes). */
+    {
+        char wrapper[PATH_MAX];
+        char script[PATH_MAX * 2 + 256];
+        char new_path[PATH_MAX * 2];
+        const char *old_path = getenv("PATH");
+
+        snprintf(cmd_log_path, sizeof(cmd_log_path), "%s/diff_cmdline.log", tmpdir);
+        snprintf(wrapper, sizeof(wrapper), "%s/bin/diff", tmpdir);
+        snprintf(script, sizeof(script),
+                 "#!/bin/sh\n"
+                 "printf 'diff %%s\\n' \"$*\" >> '%s'\n"
+                 "PATH='%s' exec diff \"$@\"\n",
+                 cmd_log_path, old_path ? old_path : "/usr/bin:/bin");
+        if (write_bytes(wrapper, script) != 0 || chmod(wrapper, 0755) != 0) {
+            perror("diff wrapper");
+            return (1);
+        }
+        snprintf(new_path, sizeof(new_path), "%s/bin:%s",
+                 tmpdir, old_path ? old_path : "/usr/bin:/bin");
+        setenv("PATH", new_path, 1);
     }
 
     snprintf(file, sizeof(file), "%s/secret.conf", tmpdir);
@@ -151,18 +181,19 @@ int main(void)
     CHECK(write_bytes(file, "pin = 000000\n") == 0, "wrote initial secret file");
     diff = seechanges_addfile(file);
     free(diff);
-    CHECK(system_calls == 0, "first snapshot does not run diff");
+    load_captured_diff();
+    CHECK(diff_calls == 0, "first snapshot does not run diff");
 
     CHECK(OS_SHA256_File(file, hash_old, OS_BINARY) == 0, "hashed old content");
     CHECK(write_bytes(file, "pin = 132170\n") == 0, "changed secret file");
     CHECK(OS_SHA256_File(file, hash_new, OS_BINARY) == 0, "hashed new content");
 
-    captured_cmd[0] = '\0';
-    system_calls = 0;
+    unlink(cmd_log_path);
     diff = seechanges_addfile(file);
     CHECK(diff != NULL, "content change produces a diff");
     free(diff);
-    CHECK(system_calls == 1, "diff was invoked once");
+    load_captured_diff();
+    CHECK(diff_calls == 1, "diff was invoked once");
     CHECK(captured_cmd[0] != '\0', "captured the diff command line");
 
     CHECK(strstr(captured_cmd, hash_old) == NULL,

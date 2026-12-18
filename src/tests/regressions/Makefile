@@ -188,7 +188,8 @@ REGRESSION_BINS = \
 	issue_analysisd_low_hardening \
 	issue_csyslogd_low_hardening \
 	issue_manager_daemons_low_hardening \
-	issue_logcollector_low_hardening
+	issue_logcollector_low_hardening \
+	issue_syscheckd_low_hardening
 
 .PHONY: all check clean
 
@@ -1991,6 +1992,25 @@ issue_logcollector_low_hardening: \
 		logcollector/read_modsec_audit.o logcollector/read_mysql_log.o \
 		logcollector/logr_fgets.o \
 		-Wl,--start-group os_crypto.a shared.a os_regex.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
+
+# Syscheckd POSIX/shared Low hardening: configured file entries, glob/dup
+# continuation, wildcard symlink fence, trailing-slash realtime, moved dir
+# children, watch quota, dir attrib rescan, replaced root poll, warn ratelimit.
+issue_syscheckd_low_hardening: \
+		tests/regressions/issue_syscheckd_low_hardening.c \
+		syscheckd/create_db.o syscheckd/fim_dir.o syscheckd/fim_hash.o \
+		syscheckd/fim_reconcile.o syscheckd/run_check.o \
+		syscheckd/run_realtime.o syscheckd/seechanges.o \
+		syscheckd/syscheck_path.o \
+		rootcheck.a config.a os_crypto.a shared.a os_net.a os_regex.a os_xml.a
+	$(CC) $(CFLAGS) -DINOTIFY_ENABLED -I./syscheckd -o $@ \
+		tests/regressions/issue_syscheckd_low_hardening.c \
+		syscheckd/create_db.o syscheckd/fim_dir.o syscheckd/fim_hash.o \
+		syscheckd/fim_reconcile.o syscheckd/run_check.o \
+		syscheckd/run_realtime.o syscheckd/seechanges.o \
+		syscheckd/syscheck_path.o \
+		-Wl,--start-group rootcheck.a config.a os_crypto.a shared.a os_net.a os_regex.a os_xml.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
 clean:

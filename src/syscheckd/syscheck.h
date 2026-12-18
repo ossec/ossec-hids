@@ -118,6 +118,15 @@ char *seechanges_addfile(const char *filename) __attribute__((nonnull));
 /* Drop the report_changes snapshot for a path that is gone. */
 void seechanges_delfile(const char *filename) __attribute__((nonnull));
 
+/* Shared rate limiter for noisy syscheckd warnings (ANT-2026-31O9JL5Q). */
+typedef struct _fim_warn_rl {
+    time_t window_start;
+    unsigned int logged;
+    unsigned int suppressed;
+} fim_warn_rl_t;
+
+int fim_warn_ratelimit(fim_warn_rl_t *rl, const char *what);
+
 /* Get checksum changes.
  * Returns 0 on success, 1 if metadata changed while checksum read failed
  * (newsum carries the last known hashes), -1 if missing (delete alerted,
@@ -162,6 +171,8 @@ int fim_lstat_monitored(const char *path, struct stat *st);
 /* Open a regular file under a configured directory. follow_leaf follows
  * only the final component. */
 FILE *fim_fopen_monitored(const char *path, int follow_leaf);
+/* Open a directory without following symlinks past the literal configured prefix. */
+DIR *fim_opendir_monitored(const char *path);
 
 #ifdef WIN32
 /* Wide-character Win32 filesystem wrappers accepting UTF-8 paths (falling

@@ -55,6 +55,10 @@ int dump_syscheck_entry(syscheck_config *syscheck, const char *entry, int vals, 
             syscheck->dir[pl + 1] = NULL;
             os_strdup(store_entry, syscheck->dir[pl]);
 
+            os_calloc(2, sizeof(size_t), syscheck->dir_literal);
+            syscheck->dir_literal[pl] = strlen(store_entry);
+            syscheck->dir_literal[pl + 1] = 0;
+
             os_calloc(2, sizeof(int), syscheck->opts);
             syscheck->opts[pl + 1] = 0;
             syscheck->opts[pl] = vals;
@@ -70,6 +74,11 @@ int dump_syscheck_entry(syscheck_config *syscheck, const char *entry, int vals, 
                        syscheck->dir);
             syscheck->dir[pl + 1] = NULL;
             os_strdup(store_entry, syscheck->dir[pl]);
+
+            os_realloc(syscheck->dir_literal, (pl + 2) * sizeof(size_t),
+                       syscheck->dir_literal);
+            syscheck->dir_literal[pl] = strlen(store_entry);
+            syscheck->dir_literal[pl + 1] = 0;
 
             os_realloc(syscheck->opts, (pl + 2) * sizeof(int),
                        syscheck->opts);
@@ -181,6 +190,78 @@ int read_reg(syscheck_config *syscheck, char *entries, int arch)
     return (1);
 }
 #endif /* WIN32 */
+
+#ifndef __MINGW32__
+/* Return length of the literal directory prefix before the first wildcard
+ * component in pattern (ANT-2026-JT5K9E27). */
+static size_t glob_literal_len(const char *pattern)
+{
+    const char *p = pattern;
+    const char *last_slash = NULL;
+
+    while (*p != '\0') {
+        if (*p == '/') {
+            last_slash = p;
+        } else if (*p == '*' || *p == '?' || *p == '[') {
+            break;
+        }
+        p++;
+    }
+    if (last_slash == NULL) {
+        return (0);
+    }
+    if (last_slash == pattern) {
+        return (1);
+    }
+    return ((size_t)(last_slash - pattern));
+}
+
+/* Check whether match traverses a symlink in any component after lit_len.
+ * Returns 1 if an intermediate component is a symlink (skip match),
+ * 2 if the final component itself is a symlink to a directory (warn),
+ * 0 otherwise. */
+static int glob_check_symlinks(const char *match, size_t lit_len)
+{
+    char buf[PATH_MAX + 1];
+    size_t len = strlen(match);
+    size_t pos;
+    struct stat lst;
+    struct stat st;
+
+    if (len >= sizeof(buf)) {
+        return (0);
+    }
+    memcpy(buf, match, len + 1);
+
+    pos = lit_len;
+    while (pos < len) {
+        while (pos < len && buf[pos] == '/') {
+            pos++;
+        }
+        if (pos >= len) {
+            break;
+        }
+        while (pos < len && buf[pos] != '/') {
+            pos++;
+        }
+        if (pos < len) {
+            char saved = buf[pos];
+            buf[pos] = '\0';
+            if (lstat(buf, &lst) == 0 && S_ISLNK(lst.st_mode)) {
+                return (1);
+            }
+            buf[pos] = saved;
+        } else {
+            if (lstat(buf, &lst) == 0 && S_ISLNK(lst.st_mode)) {
+                if (stat(buf, &st) == 0 && S_ISDIR(st.st_mode)) {
+                    return (2);
+                }
+            }
+        }
+    }
+    return (0);
+}
+#endif
 
 /* Read directories attributes */
 static int read_attr(syscheck_config *syscheck, const char *dirs, char **g_attrs, char **g_values)
@@ -465,14 +546,13 @@ static int read_attr(syscheck_config *syscheck, const char *dirs, char **g_attrs
 #endif
             j = 0;
             while (syscheck->dir && syscheck->dir[j]) {
-                /* Duplicate entry */
+                /* Duplicate entry; skip only this entry (ANT-2026-VPQYX6G9) */
                 if (strcmp(syscheck->dir[j], norm_dir) == 0) {
                     merror(SK_DUP, __local_name, norm_dir);
 #ifdef WIN32
                     free(utf8_dir);
 #endif
-                    ret = 1;
-                    goto out_free;
+                    goto next_entry;
                 }
 
                 j++;
@@ -488,27 +568,50 @@ static int read_attr(syscheck_config *syscheck, const char *dirs, char **g_attrs
                     strchr(norm_dir, '[')) {
                 int gindex = 0;
                 glob_t g;
+                size_t lit_len = glob_literal_len(norm_dir);
 
+                /* A pattern without a match drops only itself, not the
+                 * directories listed after it (ANT-2026-VPQYX6G9). */
                 if (glob(norm_dir, 0, NULL, &g) != 0) {
                     merror(GLOB_ERROR, __local_name, norm_dir);
 #ifdef WIN32
                     free(utf8_dir);
 #endif
-                    ret = 1;
-                    goto out_free;
+                    goto next_entry;
                 }
 
                 if (g.gl_pathv[0] == NULL) {
                     merror(GLOB_NFOUND, __local_name, norm_dir);
+                    globfree(&g);
 #ifdef WIN32
                     free(utf8_dir);
 #endif
-                    ret = 1;
-                    goto out_free;
+                    goto next_entry;
                 }
 
                 while (g.gl_pathv[gindex]) {
-                    dump_syscheck_entry(syscheck, g.gl_pathv[gindex], opts, 0, restrictfile);
+                    const char *match = g.gl_pathv[gindex];
+                    int link_kind = glob_check_symlinks(match, lit_len);
+
+                    if (link_kind == 1) {
+                        merror("%s: WARN: Skipping wildcard match '%s': "
+                               "traverses a symbolic link after '%.*s'.",
+                               __local_name, match, (int)lit_len, norm_dir);
+                    } else {
+                        unsigned int idx = 0;
+                        if (link_kind == 2) {
+                            merror("%s: WARN: Wildcard match '%s' is a symbolic "
+                                   "link to a directory; it will not be traversed.",
+                                   __local_name, match);
+                        }
+                        dump_syscheck_entry(syscheck, match, opts, 0, restrictfile);
+                        while (syscheck->dir && syscheck->dir[idx] != NULL) {
+                            idx++;
+                        }
+                        if (idx > 0 && syscheck->dir_literal != NULL) {
+                            syscheck->dir_literal[idx - 1] = lit_len;
+                        }
+                    }
                     gindex++;
                 }
 
@@ -524,6 +627,7 @@ static int read_attr(syscheck_config *syscheck, const char *dirs, char **g_attrs
 #endif
         }
 
+next_entry:
         if (restrictfile) {
             free(restrictfile);
             restrictfile = NULL;
