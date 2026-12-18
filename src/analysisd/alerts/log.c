@@ -116,7 +116,13 @@ void OS_Store(const Eventinfo *lf)
 
 void OS_LogOutput(Eventinfo *lf)
 {
+    const char *rule_comment;
+
     /* GeoIP fields are filled at decode time (DecodeEvent / SrcIP_FP / DstIP_FP). */
+    rule_comment = EventRuleComment(lf);
+    if (!rule_comment) {
+        rule_comment = "";
+    }
 
     printf(
         "** Alert %ld.%ld:%s - %s\n"
@@ -135,7 +141,7 @@ void OS_LogOutput(Eventinfo *lf)
         lf->location,
         lf->generated_rule->sigid,
         lf->generated_rule->level,
-        lf->generated_rule->comment,
+        rule_comment,
 
         lf->srcip == NULL ? "" : "\nSrc IP: ",
         lf->srcip == NULL ? "" : lf->srcip,
@@ -202,7 +208,13 @@ void OS_LogOutput(Eventinfo *lf)
 
 void OS_Log(Eventinfo *lf)
 {
+    const char *rule_comment;
+
     /* GeoIP fields are filled at decode time (DecodeEvent / SrcIP_FP / DstIP_FP). */
+    rule_comment = EventRuleComment(lf);
+    if (!rule_comment) {
+        rule_comment = "";
+    }
 
     /* Writing to the alert log file */
     {
@@ -230,23 +242,23 @@ void OS_Log(Eventinfo *lf)
                 lf->hostname != lf->location ? lf->hostname : "",
                 lf->hostname != lf->location ? "->" : "",
                 lf->location,
-                lf->generated_rule->sigid,
-                lf->generated_rule->level,
-                lf->generated_rule->comment,
+        lf->generated_rule->sigid,
+        lf->generated_rule->level,
+        rule_comment,
 
-                lf->srcip == NULL ? "" : "\nSrc IP: ",
-                lf->srcip == NULL ? "" : lf->srcip,
+        lf->srcip == NULL ? "" : "\nSrc IP: ",
+        lf->srcip == NULL ? "" : lf->srcip,
 
 #ifdef LIBGEOIP_ENABLED
-                lf->srcgeoip == NULL ? "" : "\nSrc Location: ",
-                lf->srcgeoip == NULL ? "" : lf->srcgeoip,
+        lf->srcgeoip == NULL ? "" : "\nSrc Location: ",
+        lf->srcgeoip == NULL ? "" : lf->srcgeoip,
 #else
-                "",
-                "",
+        "",
+        "",
 #endif
 
 
-                lf->srcport == NULL ? "" : "\nSrc Port: ",
+        lf->srcport == NULL ? "" : "\nSrc Port: ",
                 lf->srcport == NULL ? "" : lf->srcport,
 
                 lf->dstip == NULL ? "" : "\nDst IP: ",
@@ -305,6 +317,11 @@ void OS_CustomLog(const Eventinfo *lf, const char *format)
     snprintf(rule_id, sizeof(rule_id), "%d", lf->generated_rule->sigid);
     snprintf(rule_level, sizeof(rule_level), "%d", lf->generated_rule->level);
     escaped_log = escape_newlines(lf->full_log ? lf->full_log : "");
+    {
+        const char *rule_comment = EventRuleComment(lf);
+
+        value[CUSTOM_ALERT_TOKEN_RULE_COMMENT] = rule_comment ? rule_comment : "";
+    }
 
     value[CUSTOM_ALERT_TOKEN_TIMESTAMP] = timestamp;
     value[CUSTOM_ALERT_TOKEN_FTELL] = alert_id;
@@ -313,7 +330,6 @@ void OS_CustomLog(const Eventinfo *lf, const char *format)
     value[CUSTOM_ALERT_TOKEN_LOCATION] = lf->location ? lf->location : "None";
     value[CUSTOM_ALERT_TOKEN_RULE_ID] = rule_id;
     value[CUSTOM_ALERT_TOKEN_RULE_LEVEL] = rule_level;
-    value[CUSTOM_ALERT_TOKEN_RULE_COMMENT] = lf->generated_rule->comment ? lf->generated_rule->comment : "";
     value[CUSTOM_ALERT_TOKEN_SRC_IP] = lf->srcip ? lf->srcip : "None";
     value[CUSTOM_ALERT_TOKEN_DST_USER] = lf->dstuser ? lf->dstuser : "None";
     value[CUSTOM_ALERT_TOKEN_FULL_LOG] = escaped_log;

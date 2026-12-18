@@ -696,6 +696,10 @@ Eventinfo *analysisd_copy_event_for_log(const Eventinfo *lf)
         }
     }
 
+    if (lf->comment) {
+        os_strdup(lf->comment, cpy->comment);
+    }
+
     cpy->perm_before = lf->perm_before;
     cpy->perm_after = lf->perm_after;
     cpy->generated_rule = lf->generated_rule;

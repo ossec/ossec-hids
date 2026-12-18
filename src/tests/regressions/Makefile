@@ -64,6 +64,7 @@ REGRESSION_BINS = \
 	issue_zno1mxtc_eventlog_dll_cache \
 	issue_5bg289fd_bmpstring_cn \
 	issue_r3zy7cwm_field_null_decoder \
+	rule_comment_fields \
 	issue_q0uytpgc_udp_newline \
 	issue_9q8lr4ny_syslog_placeholder \
 	issue_id0hqx1v_field_add_int \
@@ -656,6 +657,17 @@ issue_r3zy7cwm_field_null_decoder: \
 		-Wl,--gc-sections \
 		-Wl,--start-group shared.a os_regex.a os_net.a os_xml.a os_zlib.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lz -lssl -lcrypto
+
+# $(field) in a rule description is filled per alert. The template stays put.
+rule_comment_fields: \
+		tests/regressions/rule_comment_fields.c \
+		analysisd/eventinfo.c analysisd/eventinfo_list.c \
+		shared.a os_regex.a
+	$(CC) $(CFLAGS) -c analysisd/eventinfo.c -o analysisd/eventinfo-comment.o
+	$(CC) $(CFLAGS) -c analysisd/eventinfo_list.c -o analysisd/eventinfo_list-comment.o
+	$(CC) $(CFLAGS) -o $@ tests/regressions/rule_comment_fields.c \
+		analysisd/eventinfo-comment.o analysisd/eventinfo_list-comment.o \
+		$(BASIC_LIBS)
 
 # ANT-2026-YGX1KKKT: read a date-based log before its name changes.
 # logcollector.c calls the rotate helpers, so this target links rotate.c too.
@@ -2129,6 +2141,7 @@ clean:
 		os_auth/auth_pass-zo60.o \
 		addagent/validate-5t5q.o \
 		analysisd/eventinfo-myqz.o analysisd/eventinfo_list-myqz.o \
+		analysisd/eventinfo-comment.o analysisd/eventinfo_list-comment.o \
 		analysisd/cleanevent-1668.o analysisd/eventinfo-1668.o \
 		analysisd/eventinfo_list-1668.o analysisd/accumulator-1668.o \
 		analysisd/cleanevent-1668oa.o analysisd/eventinfo-1668oa.o \

@@ -385,6 +385,9 @@ int analysisd_analyze_event(Eventinfo *lf)
             AddtoIGnore(lf);
         }
 
+        /* Fill $(field) for this alert. The rule template is left as written. */
+        EventExpandComment(lf);
+
         if (currently_rule->alert_opts & DO_LOGALERT) {
 #ifndef WIN32
             if (writer_queue_log) {

@@ -93,6 +93,8 @@ jobs:
           ./src/issue_5bg289fd_bmpstring_cn
           make -C src -f tests/regressions/Makefile issue_r3zy7cwm_field_null_decoder
           ./src/issue_r3zy7cwm_field_null_decoder
+          make -C src -f tests/regressions/Makefile rule_comment_fields
+          ./src/rule_comment_fields
           make -C src -f tests/regressions/Makefile issue_q0uytpgc_udp_newline
           ./src/issue_q0uytpgc_udp_newline
           make -C src -f tests/regressions/Makefile issue_9q8lr4ny_syslog_placeholder

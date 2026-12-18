@@ -615,6 +615,203 @@ Eventinfo *Search_LastEvents(Eventinfo *my_lf, RuleInfo *rule)
     return (NULL);
 }
 
+/* Known <order> names that are stored on the event, not in lf->fields.
+ * Returns 1 when name is one of those, and *out is the value (possibly NULL). */
+static int event_static_field(const Eventinfo *lf, const char *name, const char **out)
+{
+    if (strcasecmp(name, "srcip") == 0) {
+        *out = lf->srcip;
+    } else if (strcasecmp(name, "dstip") == 0) {
+        *out = lf->dstip;
+    } else if (strcasecmp(name, "srcport") == 0) {
+        *out = lf->srcport;
+    } else if (strcasecmp(name, "dstport") == 0) {
+        *out = lf->dstport;
+    } else if (strcasecmp(name, "protocol") == 0) {
+        *out = lf->protocol;
+    } else if (strcasecmp(name, "action") == 0) {
+        *out = lf->action;
+    } else if (strcasecmp(name, "id") == 0) {
+        *out = lf->id;
+    } else if (strcasecmp(name, "url") == 0) {
+        *out = lf->url;
+    } else if (strcasecmp(name, "data") == 0 || strcasecmp(name, "extra_data") == 0) {
+        *out = lf->data;
+    } else if (strcasecmp(name, "status") == 0) {
+        *out = lf->status;
+    } else if (strcasecmp(name, "srcuser") == 0) {
+        *out = lf->srcuser;
+    } else if (strcasecmp(name, "dstuser") == 0 || strcasecmp(name, "user") == 0) {
+        *out = lf->dstuser;
+    } else if (strcasecmp(name, "system_name") == 0 || strcasecmp(name, "systemname") == 0) {
+        *out = lf->systemname;
+    } else if (strcasecmp(name, "filename") == 0) {
+        *out = lf->filename;
+    } else {
+        return 0;
+    }
+    return 1;
+}
+
+static const char *event_dynamic_field(const Eventinfo *lf, const char *name)
+{
+    int i;
+
+    if (!lf->decoder_info || !lf->decoder_info->fields || !lf->fields) {
+        return NULL;
+    }
+
+    for (i = 0; i < (int)Config.decoder_order_size; i++) {
+        if (lf->decoder_info->fields[i] &&
+                strcasecmp(lf->decoder_info->fields[i], name) == 0) {
+            return lf->fields[i];
+        }
+    }
+    return NULL;
+}
+
+const char *EventFieldByName(const Eventinfo *lf, const char *name)
+{
+    const char *val = NULL;
+
+    if (!lf || !name || name[0] == '\0') {
+        return NULL;
+    }
+    if (event_static_field(lf, name, &val)) {
+        return val;
+    }
+    return event_dynamic_field(lf, name);
+}
+
+static int comment_append(char *out, size_t *n, const char *src, size_t len)
+{
+    if (len >= OS_MAXSTR - *n) {
+        return 0;
+    }
+    if (len > 0) {
+        memcpy(out + *n, src, len);
+        *n += len;
+    }
+    return 1;
+}
+
+/* Same as comment_append, but a CR or LF in the field becomes a space. */
+static int comment_append_field(char *out, size_t *n, const char *src)
+{
+    size_t len = strlen(src);
+    size_t i;
+    size_t start;
+
+    if (!comment_append(out, n, src, len)) {
+        return 0;
+    }
+    start = *n - len;
+    for (i = start; i < *n; i++) {
+        if (out[i] == '\n' || out[i] == '\r') {
+            out[i] = ' ';
+        }
+    }
+    return 1;
+}
+
+char *ExpandRuleComment(const Eventinfo *lf, const char *tmpl)
+{
+    char out[OS_MAXSTR];
+    size_t n = 0;
+    const char *p;
+    int filled = 0;
+
+    if (!lf || !tmpl || strstr(tmpl, "$(") == NULL) {
+        return NULL;
+    }
+
+    for (p = tmpl; *p != '\0'; ) {
+        const char *tok = strstr(p, "$(");
+        const char *name;
+        const char *end;
+        const char *val;
+        char key[OS_SIZE_256];
+        size_t klen;
+        size_t lit;
+
+        if (!tok) {
+            if (!comment_append(out, &n, p, strlen(p))) {
+                return NULL;
+            }
+            break;
+        }
+
+        lit = (size_t)(tok - p);
+        if (!comment_append(out, &n, p, lit)) {
+            return NULL;
+        }
+
+        name = tok + 2;
+        end = strchr(name, ')');
+        if (!end) {
+            /* Unclosed token: keep the rest of the template as written. */
+            if (!comment_append(out, &n, tok, strlen(tok))) {
+                return NULL;
+            }
+            break;
+        }
+
+        klen = (size_t)(end - name);
+        if (klen == 0 || klen >= sizeof(key)) {
+            lit = (size_t)(end + 1 - tok);
+            if (!comment_append(out, &n, tok, lit)) {
+                return NULL;
+            }
+            p = end + 1;
+            continue;
+        }
+
+        memcpy(key, name, klen);
+        key[klen] = '\0';
+        val = EventFieldByName(lf, key);
+        if (!val) {
+            lit = (size_t)(end + 1 - tok);
+            if (!comment_append(out, &n, tok, lit)) {
+                return NULL;
+            }
+        } else {
+            /* Copy the value as text. Do not scan it for further tokens.
+             * CR/LF become spaces: the description is one line of the alert
+             * record, and a blank line ends that record. */
+            if (!comment_append_field(out, &n, val)) {
+                return NULL;
+            }
+            filled = 1;
+        }
+        p = end + 1;
+    }
+
+    if (!filled) {
+        return NULL;
+    }
+
+    out[n] = '\0';
+    {
+        char *expanded;
+
+        os_strdup(out, expanded);
+        return expanded;
+    }
+}
+
+void EventExpandComment(Eventinfo *lf)
+{
+    if (!lf) {
+        return;
+    }
+
+    free(lf->comment);
+    lf->comment = NULL;
+    if (lf->generated_rule) {
+        lf->comment = ExpandRuleComment(lf, lf->generated_rule->comment);
+    }
+}
+
 /* Zero the loginfo structure */
 void Zero_Eventinfo(Eventinfo *lf)
 {
@@ -680,6 +877,10 @@ void Zero_Eventinfo(Eventinfo *lf)
     lf->hour[9] = '\0';
     lf->day = 0;
 
+    /* Callers pass a zeroed event (calloc or analysisd_event_alloc) or one
+     * this function already reset, so comment is NULL or a string we own. */
+    free(lf->comment);
+    lf->comment = NULL;
     lf->generated_rule = NULL;
     lf->sid_node_to_delete = NULL;
     lf->group_nodes_to_delete = NULL;
@@ -943,10 +1144,11 @@ void Free_Eventinfo(Eventinfo *lf)
         lf->flags &= ~EF_FREE_AGENT_NAME;
     }
 
-    /* We dont need to free:
-     * fts
-     * comment
-     */
+    /* generated_rule->comment is the shared template. lf->comment is the
+     * filled copy for this event. */
+    free(lf->comment);
+    lf->comment = NULL;
+
     free(lf);
     lf = NULL;
     return;

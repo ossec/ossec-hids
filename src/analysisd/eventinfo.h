@@ -62,6 +62,12 @@ typedef struct _Eventinfo {
     /* Pointer to the rule that generated it */
     RuleInfo *generated_rule;
 
+    /* Filled <description> for this alert. NULL means print the rule
+     * template (generated_rule->comment). Owned by this event when set.
+     * The template stays on the rule: rules are shared across events and
+     * match threads, so the filled text cannot be written back there. */
+    char *comment;
+
     /* Async alert writer: snapshot of rule->last_events (owned by this event). */
     char **alert_last_events;
     /* Ticket-based alert id (0 = use ftell under writer lock). */
@@ -190,6 +196,37 @@ void OS_FreeRuleLastEvents(RuleInfo *rule);
 /* Transfer rule->last_events ownership onto lf->alert_last_events.
  * Caller must already hold rule->mutex. */
 void OS_MoveRuleLastEvents(RuleInfo *rule, Eventinfo *lf);
+
+/* Value of a decoded field. Static decoder names (srcip, user, ...) are
+ * checked first, then names from the decoder <order> list.
+ * NULL when this event has no value for that name. */
+const char *EventFieldByName(const Eventinfo *lf, const char *name);
+
+/* Expand $(field) in a rule description. Returns a new string when at
+ * least one field is filled in. Returns NULL when the template should be
+ * used unchanged: no $(field) tokens, nothing filled, or the result would
+ * not fit in OS_MAXSTR. An unknown name is left as the literal $(name). */
+char *ExpandRuleComment(const Eventinfo *lf, const char *tmpl);
+
+/* Store ExpandRuleComment() on lf->comment. Clears any previous fill. */
+void EventExpandComment(Eventinfo *lf);
+
+/* Description to print: the filled copy, otherwise the rule template.
+ * NULL when neither is set. Inline so alert writers can be linked without
+ * the rest of eventinfo.c. */
+static inline const char *EventRuleComment(const Eventinfo *lf)
+{
+    if (!lf) {
+        return NULL;
+    }
+    if (lf->comment) {
+        return lf->comment;
+    }
+    if (lf->generated_rule) {
+        return lf->generated_rule->comment;
+    }
+    return NULL;
+}
 
 /* Zero the eventinfo structure */
 void Zero_Eventinfo(Eventinfo *lf);
