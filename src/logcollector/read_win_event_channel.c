@@ -19,10 +19,6 @@
 /* Bookmarks directory */
 #define BOOKMARKS_DIR "bookmarks"
 
-#ifndef WC_ERR_INVALID_CHARS
-#define WC_ERR_INVALID_CHARS 0x80
-#endif
-
 /* Logging levels */
 #define WINEVENT_AUDIT		0
 #define WINEVENT_CRITICAL	1
@@ -43,6 +39,23 @@
 #include <sec_api/stdlib_s.h>
 #include <winerror.h>
 #include <sddl.h>
+
+#ifndef ERROR_EVT_UNRESOLVED_VALUE_INSERT
+#define ERROR_EVT_UNRESOLVED_VALUE_INSERT 15029
+#endif
+#ifndef ERROR_EVT_UNRESOLVED_PARAMETER_INSERT
+#define ERROR_EVT_UNRESOLVED_PARAMETER_INSERT 15030
+#endif
+#ifndef ERROR_EVT_MAX_INSERTS_REACHED
+#define ERROR_EVT_MAX_INSERTS_REACHED 15031
+#endif
+
+static int message_has_unresolved_insert(DWORD err)
+{
+    return (err == ERROR_EVT_UNRESOLVED_VALUE_INSERT ||
+            err == ERROR_EVT_UNRESOLVED_PARAMETER_INSERT ||
+            err == ERROR_EVT_MAX_INSERTS_REACHED);
+}
 
 typedef struct _os_event {
     char *name;
@@ -79,6 +92,10 @@ void free_event(os_event *event)
     free(event->timestamp);
 }
 
+/* Convert a UTF-16 Windows string to UTF-8. Pass flags=0 (not
+ * WC_ERR_INVALID_CHARS) so an unpaired UTF-16 surrogate becomes U+FFFD
+ * instead of failing the whole conversion and dropping the event text
+ * (ANT-2026-DO7L1N7Q). */
 char *convert_windows_string(LPCWSTR string)
 {
     char *dest = NULL;
@@ -91,7 +108,7 @@ char *convert_windows_string(LPCWSTR string)
 
     /* Determine size required */
     size = WideCharToMultiByte(CP_UTF8,
-                               WC_ERR_INVALID_CHARS,
+                               0,
                                string,
                                -1,
                                NULL,
@@ -118,7 +135,7 @@ char *convert_windows_string(LPCWSTR string)
     }
 
     result = WideCharToMultiByte(CP_UTF8,
-                                 WC_ERR_INVALID_CHARS,
+                                 0,
                                  string,
                                  -1,
                                  dest,
@@ -341,16 +358,25 @@ char *get_message(EVT_HANDLE evt, LPCWSTR provider_name, DWORD flags)
                               0,
                               NULL,
                               &size);
-    if (result != FALSE || GetLastError() != ERROR_INSUFFICIENT_BUFFER) {
-        log2file(
-            "%s: ERROR: Could not EvtFormatMessage() to determine buffer size with flags (%lu) which returned (%lu)",
-            ARGV0,
-            flags,
-            GetLastError());
-        goto cleanup;
+    {
+        DWORD err = GetLastError();
+        if (result != FALSE ||
+                (err != ERROR_INSUFFICIENT_BUFFER &&
+                 !message_has_unresolved_insert(err)) ||
+                size == 0) {
+            log2file(
+                "%s: ERROR: Could not EvtFormatMessage() to determine buffer size with flags (%lu) which returned (%lu)",
+                ARGV0,
+                flags,
+                err);
+            goto cleanup;
+        }
     }
 
-    if ((buffer = calloc(size, sizeof(wchar_t))) == NULL) {
+    /* Allocate one extra zeroed element so buffer stays NUL-terminated even
+     * when EvtFormatMessage returns FALSE with an unresolved insert
+     * (ANT-2026-912XGC7L). */
+    if ((buffer = calloc(size + 1, sizeof(wchar_t))) == NULL) {
         log2file(
             "%s: ERROR: Could not calloc() memory which returned [(%d)-(%s)]",
             ARGV0,
@@ -368,7 +394,7 @@ char *get_message(EVT_HANDLE evt, LPCWSTR provider_name, DWORD flags)
                               size,
                               buffer,
                               &size);
-    if (result == FALSE) {
+    if (result == FALSE && !message_has_unresolved_insert(GetLastError())) {
         log2file(
             "%s: ERROR: Could not EvtFormatMessage() with flags (%lu) which returned (%lu)",
             ARGV0,
@@ -570,7 +596,10 @@ int update_bookmark(EVT_HANDLE evt, os_channel *channel)
         goto cleanup;
     }
 
+    /* Closed here so the file can be renamed; clear fp so cleanup does not
+     * close it a second time (ANT-2026-NSTNPCR6). */
     fclose(fp);
+    fp = NULL;
 
     if (rename_ex(tmp_file, channel->bookmark_filename)) {
         log2file(
@@ -794,6 +823,9 @@ void send_channel_event(EVT_HANDLE evt, os_channel *channel)
         /* Format message */
         win_format_event_string(event.message);
     }
+
+    /* Sanitize ':' in provider name so it cannot forge fields (ANT-2026-1SMSGDEF). */
+    win_format_event_source(event.source);
 
     snprintf(
         final_msg,

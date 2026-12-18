@@ -189,7 +189,8 @@ REGRESSION_BINS = \
 	issue_csyslogd_low_hardening \
 	issue_manager_daemons_low_hardening \
 	issue_logcollector_low_hardening \
-	issue_syscheckd_low_hardening
+	issue_syscheckd_low_hardening \
+	issue_win_logcollector_low_hardening
 
 .PHONY: all check clean
 
@@ -2013,6 +2014,19 @@ issue_syscheckd_low_hardening: \
 		-Wl,--start-group rootcheck.a config.a os_crypto.a shared.a os_net.a os_regex.a os_xml.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
+# Windows logcollector Low hardening: event source ':' sanitization,
+# update_bookmark double fclose, unpaired UTF-16 surrogate, unresolved %%n.
+issue_win_logcollector_low_hardening: \
+		tests/regressions/issue_win_logcollector_low_hardening.c \
+		logcollector/read_win_el.c shared.a os_regex.a
+	$(CC) $(CFLAGS) -DWIN32_EL_HOST_TEST -I./logcollector \
+		-c logcollector/read_win_el.c -o logcollector/read_win_el-winlc.o
+	$(CC) $(CFLAGS) -o $@ \
+		tests/regressions/issue_win_logcollector_low_hardening.c \
+		logcollector/read_win_el-winlc.o \
+		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
+
 clean:
 	rm -f $(REGRESSION_BINS) config-pund.a \
 		os_execd/timeout_dup-snx.o \
@@ -2105,4 +2119,5 @@ clean:
 		analysisd/decoders/syscheck-2508.o shared/read-agents-2508.o \
 		analysisd/fts-adlow.o analysisd/decoders/hostinfo-adlow.o analysisd/dodiff-adlow.o \
 		os_csyslogd/csyslog_tls-cslow.o os_csyslogd/csyslog_send-cslow.o \
-		os_dbd/alert-mdlow.o rootcheck/common-mdlow.o monitord/compress_log-mdlow.o
+		os_dbd/alert-mdlow.o rootcheck/common-mdlow.o monitord/compress_log-mdlow.o \
+		logcollector/read_win_el-winlc.o
