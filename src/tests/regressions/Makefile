@@ -196,7 +196,8 @@ REGRESSION_BINS = \
 	issue_related_low_hardening \
 	issue_analysisd_bugs \
 	issue_win_rootcheck_bugs \
-	issue_remaining_ordinary_bugs
+	issue_remaining_ordinary_bugs \
+	issue_win_file_diff
 
 .PHONY: all check clean
 
@@ -2129,6 +2130,13 @@ issue_remaining_ordinary_bugs: \
 		monitord/monitor_agents-rembugs.o \
 		syscheckd/seechanges-rembugs.o \
 		-Wl,--start-group shared.a os_net.a os_regex.a os_crypto.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
+
+issue_win_file_diff: tests/regressions/issue_win_file_diff.c syscheckd/seechanges.c shared.a os_crypto.a os_regex.a
+	$(CC) $(CFLAGS) -DDEFAULTDIR=\".\" -I./syscheckd -o $@ \
+		tests/regressions/issue_win_file_diff.c \
+		syscheckd/seechanges.c \
+		-Wl,--start-group shared.a os_crypto.a os_regex.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
 clean:

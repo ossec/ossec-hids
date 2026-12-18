@@ -119,9 +119,7 @@ void syscheck_reconcile_missing(const char *dir)
                    "Deletion will be retried.", ARGV0, gone[i]);
             continue;
         }
-#ifndef WIN32
         seechanges_delfile(gone[i]);
-#endif
         oldsum = OSHash_Delete(syscheck.fp, gone[i]);
         free(oldsum);
     }

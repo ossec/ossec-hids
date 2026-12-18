@@ -150,9 +150,17 @@ http://www.ossec.net/main/license/\n"
 
 /* Diff queue (overridable for regression harnesses). */
 #ifndef DIFF_DIR
+#ifndef WIN32
 #define DIFF_DIR        "/queue/diff"
+#else
+#define DIFF_DIR        "queue/diff"
 #endif
+#endif
+#ifndef WIN32
 #define DIFF_DIR_PATH   DEFAULTDIR DIFF_DIR
+#else
+#define DIFF_DIR_PATH   DIFF_DIR
+#endif
 #define DIFF_NEW_FILE  "new-entry"
 #define DIFF_LAST_FILE "last-entry"
 

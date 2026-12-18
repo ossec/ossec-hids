@@ -616,9 +616,7 @@ int c_read_file(const char *file_name, const char *oldsum, char *newsum)
                 alert_msg[OS_MAXSTR] = '\0';
                 snprintf(alert_msg, OS_MAXSTR, "-1 %s", fim_msg_name(file_name));
                 send_syscheck_msg(alert_msg);
-#ifndef WIN32
                 seechanges_delfile(file_name);
-#endif
             }
             return (-1);
         }

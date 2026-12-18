@@ -1,4 +1,4 @@
-﻿; include Modern UI
+; include Modern UI
 !include "MUI.nsh"
 
 ; standard NSIS includes
@@ -163,6 +163,9 @@ Section "OSSEC Agent (required)" MainSec
     CreateDirectory "$INSTDIR\active-response"
     CreateDirectory "$INSTDIR\active-response\bin"
     CreateDirectory "$INSTDIR\tmp"
+    CreateDirectory "$INSTDIR\queue"
+    CreateDirectory "$INSTDIR\queue\diff"
+    CreateDirectory "$INSTDIR\queue\diff\local"
 
     ; install files
     ;File ossec-lua.exe
@@ -467,5 +470,7 @@ Section "Uninstall"
     RMDir "$INSTDIR\active-response\bin"
     RMDir "$INSTDIR\active-response"
     RMDir "$INSTDIR\tmp"
+    RMDir /r "$INSTDIR\queue\diff"
+    RMDir "$INSTDIR\queue"
     RMDir "$INSTDIR"
 SectionEnd
