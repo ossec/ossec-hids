@@ -566,7 +566,13 @@ void OS_ReadMSG(char *ut_str)
                     print_out("\n**Phase 3: Completed filtering (rules).");
                     print_out("       Rule id: '%d'", currently_rule->sigid);
                     print_out("       Level: '%d'", currently_rule->level);
-                    print_out("       Description: '%s'", currently_rule->comment);
+                    {
+                        char *expanded = ExpandRuleComment(lf, currently_rule->comment);
+                        const char *shown = expanded ? expanded : currently_rule->comment;
+
+                        print_out("       Description: '%s'", shown ? shown : "");
+                        free(expanded);
+                    }
                     for (last_info_detail = currently_rule->info_details; last_info_detail != NULL; last_info_detail = last_info_detail->next) {
                         print_out("       Info - %s: '%s'", ruleinfodetail_text[last_info_detail->type], last_info_detail->data);
                     }
@@ -609,6 +615,9 @@ void OS_ReadMSG(char *ut_str)
                 if (currently_rule->ignore) {
                     AddtoIGnore(lf);
                 }
+
+                /* Fill $(field) for this alert. The rule template is left as written. */
+                EventExpandComment(lf);
 
                 /* Log the alert if configured to */
                 if (currently_rule->alert_opts & DO_LOGALERT) {

@@ -289,7 +289,7 @@ void OS_PreludeLog(const Eventinfo *lf)
     }
 
     add_idmef_object(idmef, "alert.assessment.impact.description",
-                     lf->generated_rule->comment);
+                     EventRuleComment(lf));
 
     add_idmef_object(idmef, "alert.assessment.impact.severity",
                      (lf->generated_rule->level > 15) ? "high" :
@@ -340,7 +340,7 @@ void OS_PreludeLog(const Eventinfo *lf)
     /* Begin Classification Infomations */
     {
         add_idmef_object(idmef, "alert.classification.text",
-                         lf->generated_rule->comment);
+                         EventRuleComment(lf));
 
         /* The Common Vulnerabilities and Exposures (CVE) (http://www.cve.mitre.org/)
          * infomation if present in the triggering rule

@@ -123,8 +123,12 @@ char *Eventinfo_to_jsonstr(const Eventinfo *lf)
         if(lf->generated_rule->level) {
             cJSON_AddNumberToObject(rule, "level", lf->generated_rule->level);
         }
-        if(lf->generated_rule->comment) {
-            cJSON_AddStringToObject(rule, "comment", lf->generated_rule->comment);
+        {
+            const char *rule_comment = EventRuleComment(lf);
+
+            if (rule_comment) {
+                cJSON_AddStringToObject(rule, "comment", rule_comment);
+            }
         }
         if(lf->generated_rule->sigid) {
             cJSON_AddNumberToObject(rule, "sidid", lf->generated_rule->sigid);
@@ -430,8 +434,12 @@ char *Archiveinfo_to_jsonstr(const Eventinfo *lf)
         if (lf->generated_rule->level) 
             cJSON_AddNumberToObject(rule, "level", lf->generated_rule->level);
 
-        if (lf->generated_rule->comment) 
-            cJSON_AddStringToObject(rule, "comment", lf->generated_rule->comment);
+        {
+            const char *rule_comment = EventRuleComment(lf);
+
+            if (rule_comment)
+                cJSON_AddStringToObject(rule, "comment", rule_comment);
+        }
         
         if (lf->generated_rule->sigid) 
             cJSON_AddNumberToObject(rule, "sidid", lf->generated_rule->sigid);
