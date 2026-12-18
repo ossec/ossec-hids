@@ -130,11 +130,6 @@ Eventinfo *Search_LastSids(Eventinfo *my_lf, RuleInfo *rule)
     do {
         lf = (Eventinfo *)lf_node->data;
 
-        /* If time is outside the timeframe, return */
-        if ((my_lf->time - lf->time) > rule->timeframe) {
-            goto out;
-        }
-
         /* Check for same ID */
         if (rule->context_opts & SAME_ID) {
             if ((!lf->id) || (!my_lf->id)) {
@@ -210,6 +205,12 @@ Eventinfo *Search_LastSids(Eventinfo *my_lf, RuleInfo *rule)
          */
         if (lf->matched >= rule->level) {
             goto out;
+        }
+
+        /* Skip out-of-timeframe entries instead of stopping the search:
+         * shards append in match order, not lf->time order (ANT-2026-U1XN3P4W). */
+        if ((my_lf->time - lf->time) > rule->timeframe) {
+            continue;
         }
 
         /* Newest of these events: marked when the rule fires */
@@ -311,11 +312,6 @@ Eventinfo *Search_LastGroups(Eventinfo *my_lf, RuleInfo *rule)
     do {
         lf = (Eventinfo *)lf_node->data;
 
-        /* If time is outside the timeframe, return */
-        if ((my_lf->time - lf->time) > rule->timeframe) {
-            goto out;
-        }
-
         /* Check for same ID */
         if (rule->context_opts & SAME_ID) {
             if ((!lf->id) || (!my_lf->id)) {
@@ -391,6 +387,12 @@ Eventinfo *Search_LastGroups(Eventinfo *my_lf, RuleInfo *rule)
          */
         if (lf->matched >= rule->level) {
             goto out;
+        }
+
+        /* Skip out-of-timeframe entries instead of stopping the search:
+         * shards append in match order, not lf->time order (ANT-2026-U1XN3P4W). */
+        if ((my_lf->time - lf->time) > rule->timeframe) {
+            continue;
         }
 
         /* Newest of these events: marked when the rule fires */

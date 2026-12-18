@@ -280,7 +280,7 @@ int _setlevels(RuleNode *node, int nnode);
 #define SYSCHECK_DEL    "syscheck_deleted"
 
 /* Global variables */
-extern int _max_freq;
+extern int _max_timeframe;
 
 #endif /* _OS_RULES */
 

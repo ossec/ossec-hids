@@ -43,4 +43,35 @@ unsigned int analysisd_shard_id(const Eventinfo *lf, unsigned int nshards)
     return h % nshards;
 }
 
+unsigned int analysisd_msg_lane(const char *msg, unsigned int nlanes)
+{
+    const char *loc;
+    const char *end;
+    unsigned int h = 5381;
+
+    if (nlanes <= 1 || msg == NULL || msg[0] == '\0' || msg[1] != ':') {
+        return 0;
+    }
+
+    loc = msg + 2;
+    if (*loc == '(') {
+        end = strstr(loc, "->");
+        if (end != NULL) {
+            end = strchr(end, ':');
+        }
+    } else {
+        end = strchr(loc, ':');
+    }
+
+    if (end == NULL) {
+        return 0;
+    }
+
+    while (loc < end) {
+        h = ((h << 5) + h) + (unsigned char)*loc++;
+    }
+
+    return h % nlanes;
+}
+
 #endif /* !WIN32 */

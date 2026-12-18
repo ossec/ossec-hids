@@ -18,13 +18,18 @@
 #include "pipeline.h"
 #include "queue_op.h"
 
-extern os_queue *decode_queue_event_input;
-extern os_queue *decode_queue_syscheck_input;
-extern os_queue *decode_queue_rootcheck_input;
-extern os_queue *decode_queue_hostinfo_input;
+extern os_queue **decode_queue_event_input;
+extern int decode_queue_event_input_count;
+extern os_queue **decode_queue_syscheck_input;
+extern int decode_queue_syscheck_input_count;
+extern os_queue **decode_queue_rootcheck_input;
+extern int decode_queue_rootcheck_input_count;
+extern os_queue **decode_queue_hostinfo_input;
+extern int decode_queue_hostinfo_input_count;
 extern os_queue **decode_queue_event_output;
 extern int decode_queue_event_output_count;
-extern os_queue *raw_input_queue;
+extern os_queue **raw_input_queue;
+extern int raw_input_queue_count;
 extern os_queue *writer_queue_log;
 extern os_queue *writer_queue_statistical;
 extern os_queue *writer_queue_archive;
@@ -248,19 +253,19 @@ static unsigned int analysisd_queue_capacity(const os_queue *queue)
     return (unsigned int)(queue->size - 1);
 }
 
-static float analysisd_sharded_queue_usage(void)
+static float analysisd_queue_array_usage(os_queue **queues, int count)
 {
     int i;
     unsigned long elements = 0;
     unsigned long capacity = 0;
 
-    if (!decode_queue_event_output || decode_queue_event_output_count <= 0) {
+    if (!queues || count <= 0) {
         return 0.0f;
     }
 
-    for (i = 0; i < decode_queue_event_output_count; i++) {
-        elements += os_queue_elements(decode_queue_event_output[i]);
-        capacity += analysisd_queue_capacity(decode_queue_event_output[i]);
+    for (i = 0; i < count; i++) {
+        elements += os_queue_elements(queues[i]);
+        capacity += analysisd_queue_capacity(queues[i]);
     }
 
     if (capacity == 0) {
@@ -270,17 +275,17 @@ static float analysisd_sharded_queue_usage(void)
     return (float)elements / (float)capacity;
 }
 
-static unsigned int analysisd_sharded_queue_capacity(void)
+static unsigned int analysisd_queue_array_capacity(os_queue **queues, int count)
 {
     int i;
     unsigned int capacity = 0;
 
-    if (!decode_queue_event_output || decode_queue_event_output_count <= 0) {
+    if (!queues || count <= 0) {
         return 0;
     }
 
-    for (i = 0; i < decode_queue_event_output_count; i++) {
-        capacity += analysisd_queue_capacity(decode_queue_event_output[i]);
+    for (i = 0; i < count; i++) {
+        capacity += analysisd_queue_capacity(queues[i]);
     }
 
     return capacity;
@@ -485,18 +490,18 @@ int analysisd_write_state(void)
             analysisd_get_alerts_written(),
             analysisd_get_archives_written(),
             analysisd_get_firewall_written(),
-            analysisd_queue_usage(raw_input_queue),
-            analysisd_queue_capacity(raw_input_queue),
-            analysisd_queue_usage(decode_queue_event_input),
-            analysisd_queue_capacity(decode_queue_event_input),
-            analysisd_queue_usage(decode_queue_syscheck_input),
-            analysisd_queue_capacity(decode_queue_syscheck_input),
-            analysisd_queue_usage(decode_queue_rootcheck_input),
-            analysisd_queue_capacity(decode_queue_rootcheck_input),
-            analysisd_queue_usage(decode_queue_hostinfo_input),
-            analysisd_queue_capacity(decode_queue_hostinfo_input),
-            analysisd_sharded_queue_usage(),
-            analysisd_sharded_queue_capacity(),
+            analysisd_queue_array_usage(raw_input_queue, raw_input_queue_count),
+            analysisd_queue_array_capacity(raw_input_queue, raw_input_queue_count),
+            analysisd_queue_array_usage(decode_queue_event_input, decode_queue_event_input_count),
+            analysisd_queue_array_capacity(decode_queue_event_input, decode_queue_event_input_count),
+            analysisd_queue_array_usage(decode_queue_syscheck_input, decode_queue_syscheck_input_count),
+            analysisd_queue_array_capacity(decode_queue_syscheck_input, decode_queue_syscheck_input_count),
+            analysisd_queue_array_usage(decode_queue_rootcheck_input, decode_queue_rootcheck_input_count),
+            analysisd_queue_array_capacity(decode_queue_rootcheck_input, decode_queue_rootcheck_input_count),
+            analysisd_queue_array_usage(decode_queue_hostinfo_input, decode_queue_hostinfo_input_count),
+            analysisd_queue_array_capacity(decode_queue_hostinfo_input, decode_queue_hostinfo_input_count),
+            analysisd_queue_array_usage(decode_queue_event_output, decode_queue_event_output_count),
+            analysisd_queue_array_capacity(decode_queue_event_output, decode_queue_event_output_count),
             analysisd_queue_usage(writer_queue_log),
             analysisd_queue_capacity(writer_queue_log),
             analysisd_queue_usage(writer_queue_statistical),

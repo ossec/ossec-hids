@@ -1819,11 +1819,11 @@ RuleInfo *zerorulemember(int id, int level,
     os_mutex_init(&ruleinfo_pt->mutex, NULL);
     ruleinfo_pt->maxsize = maxsize;
     ruleinfo_pt->frequency = frequency;
-    if (ruleinfo_pt->frequency > _max_freq) {
-        _max_freq = ruleinfo_pt->frequency;
-    }
     ruleinfo_pt->ignore_time = ignore_time;
     ruleinfo_pt->timeframe = timeframe;
+    if (ruleinfo_pt->timeframe > _max_timeframe) {
+        _max_timeframe = ruleinfo_pt->timeframe;
+    }
     ruleinfo_pt->time_ignored = 0;
 
     ruleinfo_pt->context_opts = 0;

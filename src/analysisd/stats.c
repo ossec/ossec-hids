@@ -203,8 +203,18 @@ void Update_Hour()
         char _weekly[128];
         FILE *fp;
 
-        _CWHour[i][24]++;
-        inter = _CWHour[i][24];
+        /* Entry 24 is the number of days learned: saved below, loaded by
+         * Start_Hour() and checked by Check_Hour(). Update_Hour() runs once
+         * a day for all seven weekdays, so only count weekdays that had
+         * events (ANT-2026-06TFL8S8). */
+        for (j = 0; j <= 23; j++) {
+            if (_CWHour[i][j] != 0) {
+                _RWHour[i][24]++;
+                break;
+            }
+        }
+
+        inter = _RWHour[i][24];
         if (inter > 7) {
             inter = 7;
         }

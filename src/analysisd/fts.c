@@ -581,8 +581,14 @@ int FTS(Eventinfo *lf)
     if (lf->decoder_info->type == IDS) {
         char sim_line[OS_FLSIZE + 1];
         size_t prefix_len = 0;
-        size_t sim_min = fts_minsize_for_str;
+        /* Every key of a decoder starts with its name, so count similarity
+         * bytes after the decoder name (ANT-2026-2PO6JBIQ). */
+        size_t name_len = lf->decoder_info->name ? strlen(lf->decoder_info->name) + 1 : 0;
+        size_t sim_min = name_len + fts_minsize_for_str;
 
+        if (sim_min > OS_FLSIZE) {
+            sim_min = OS_FLSIZE;
+        }
         sim_line[OS_FLSIZE] = '\0';
         if ((lf->decoder_info->fts & (FTS_LOCATION | FTS_SYSTEMNAME)) != 0) {
             const char *loc = (lf->decoder_info->fts & FTS_LOCATION) && lf->location
@@ -599,7 +605,7 @@ int FTS(Eventinfo *lf)
                 }
                 memcpy(sim_line + prefix_len, _line, copy_len);
                 sim_line[prefix_len + copy_len] = '\0';
-                sim_min = prefix_len + fts_minsize_for_str;
+                sim_min = prefix_len + name_len + fts_minsize_for_str;
                 if (sim_min > OS_FLSIZE) {
                     sim_min = OS_FLSIZE;
                 }

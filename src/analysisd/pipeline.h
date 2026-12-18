@@ -45,7 +45,8 @@ void analysisd_init_queues(void);
 void analysisd_destroy_queues(void);
 
 /* Exported for analysisd_stages.c / state.c / fts.c */
-extern os_queue *raw_input_queue;
+extern os_queue **raw_input_queue;
+extern int raw_input_queue_count;
 extern os_queue *writer_queue_log;
 extern os_queue *writer_queue_statistical;
 extern os_queue *writer_queue_archive;
