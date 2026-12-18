@@ -63,12 +63,10 @@ int realtime_checksumfile(const char *file_name)
         /* Keep the cache entry if delivery fails so the next event for
          * this name can still report the deletion. */
         if (send_syscheck_msg(alert_msg) == 0) {
-#ifndef WIN32
             /* Before read_file(). The diff store names this path as a
              * directory, so a later delete would also drop snapshots for
              * files inside the new directory. */
             seechanges_delfile(file_name);
-#endif
             free(OSHash_Delete(syscheck.fp, file_name));
         } else {
             merror("%s: WARN: Failed to send syscheck delete for '%s'. "
@@ -104,10 +102,13 @@ int realtime_checksumfile(const char *file_name)
                  * whether to alert or update quietly. */
                 alert_msg[OS_MAXSTR] = '\0';
 
+                seechanges_txn_t *diff_txn = NULL;
                 #ifdef WIN32
                 {
                     char *sum_only = NULL;
                     char *acl_txt = NULL;
+                    char *fullalert = NULL;
+                    int has_acl = 0;
                     size_t slen = fim_sum_data_len(c_sum);
 
                     os_calloc(OS_MAXSTR + 1, sizeof(char), sum_only);
@@ -123,14 +124,46 @@ int realtime_checksumfile(const char *file_name)
                      * so do not gate on sum_off (legacy 7/8-flag cache).
                      * Cap ACL diff text at 4096 bytes so alerts stay under
                      * OS_MAXSTR - OS_HEADER_SIZE (ANT-2026-BWI3SKMH). */
-                    if (fim_win_acl_change_text(buf + sum_off, c_sum,
-                                                acl_txt, 4096) > 0) {
+                    has_acl = (fim_win_acl_change_text(buf + sum_off, c_sum,
+                                                       acl_txt, 4096) > 0);
+                    if (buf[5] == 's' || buf[5] == 'n') {
+                        fullalert = seechanges_addfile_txn(file_name, &diff_txn);
+                    }
+                    if (has_acl && fullalert) {
+                        const char *trunc_marker = "\n... diff was truncated ...";
+                        int max_msg = OS_MAXSTR - OS_HEADER_SIZE;
+                        int prefix_len = snprintf(alert_msg, (size_t)max_msg + 1,
+                                                  "%s %s\n%s\nWhat changed:\n",
+                                                  sum_only, fim_msg_name(file_name), acl_txt);
+                        if (prefix_len > 0 && prefix_len < max_msg) {
+                            size_t avail = (size_t)(max_msg - prefix_len);
+                            size_t flen = strlen(fullalert);
+                            if (flen <= avail) {
+                                memcpy(alert_msg + prefix_len, fullalert, flen + 1);
+                            } else if (avail > strlen(trunc_marker)) {
+                                size_t keep = avail - strlen(trunc_marker);
+                                char *nl;
+                                memcpy(alert_msg + prefix_len, fullalert, keep);
+                                alert_msg[prefix_len + keep] = '\0';
+                                nl = strrchr(alert_msg + prefix_len, '\n');
+                                if (nl) {
+                                    *nl = '\0';
+                                }
+                                strncat(alert_msg, trunc_marker,
+                                        (size_t)max_msg - strlen(alert_msg));
+                            }
+                        }
+                    } else if (has_acl) {
                         snprintf(alert_msg, OS_MAXSTR, "%s %s\n%s",
                                  sum_only, fim_msg_name(file_name), acl_txt);
+                    } else if (fullalert) {
+                        snprintf(alert_msg, OS_MAXSTR, "%s %s\n%s",
+                                 sum_only, fim_msg_name(file_name), fullalert);
                     } else {
                         snprintf(alert_msg, OS_MAXSTR, "%s %s",
                                  sum_only, fim_msg_name(file_name));
                     }
+                    free(fullalert);
                     free(sum_only);
                     free(acl_txt);
                 }
@@ -139,7 +172,7 @@ int realtime_checksumfile(const char *file_name)
                     char *fullalert = NULL;
 
                     if (buf[5] == 's' || buf[5] == 'n') {
-                        fullalert = seechanges_addfile(file_name);
+                        fullalert = seechanges_addfile_txn(file_name, &diff_txn);
                         if (fullalert) {
                             snprintf(alert_msg, OS_MAXSTR, "%s %s\n%s",
                                      c_sum, fim_msg_name(file_name), fullalert);
@@ -156,6 +189,7 @@ int realtime_checksumfile(const char *file_name)
                 }
                 #endif
                 if (send_syscheck_msg(alert_msg) != 0) {
+                    seechanges_txn_rollback(diff_txn);
                     merror("%s: WARN: Failed to send syscheck update for '%s'. "
                           "Change will be retried on the next event/scan.", ARGV0, file_name);
                     /* Do not keep this on the realtime retry list. A down
@@ -164,6 +198,7 @@ int realtime_checksumfile(const char *file_name)
                      * next scan or notification sends it. */
                     return (0);
                 }
+                seechanges_txn_commit(diff_txn);
 
                 /* Refresh local cache only after a successful send. */
                 {
@@ -888,9 +923,7 @@ void realtime_pending_process(void)
                     prev = entry;
                     continue;
                 }
-#ifndef WIN32
                 seechanges_delfile(entry->path);
-#endif
                 if (syscheck.fp != NULL) {
                     oldsum = OSHash_Delete(syscheck.fp, entry->path);
                     free(oldsum);

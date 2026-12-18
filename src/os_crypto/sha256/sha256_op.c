@@ -74,7 +74,15 @@ int OS_SHA256_File_max(const char *fname, os_sha256 output, int mode,
     (void)mode;
     fp = fopen_regular(fname);
 #else
-    fp = fopen(fname, mode == OS_BINARY ? "rb" : "r");
+    {
+        WCHAR *wpath = os_win_utf8_to_wide(fname);
+        if (wpath != NULL) {
+            fp = _wfopen(wpath, mode == OS_BINARY ? L"rb" : L"r");
+            free(wpath);
+        } else {
+            fp = NULL;
+        }
+    }
 #endif
     if (!fp) {
         return (-1);

@@ -115,8 +115,20 @@ void c_read_defer_missing_alert(int defer);
 /* Process the content of the file changes */
 char *seechanges_addfile(const char *filename) __attribute__((nonnull));
 
+/* Deferred-commit variant: keeps the previous snapshot until the caller
+ * confirms alert delivery with seechanges_txn_commit(), or restores it
+ * with seechanges_txn_rollback() so retries do not lose the diff. */
+typedef struct _seechanges_txn seechanges_txn_t;
+char *seechanges_addfile_txn(const char *filename, seechanges_txn_t **txn) __attribute__((nonnull(1)));
+void seechanges_txn_commit(seechanges_txn_t *txn);
+void seechanges_txn_rollback(seechanges_txn_t *txn);
+
 /* Drop the report_changes snapshot for a path that is gone. */
 void seechanges_delfile(const char *filename) __attribute__((nonnull));
+
+/* Helpers for Windows file diff (exposed for unit tests on all platforms). */
+int seechanges_win_path_key(const char *filename, char out[65]) __attribute__((nonnull));
+char *seechanges_adapt_win_fc_output(const char *command_output) __attribute__((nonnull));
 
 /* Shared rate limiter for noisy syscheckd warnings (ANT-2026-31O9JL5Q). */
 typedef struct _fim_warn_rl {
