@@ -194,7 +194,8 @@ REGRESSION_BINS = \
 	issue_win_syscheckd_low_hardening \
 	issue_related_low_hardening \
 	issue_analysisd_bugs \
-	issue_win_rootcheck_bugs
+	issue_win_rootcheck_bugs \
+	issue_remaining_ordinary_bugs
 
 .PHONY: all check clean
 
@@ -2099,6 +2100,25 @@ issue_win_rootcheck_bugs: \
 		-Wl,--start-group shared.a os_regex.a os_crypto.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
+# Final 5 ordinary bugs (__gethour minute OOB, csyslogd TCP peer close,
+# monitord queue reconnect, seechanges orphan prune, srandom_init before chroot).
+issue_remaining_ordinary_bugs: \
+		tests/regressions/issue_remaining_ordinary_bugs.c \
+		os_csyslogd/csyslog_send.c monitord/monitor_agents.c \
+		syscheckd/seechanges.c \
+		shared.a os_net.a os_regex.a os_crypto.a
+	$(CC) $(CFLAGS) -I./os_csyslogd -I./external/cJSON -c os_csyslogd/csyslog_send.c -o os_csyslogd/csyslog_send-rembugs.o
+	$(CC) $(CFLAGS) -I./monitord -c monitord/monitor_agents.c -o monitord/monitor_agents-rembugs.o
+	$(CC) $(CFLAGS) -DDEFAULTDIR=\".\" -DSEECHANGES_PRUNE_WAIT=0 -I./syscheckd \
+		-c syscheckd/seechanges.c -o syscheckd/seechanges-rembugs.o
+	$(CC) $(CFLAGS) -I./os_csyslogd -I./external/cJSON -I./monitord -I./syscheckd -o $@ \
+		tests/regressions/issue_remaining_ordinary_bugs.c \
+		os_csyslogd/csyslog_send-rembugs.o \
+		monitord/monitor_agents-rembugs.o \
+		syscheckd/seechanges-rembugs.o \
+		-Wl,--start-group shared.a os_net.a os_regex.a os_crypto.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
+
 clean:
 	rm -f $(REGRESSION_BINS) config-pund.a \
 		os_execd/timeout_dup-snx.o \
@@ -2195,4 +2215,6 @@ clean:
 		logcollector/read_win_el-winlc.o \
 		syscheckd/win-registry-winsk.o \
 		analysisd/fts-adbugs.o analysisd/cleanevent-adbugs.o analysisd/stats-adbugs.o \
-		rootcheck/rk_policy_open-winrk.o
+		rootcheck/rk_policy_open-winrk.o \
+		os_csyslogd/csyslog_send-rembugs.o monitord/monitor_agents-rembugs.o \
+		syscheckd/seechanges-rembugs.o
