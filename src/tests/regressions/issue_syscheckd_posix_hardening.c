@@ -68,6 +68,25 @@ char *seechanges_addfile(const char *filename)
     return (NULL);
 }
 
+char *seechanges_addfile_txn(const char *filename, seechanges_txn_t **txn)
+{
+    (void)filename;
+    if (txn) {
+        *txn = NULL;
+    }
+    return (NULL);
+}
+
+void seechanges_txn_commit(seechanges_txn_t *txn)
+{
+    (void)txn;
+}
+
+void seechanges_txn_rollback(seechanges_txn_t *txn)
+{
+    (void)txn;
+}
+
 void seechanges_delfile(const char *filename)
 {
     (void)filename;

@@ -82,6 +82,36 @@ static int find_sent_ending(const char *suffix, const char *must_not_start)
 }
 
 /* ---- Minimal stubs for symbols referenced by run_check.c / syscheckd ---- */
+char *seechanges_addfile(const char *filename)
+{
+    (void)filename;
+    return NULL;
+}
+
+char *seechanges_addfile_txn(const char *filename, seechanges_txn_t **txn)
+{
+    (void)filename;
+    if (txn) {
+        *txn = NULL;
+    }
+    return NULL;
+}
+
+void seechanges_txn_commit(seechanges_txn_t *txn)
+{
+    (void)txn;
+}
+
+void seechanges_txn_rollback(seechanges_txn_t *txn)
+{
+    (void)txn;
+}
+
+void seechanges_delfile(const char *filename)
+{
+    (void)filename;
+}
+
 void os_winreg_check(void) {}
 void run_rk_check(void) {}
 void send_log_msg(const char *msg) { (void)msg; }
