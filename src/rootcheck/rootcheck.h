@@ -110,6 +110,16 @@ int os_check_ads(const char *full_path);
 /* 1 if nbytes fits in the ADS name buffer, else 0. */
 int os_ads_stream_name_fits(size_t nbytes);
 
+/* Worst-case printable ASCII length of an NTFS stream name (\uXXXX per UTF-16 unit). */
+#define OS_ADS_STREAM_NAME_TEXT (((OS_ADS_STREAM_NAME_BYTES / 2) * 6) + 1)
+
+/* Format a UTF-16LE NTFS stream name as printable ASCII, escaping non-ASCII,
+ * control characters, and '\\' as \uXXXX (ANT-2026-AOM61KMN).
+ * Returns 1 if the full stream name fit in out, 0 on error or truncation.
+ */
+int os_ads_stream_name_text(const unsigned char *utf16, size_t nbytes,
+                            char *out, size_t out_sz);
+
 /* Get list of processes */
 OSList *os_get_process_list(void);
 

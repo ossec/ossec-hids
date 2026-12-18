@@ -41,6 +41,7 @@ typedef struct fim_acl {
     fim_ace_t *aces;
     size_t count;
     int special;           /* FIM_ACL_NORMAL / NODACL / NULLDACL */
+    int truncated;         /* 1 if parsed from a truncated snapshot */
 } fim_acl_t;
 
 void fim_acl_free(fim_acl_t *acl);

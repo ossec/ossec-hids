@@ -392,6 +392,7 @@ void readel(os_el *el, int printit)
             domain_size = 255;
             el_domain[0] = '\0';
             el_user[0] = '\0';
+            memset(el_sstring, 0, sizeof(el_sstring));
 
             /* We must have some description */
             if (el->er->NumStrings) {

@@ -28,6 +28,9 @@ static dev_t did;
 static FILE *_wx;
 static FILE *_ww;
 static FILE *_suid;
+/* Shared alert buffer so recursive directory walks do not allocate OS_MAXSTR on
+ * the stack while still carrying full PATH_MAX paths + digests (ANT-2026-ZJDPDT2P). */
+static char _sys_msg[OS_MAXSTR + 1];
 
 
 /* 'file_name' is the path of the entry 'name' of the open directory
@@ -46,18 +49,17 @@ static int read_sys_file(DIR *parent, const char *name,
 #endif
     if (rk_lstat_entry(parent, name, file_name, &statbuf) < 0) {
 #ifndef WIN32
-        char op_msg[OS_SIZE_1024 + 1];
-        if (snprintf(op_msg, OS_SIZE_1024, "Anomaly detected in file '%s'. "
+        if (snprintf(_sys_msg, OS_MAXSTR, "Anomaly detected in file '%s'. "
                      "Hidden from stats, but showing up on readdir. "
                      "Possible kernel level rootkit.",
-                     file_name) >= OS_SIZE_1024) {
+                     file_name) >= OS_MAXSTR) {
             /* The decoder finds the end of the name by the end of the
              * message, which must not be part of a name that did not fit.
              * ANT-2026-0UFTKHQJ.
              */
-            memcpy(op_msg + OS_SIZE_1024 - 4, "...", 3);
+            memcpy(_sys_msg + OS_MAXSTR - 4, "...", 3);
         }
-        notify_rk(ALERT_ROOTKIT_FOUND, op_msg);
+        notify_rk(ALERT_ROOTKIT_FOUND, _sys_msg);
         _sys_errors++;
 #endif
         return (-1);
@@ -153,13 +155,12 @@ static int read_sys_file(DIR *parent, const char *name,
                     if ((rk_lstat_entry(parent, name, file_name, &statbuf2) == 0) &&
                             ((off_t)total != statbuf2.st_size) &&
                             (statbuf.st_size == statbuf2.st_size)) {
-                        char op_msg[OS_SIZE_2048 + 1];
-                        snprintf(op_msg, OS_SIZE_2048, "Anomaly detected in file "
+                        snprintf(_sys_msg, OS_MAXSTR, "Anomaly detected in file "
                                  "'%s'. File size doesn't match what we found. "
                                  "Possible kernel level rootkit.",
                                  file_name);
-                        rk_append_file_hash(file_name, op_msg, sizeof(op_msg));
-                        notify_rk(ALERT_ROOTKIT_FOUND, op_msg);
+                        rk_append_file_hash(file_name, _sys_msg, sizeof(_sys_msg));
+                        notify_rk(ALERT_ROOTKIT_FOUND, _sys_msg);
                         _sys_errors++;
                     }
                 }
@@ -183,17 +184,16 @@ static int read_sys_file(DIR *parent, const char *name,
         }
 
         if (statbuf.st_uid == 0) {
-            char op_msg[OS_SIZE_1024 + 1];
 #ifdef OSSECHIDS
-            snprintf(op_msg, OS_SIZE_1024, "File '%s' is owned by root "
+            snprintf(_sys_msg, OS_MAXSTR, "File '%s' is owned by root "
                      "and has write permissions to anyone.", file_name);
 #else
-            snprintf(op_msg, OS_SIZE_1024, "File '%s' is: \n"
+            snprintf(_sys_msg, OS_MAXSTR, "File '%s' is: \n"
                      "          - owned by root,\n"
                      "          - has write permissions to anyone.",
                      file_name);
 #endif
-            notify_rk(ALERT_SYSTEM_CRIT, op_msg);
+            notify_rk(ALERT_SYSTEM_CRIT, _sys_msg);
 
         }
         _sys_errors++;
@@ -391,14 +391,12 @@ static int read_sys_dir(DIR *parent, const char *name,
             }
 
             if (strcmp(rk_sys_file[i], entry->d_name) == 0) {
-                char op_msg[OS_SIZE_2048 + 1];
-
                 _sys_errors++;
-                snprintf(op_msg, OS_SIZE_2048, "Rootkit '%s' detected "
+                snprintf(_sys_msg, OS_MAXSTR, "Rootkit '%s' detected "
                          "by the presence of file '%s'.",
                          rk_sys_name[i], f_name);
-                rk_append_file_hash(f_name, op_msg, sizeof(op_msg));
-                notify_rk(ALERT_ROOTKIT_FOUND, op_msg);
+                rk_append_file_hash(f_name, _sys_msg, sizeof(_sys_msg));
+                notify_rk(ALERT_ROOTKIT_FOUND, _sys_msg);
             }
         }
 
@@ -430,14 +428,13 @@ static int read_sys_dir(DIR *parent, const char *name,
             ((did_changed == 0) || ((entry_count + 1) != (unsigned) statbuf.st_nlink))) {
 #ifndef WIN32
         struct stat statbuf2;
-        char op_msg[OS_SIZE_1024 + 1];
 
         /* dp is still open here: fstat its fd directly instead of looking
          * 'dir_name' up again by path (ANT-2026-W5QJUUX2).
          */
         if ((fstat(dirfd(dp), &statbuf2) == 0) &&
                 (statbuf2.st_nlink != entry_count)) {
-            snprintf(op_msg, OS_SIZE_1024, "Files hidden inside directory "
+            snprintf(_sys_msg, OS_MAXSTR, "Files hidden inside directory "
                      "'%s'. Link count does not match number of files "
                      "(%d,%d).",
                      dir_name, entry_count, (int)statbuf.st_nlink);
@@ -445,16 +442,16 @@ static int read_sys_dir(DIR *parent, const char *name,
             /* Solaris /boot is terrible :) */
 #ifdef SOLARIS
             if (strncmp(dir_name, "/boot", strlen("/boot")) != 0) {
-                notify_rk(ALERT_ROOTKIT_FOUND, op_msg);
+                notify_rk(ALERT_ROOTKIT_FOUND, _sys_msg);
                 _sys_errors++;
             }
 #elif defined(Darwin) || defined(FreeBSD)
             if (strncmp(dir_name, "/dev", strlen("/dev")) != 0) {
-                notify_rk(ALERT_ROOTKIT_FOUND, op_msg);
+                notify_rk(ALERT_ROOTKIT_FOUND, _sys_msg);
                 _sys_errors++;
             }
 #else
-            notify_rk(ALERT_ROOTKIT_FOUND, op_msg);
+            notify_rk(ALERT_ROOTKIT_FOUND, _sys_msg);
             _sys_errors++;
 #endif
         }

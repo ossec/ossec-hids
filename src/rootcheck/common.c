@@ -391,17 +391,30 @@ static int _rk_check_dir(DIR *parent, const char *name, const char *dir,
 
 static void _rk_alert_file(const char *file)
 {
-    char _b_msg[OS_SIZE_1024 + 1];
+    char _b_msg[OS_MAXSTR + 1];
 
-    _b_msg[OS_SIZE_1024] = '\0';
-    snprintf(_b_msg, OS_SIZE_1024, " File: %s.", file);
+    _b_msg[OS_MAXSTR] = '\0';
+    snprintf(_b_msg, OS_MAXSTR, " File: %s.", file);
     _add_alert_msg_scoped(_b_msg, file);
 }
 
-/* The file comes from a policy entry: a comma separated list of files */
+/* The file comes from a policy entry: a comma separated list of files.
+ * Duplicate the list so splitting commas never mutates stored policy
+ * variables (ANT-2026-GRMVOXYF).
+ */
 int rk_check_file(char *file, char *pattern)
 {
-    return (_rk_check_file(file, pattern, 1));
+    char *file_copy = NULL;
+    int ret;
+
+    if (file == NULL) {
+        return (0);
+    }
+
+    os_strdup(file, file_copy);
+    ret = _rk_check_file(file_copy, pattern, 1);
+    free(file_copy);
+    return (ret);
 }
 
 /* A name read from a directory is a single file, even with a comma in it,
@@ -425,15 +438,13 @@ static int _rk_check_file(char *file, char *pattern, int is_list)
         return (0);
     }
 
-    /* Check if the file is divided */
-    split_file = is_list ? strchr(file, ',') : NULL;
-    if (split_file) {
-        *split_file = '\0';
-        split_file++;
-    }
-
-    /* Get each file */
-    do {
+    /* Get each file (ANT-2026-GRMVOXYF: NUL-terminate every comma and check last item) */
+    while (file != NULL) {
+        split_file = is_list ? strchr(file, ',') : NULL;
+        if (split_file) {
+            *split_file = '\0';
+            split_file++;
+        }
 #ifdef WIN32
         if (os_win_network_path(file)) {
             merror(WIN_NETPATH, ARGV0, file);
@@ -443,10 +454,10 @@ static int _rk_check_file(char *file, char *pattern, int is_list)
         /* If we don't have a pattern, just check if the file/dir is there */
         if (pattern == NULL) {
             if (is_file(file)) {
-                char _b_msg[OS_SIZE_1024 + 1];
+                char _b_msg[OS_MAXSTR + 1];
 
-                _b_msg[OS_SIZE_1024] = '\0';
-                snprintf(_b_msg, OS_SIZE_1024, " File: %s.",
+                _b_msg[OS_MAXSTR] = '\0';
+                snprintf(_b_msg, OS_MAXSTR, " File: %s.",
                          file);
 
                 _add_alert_msg_scoped(_b_msg, file);
@@ -573,16 +584,8 @@ static int _rk_check_file(char *file, char *pattern, int is_list)
             }
         }
 
-        if (split_file) {
-            file = split_file;
-            split_file = strchr(split_file, ',');
-            if (split_file) {
-                split_file++;
-            }
-        }
-
-
-    } while (split_file);
+        file = split_file;
+    }
 
 #ifdef WIN32
     if (refused) {

@@ -20,6 +20,8 @@ static int _dev_errors;
 static int _dev_total;
 static int _dev_depth;
 static int _dev_depth_limited;
+/* Shared alert buffer for recursive /dev walk (ANT-2026-ZJDPDT2P). */
+static char _dev_msg[OS_MAXSTR + 1];
 
 
 static int read_dev_file(const char *file_name)
@@ -54,11 +56,9 @@ static int read_dev_file(const char *file_name)
     }
 
     else if (S_ISREG(statbuf.st_mode)) {
-        char op_msg[OS_SIZE_1024 + 1];
-
-        snprintf(op_msg, OS_SIZE_1024, "File '%s' present on /dev."
+        snprintf(_dev_msg, OS_MAXSTR, "File '%s' present on /dev."
                  " Possible hidden file.", file_name);
-        notify_rk(ALERT_SYSTEM_CRIT, op_msg);
+        notify_rk(ALERT_SYSTEM_CRIT, _dev_msg);
 
         _dev_errors++;
     }

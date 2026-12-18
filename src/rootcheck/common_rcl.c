@@ -533,7 +533,7 @@ int rkcl_get_entry(FILE *fp, const char *msg, OSList *p_list)
         /* Alert if necessary */
         if (g_found == 1) {
             int j = 0;
-            char op_msg[OS_SIZE_1024 + 1];
+            char op_msg[OS_MAXSTR + 1];
             char **p_alert_msg = rootcheck.alert_msg;
 
             while (1) {
@@ -541,11 +541,11 @@ int rkcl_get_entry(FILE *fp, const char *msg, OSList *p_list)
                                         ? p_alert_msg[j] : "";
 
                 if (ref[0] != '\0') {
-                    snprintf(op_msg, OS_SIZE_1024, "%s %s.%s"
+                    snprintf(op_msg, OS_MAXSTR, "%s %s.%s"
                              " Reference: %s .", msg, name,
                              entry_msg, ref);
                 } else {
-                    snprintf(op_msg, OS_SIZE_1024, "%s %s.%s", msg,
+                    snprintf(op_msg, OS_MAXSTR, "%s %s.%s", msg,
                              name, entry_msg);
                 }
 
