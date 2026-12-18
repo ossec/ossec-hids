@@ -172,19 +172,16 @@ int __os_winreg_querykey(HKEY hKey,
     int rc;
     DWORD i, j;
 
-    /* QueryInfo and EnumKey variables */
-    TCHAR class_name_b[MAX_PATH + 1];
-    DWORD class_name_s = MAX_PATH;
-
     /* Number of sub keys */
     DWORD subkey_count = 0;
 
     /* Number of values */
-    DWORD value_count;
+    DWORD value_count = 0;
 
     /* Variables for RegEnumValue */
-    TCHAR value_buffer[MAX_VALUE_NAME + 1];
-    TCHAR data_buffer[MAX_VALUE_NAME + 1];
+    TCHAR value_buffer[MAX_VALUE_NAME + 2];
+    unsigned char *data_buffer = NULL;
+    size_t data_cap = MAX_VALUE_NAME + 1;
     DWORD value_size;
     DWORD data_size;
 
@@ -194,12 +191,9 @@ int __os_winreg_querykey(HKEY hKey,
     /* Storage var */
     char var_storage[MAX_VALUE_NAME + 1];
 
-    /* Initialize the memory for some variables */
-    class_name_b[0] = '\0';
-    class_name_b[MAX_PATH] = '\0';
-
-    /* We use the class_name, subkey_count and the value count */
-    rc = RegQueryInfoKey(hKey, class_name_b, &class_name_s, NULL,
+    /* Do not request the unused key class name; keys with long class names
+     * (>= MAX_PATH) would fail with ERROR_MORE_DATA (ANT-2026-1P2UHD4U). */
+    rc = RegQueryInfoKey(hKey, NULL, NULL, NULL,
                          &subkey_count, NULL, NULL, &value_count,
                          NULL, NULL, NULL, NULL);
     if (rc != ERROR_SUCCESS) {
@@ -208,17 +202,20 @@ int __os_winreg_querykey(HKEY hKey,
 
     /* Get values (if available) */
     if (value_count) {
-        char *mt_data;
+        data_buffer = (unsigned char *)calloc(data_cap + 1, sizeof(unsigned char));
+        if (!data_buffer) {
+            return (0);
+        }
 
         /* Clear the values for value_size and data_size */
         value_buffer[MAX_VALUE_NAME] = '\0';
-        data_buffer[MAX_VALUE_NAME] = '\0';
+        value_buffer[MAX_VALUE_NAME + 1] = '\0';
         var_storage[MAX_VALUE_NAME] = '\0';
 
         /* Get each value */
         for (i = 0; i < value_count; i++) {
-            value_size = MAX_VALUE_NAME;
-            data_size = MAX_VALUE_NAME;
+            value_size = MAX_VALUE_NAME + 1;
+            data_size = (DWORD)data_cap;
 
             value_buffer[0] = '\0';
             data_buffer[0] = '\0';
@@ -227,10 +224,34 @@ int __os_winreg_querykey(HKEY hKey,
             rc = RegEnumValue(hKey, i, value_buffer, &value_size,
                               NULL, &data_type, (LPBYTE)data_buffer, &data_size);
 
-            /* No more values available */
-            if (rc != ERROR_SUCCESS) {
+            /* Grow data buffer on ERROR_MORE_DATA up to 1 MiB (ANT-2026-R5VQ2EQT) */
+            if (rc == ERROR_MORE_DATA) {
+                if (data_size > (DWORD)data_cap && data_size <= (1024 * 1024)) {
+                    unsigned char *nbuf = (unsigned char *)realloc(data_buffer,
+                                                                   (size_t)data_size + 1);
+                    if (nbuf != NULL) {
+                        data_buffer = nbuf;
+                        data_cap = (size_t)data_size;
+                        value_size = MAX_VALUE_NAME + 1;
+                        data_size = (DWORD)data_cap;
+                        rc = RegEnumValue(hKey, i, value_buffer, &value_size,
+                                          NULL, &data_type, (LPBYTE)data_buffer,
+                                          &data_size);
+                    }
+                }
+                if (rc == ERROR_MORE_DATA) {
+                    continue;
+                }
+            }
+
+            if (rc == ERROR_NO_MORE_ITEMS) {
                 break;
             }
+            if (rc != ERROR_SUCCESS) {
+                continue;
+            }
+
+            data_buffer[data_size] = '\0';
 
             /* Check if no value name is specified */
             if (value_buffer[0] == '\0') {
@@ -247,6 +268,7 @@ int __os_winreg_querykey(HKEY hKey,
              * we can return ok
              */
             if (!reg_value) {
+                free(data_buffer);
                 return (1);
             }
 
@@ -256,27 +278,50 @@ int __os_winreg_querykey(HKEY hKey,
 
                 case REG_SZ:
                 case REG_EXPAND_SZ:
-                    snprintf(var_storage, MAX_VALUE_NAME, "%s", data_buffer);
+                    snprintf(var_storage, MAX_VALUE_NAME, "%.*s",
+                             (int)(data_size > MAX_VALUE_NAME ? MAX_VALUE_NAME : data_size),
+                             (const char *)data_buffer);
                     break;
                 case REG_MULTI_SZ:
-                    /* Printing multiple strings */
-                    size_available = MAX_VALUE_NAME - 3;
-                    mt_data = data_buffer;
+                    /* Printing multiple strings (bounded by data_size, ANT-2026-KAWIB2Q5) */
+                    {
+                        size_t off = 0;
 
-                    while (*mt_data) {
-                        if (size_available > 2) {
-                            strncat(var_storage, mt_data, size_available);
-                            strncat(var_storage, " ", 2);
-                            size_available = MAX_VALUE_NAME -
-                                             (strlen(var_storage) + 2);
+                        size_available = MAX_VALUE_NAME - 3;
+                        while (off < (size_t)data_size && data_buffer[off] != '\0') {
+                            size_t slen = 0;
+
+                            while (off + slen < (size_t)data_size &&
+                                    data_buffer[off + slen] != '\0') {
+                                slen++;
+                            }
+                            if (size_available > 2) {
+                                size_t to_copy = (slen < (size_t)size_available)
+                                                 ? slen : (size_t)size_available;
+                                size_t cur_len = strlen(var_storage);
+
+                                memcpy(var_storage + cur_len, data_buffer + off, to_copy);
+                                var_storage[cur_len + to_copy] = '\0';
+                                strncat(var_storage, " ", 2);
+                                size_available = MAX_VALUE_NAME -
+                                                 (int)(strlen(var_storage) + 2);
+                            }
+                            off += slen + 1;
                         }
-                        mt_data += strlen(mt_data) + 1;
                     }
-
                     break;
                 case REG_DWORD:
-                    snprintf(var_storage, MAX_VALUE_NAME,
-                             "%x", (unsigned int)*data_buffer);
+                    {
+                        DWORD dword_val = 0;
+
+                        if (data_size >= sizeof(DWORD)) {
+                            memcpy(&dword_val, data_buffer, sizeof(DWORD));
+                        } else if (data_size > 0) {
+                            memcpy(&dword_val, data_buffer, data_size);
+                        }
+                        snprintf(var_storage, MAX_VALUE_NAME,
+                                 "%lx", (unsigned long)dword_val);
+                    }
                     break;
                 default:
                     size_available = MAX_VALUE_NAME - 2;
@@ -284,12 +329,12 @@ int __os_winreg_querykey(HKEY hKey,
                         char tmp_c[12];
 
                         snprintf(tmp_c, 12, "%02x",
-                                 (unsigned int)data_buffer[j]);
+                                 (unsigned int)(unsigned char)data_buffer[j]);
 
                         if (size_available > 2) {
                             strncat(var_storage, tmp_c, size_available);
                             size_available = MAX_VALUE_NAME -
-                                             (strlen(var_storage) + 2);
+                                             (int)(strlen(var_storage) + 2);
                         }
                     }
                     break;
@@ -297,11 +342,15 @@ int __os_winreg_querykey(HKEY hKey,
 
             /* Check if value matches */
             if (pt_matches(var_storage, reg_value)) {
+                free(data_buffer);
                 return (1);
             }
 
+            free(data_buffer);
             return (0);
         }
+
+        free(data_buffer);
     }
 
     return (0);

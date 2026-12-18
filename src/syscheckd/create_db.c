@@ -938,9 +938,13 @@ int read_dir(const char *dir_name, int opts, OSMatch *restriction)
         return (-1);
     }
 
-    /* Check for real time flag */
+    /* Check for real time flag. On Windows, ReadDirectoryChangesW is armed
+     * with bWatchSubtree=TRUE, so once the root watch is installed do not
+     * re-register every subdirectory (ANT-2026-OT0004UB). */
     if (opts & CHECK_REALTIME) {
-        realtime_adddir(dir_name, opts);
+        if (realtime_adddir(dir_name, opts) > 0) {
+            opts &= ~CHECK_REALTIME;
+        }
     }
 
     f_name[PATH_MAX + 1] = '\0';

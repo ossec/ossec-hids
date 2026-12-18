@@ -268,8 +268,18 @@ int realtime_checksumfile(const char *file_name)
                     /* New realtime paths are files; read_dir() would opendir()
                      * and WARN on ENOENT races for ephemeral names (#1792).
                      */
+#ifdef WIN32
+                    /* On Windows, the parent root watch already covers
+                     * subdirectories (bWatchSubtree=TRUE); do not add a
+                     * redundant watch for a new child directory
+                     * (ANT-2026-OT0004UB). */
+                    read_rc = read_file(file_name,
+                                        syscheck.opts[i] & ~CHECK_REALTIME,
+                                        syscheck.filerestrict[i]);
+#else
                     read_rc = read_file(file_name, syscheck.opts[i],
                                         syscheck.filerestrict[i]);
+#endif
                     found = 1;
                     break;
                 }

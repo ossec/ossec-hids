@@ -19,7 +19,9 @@
 
 typedef uint8_t BYTE, *LPBYTE;
 typedef uint16_t WCHAR, *LPWSTR;
+typedef const WCHAR *LPCWSTR;
 typedef uint32_t DWORD, *LPDWORD;
+typedef uint32_t UINT;
 typedef int32_t LONG;
 typedef int BOOL, *PBOOL;
 typedef char TCHAR, *LPSTR;                 /* the agent is built without -DUNICODE */
@@ -35,10 +37,12 @@ typedef DWORD (*LPTHREAD_START_ROUTINE)(LPVOID);
 #define FALSE 0
 #define MAX_PATH 260
 #define INFINITE 0xFFFFFFFF
+#define CP_UTF8 65001
 
 #define ERROR_SUCCESS 0
 #define ERROR_FILE_NOT_FOUND 2
 #define ERROR_PATH_NOT_FOUND 3
+#define ERROR_ACCESS_DENIED 5
 #define ERROR_INVALID_PARAMETER 87
 #define ERROR_MORE_DATA 234
 #define ERROR_NO_MORE_ITEMS 259
@@ -53,10 +57,15 @@ typedef DWORD (*LPTHREAD_START_ROUTINE)(LPVOID);
 #define KEY_WOW64_64KEY 0x0100
 #define KEY_WOW64_32KEY 0x0200
 
+#define REG_OPTION_OPEN_LINK 0x00000008
+
 #define REG_SZ 1
 #define REG_EXPAND_SZ 2
+#define REG_BINARY 3
 #define REG_DWORD 4
+#define REG_LINK 6
 #define REG_MULTI_SZ 7
+#define REG_QWORD 11
 
 LONG RegOpenKeyExA(HKEY key, LPCSTR subkey, DWORD options, REGSAM access, PHKEY result);
 LONG RegCreateKeyExA(HKEY key, LPCSTR subkey, DWORD reserved, LPSTR class_name, DWORD options, REGSAM access,
@@ -69,7 +78,21 @@ LONG RegEnumKeyExA(HKEY key, DWORD index, LPSTR name, LPDWORD name_size, LPDWORD
 LONG RegEnumValueA(HKEY key, DWORD index, LPSTR name, LPDWORD name_size, LPDWORD reserved, LPDWORD type,
                    LPBYTE data, LPDWORD data_size);
 LONG RegSetValueExA(HKEY key, LPCSTR name, DWORD reserved, DWORD type, const BYTE *data, DWORD data_size);
+LONG RegOpenKeyExW(HKEY key, LPCWSTR subkey, DWORD options, REGSAM access, PHKEY result);
+LONG RegQueryInfoKeyW(HKEY key, LPWSTR class_name, LPDWORD class_size, LPDWORD reserved, LPDWORD subkeys,
+                      LPDWORD max_subkey_len, LPDWORD max_class_len, LPDWORD values, LPDWORD max_value_name_len,
+                      LPDWORD max_value_len, LPDWORD security_descriptor, LPVOID last_write_time);
+LONG RegEnumKeyExW(HKEY key, DWORD index, LPWSTR name, LPDWORD name_size, LPDWORD reserved, LPWSTR class_name,
+                   LPDWORD class_size, LPVOID last_write_time);
+LONG RegEnumValueW(HKEY key, DWORD index, LPWSTR name, LPDWORD name_size, LPDWORD reserved, LPDWORD type,
+                   LPBYTE data, LPDWORD data_size);
 LONG RegCloseKey(HKEY key);
+
+int MultiByteToWideChar(UINT code_page, DWORD flags, LPCSTR src, int src_len,
+                        LPWSTR dst, int dst_len);
+int WideCharToMultiByte(UINT code_page, DWORD flags, LPCWSTR src, int src_len,
+                        LPSTR dst, int dst_len, LPCSTR default_char, BOOL *used_default);
+DWORD GetLastError(void);
 
 #define RegOpenKeyEx RegOpenKeyExA
 #define RegCreateKeyEx RegCreateKeyExA

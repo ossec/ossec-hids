@@ -20,12 +20,14 @@
 #define MAX_KEY_LENGTH   255
 #define MAX_KEY         2048
 #define MAX_VALUE_NAME 16383
+#define MAX_VALUE_DATA (1024 * 1024)
 
 /* Places to story the registry values */
-#define SYS_WIN_REG     "syscheck/syscheckregistry.db"
-#define SYS_REG_TMP     "syscheck/syscheck_sum.tmp"
-/* Alert/DB line: "0:0:0:0:md5:sha1 arch64:path" — must fit MAX_KEY + prefix */
-#define SYS_REG_MSG_SIZE (MAX_KEY + 128)
+#define SYS_WIN_REG      "syscheck/syscheckregistry.db"
+#define SYS_REG_TMP      "syscheck/syscheck_sum.tmp"
+/* Escaped tagged key ("arch64:" + escaped path) and alert/DB line */
+#define SYS_REG_KEY_SIZE (MAX_KEY * 2 + 16)
+#define SYS_REG_MSG_SIZE (SYS_REG_KEY_SIZE + 128)
 
 /* Global variables */
 HKEY sub_tree;
@@ -39,22 +41,139 @@ static OSHash *reg_seen = NULL;
 
 /* Prototypes */
 void os_winreg_open_key(char *subkey, char *fullkey_name, int arch);
+static void os_winreg_open_subkey(HKEY parent_hkey, const WCHAR *wsubkey,
+                                  char *subkey, char *full_key_name,
+                                  int arch, DWORD options);
 char *os_winreg_sethkey(char *reg_entry);
 int notify_registry(char *msg, int send_now);
+
+/* Convert UTF-8 string to newly allocated UTF-16LE buffer. Caller frees. */
+static WCHAR *os_winreg_utf8_to_wide(const char *utf8)
+{
+    int wlen;
+    WCHAR *wbuf;
+
+    if (utf8 == NULL || utf8[0] == '\0') {
+        os_calloc(1, sizeof(WCHAR), wbuf);
+        return (wbuf);
+    }
+
+    wlen = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, NULL, 0);
+    if (wlen <= 0) {
+        return (NULL);
+    }
+
+    os_calloc((size_t)wlen, sizeof(WCHAR), wbuf);
+    if (MultiByteToWideChar(CP_UTF8, 0, utf8, -1, wbuf, wlen) <= 0) {
+        free(wbuf);
+        return (NULL);
+    }
+
+    return (wbuf);
+}
+
+/* Convert counted UTF-16LE buffer (wlen WCHARs) to UTF-8. Returns byte length
+ * (excluding NUL) on success, or -1 on error/overflow. */
+static int os_winreg_wide_to_utf8(const WCHAR *wstr, int wlen,
+                                  char *out, size_t out_size,
+                                  size_t *out_len)
+{
+    int n;
+
+    if (out == NULL || out_size == 0) {
+        return (-1);
+    }
+
+    if (wlen == 0) {
+        out[0] = '\0';
+        if (out_len) {
+            *out_len = 0;
+        }
+        return (0);
+    }
+
+    if (wstr == NULL || wlen < 0) {
+        return (-1);
+    }
+
+    n = WideCharToMultiByte(CP_UTF8, 0, wstr, wlen, out,
+                            (int)(out_size - 1), NULL, NULL);
+    if (n <= 0 || (size_t)n >= out_size) {
+        return (-1);
+    }
+
+    out[n] = '\0';
+    if (out_len) {
+        *out_len = (size_t)n;
+    }
+    return (n);
+}
+
+/* True for HKEY_LOCAL_MACHINE\Security\SAM (with or without trailing '\').
+ * Windows implements this key as a built-in registry symlink that OSSEC
+ * monitors by default, so we follow it instead of passing REG_OPTION_OPEN_LINK
+ * (ANT-2026-8NMT3TFX). */
+static int os_winreg_is_sam_link(const char *full_key_name)
+{
+    static const char sam_path[] = "HKEY_LOCAL_MACHINE\\Security\\SAM";
+    size_t len = sizeof(sam_path) - 1;
+
+    if (full_key_name == NULL) {
+        return (0);
+    }
+
+    if (strncasecmp(full_key_name, sam_path, len) != 0) {
+        return (0);
+    }
+
+    return (full_key_name[len] == '\0' ||
+            (full_key_name[len] == '\\' && full_key_name[len + 1] == '\0'));
+}
 
 /* DB/alert identity: 32-bit view stays untagged (legacy baseline compatible).
  * 64-bit view uses a reserved "arch64:" prefix. A trailing " [x64]" suffix can
  * collide with a real key name; configured paths always start with HKEY_*, so
  * the prefix cannot match an untagged identity. Ignore matching uses the raw
  * path before this transform.
+ *
+ * Escape '\n' and '\r' so a key name containing line breaks cannot forge
+ * additional records in syscheckregistry.db (ANT-2026-0OYTR9OM).
+ * Returns 0 on success, -1 if the escaped identifier does not fit in n bytes.
  */
-static void os_winreg_arch_key(char *out, size_t n, const char *path, int arch)
+static int os_winreg_arch_key(char *out, size_t n, const char *path, int arch)
 {
-    if (arch == ARCH_64BIT) {
-        snprintf(out, n, "arch64:%s", path);
-    } else {
-        snprintf(out, n, "%s", path);
+    size_t pos = 0;
+    const unsigned char *p;
+
+    if (out == NULL || n == 0 || path == NULL) {
+        return (-1);
     }
+
+    if (arch == ARCH_64BIT) {
+        if (n <= 7) {
+            return (-1);
+        }
+        memcpy(out, "arch64:", 7);
+        pos = 7;
+    }
+
+    for (p = (const unsigned char *)path; *p != '\0'; p++) {
+        if (*p == '\n' || *p == '\r') {
+            if (pos + 2 >= n) {
+                return (-1);
+            }
+            out[pos++] = '\\';
+            out[pos++] = (*p == '\n') ? 'n' : 'r';
+        } else {
+            if (pos + 1 >= n) {
+                return (-1);
+            }
+            out[pos++] = (char)*p;
+        }
+    }
+
+    out[pos] = '\0';
+    return (0);
 }
 
 /* Reset the per-scan "seen" set. */
@@ -151,9 +270,11 @@ static int os_winreg_key_present(const char *full_path, int arch)
 {
     char path_copy[MAX_KEY + 1];
     char *rk;
+    WCHAR *wrk;
     HKEY oshkey;
     HKEY saved_tree = sub_tree;
     REGSAM access;
+    DWORD open_opts;
     LONG rc;
 
     if (full_path == NULL || full_path[0] == '\0' ||
@@ -170,7 +291,49 @@ static int os_winreg_key_present(const char *full_path, int arch)
 
     access = KEY_READ |
              ((arch == ARCH_64BIT) ? KEY_WOW64_64KEY : KEY_WOW64_32KEY);
-    rc = RegOpenKeyEx(sub_tree, rk ? rk : "", 0, access, &oshkey);
+
+    /* If a HKEY_USERS\<SID>\... subkey is missing because that user logged
+     * off and their hive was unloaded, do not emit false Rule 597 alerts
+     * for every key in the hive (ANT-2026-4IROM7PR). */
+    if (sub_tree == HKEY_USERS && rk != NULL && rk[0] != '\0') {
+        char *slash = strchr(rk, '\\');
+
+        if (slash != NULL && slash > rk) {
+            char sid_buf[MAX_KEY_LENGTH + 2];
+            size_t sid_len = (size_t)(slash - rk);
+
+            if (sid_len < sizeof(sid_buf)) {
+                WCHAR *wsid;
+                HKEY sid_hkey;
+                LONG sid_rc;
+
+                memcpy(sid_buf, rk, sid_len);
+                sid_buf[sid_len] = '\0';
+                wsid = os_winreg_utf8_to_wide(sid_buf);
+                if (wsid != NULL) {
+                    sid_rc = RegOpenKeyExW(HKEY_USERS, wsid, 0, access, &sid_hkey);
+                    free(wsid);
+                    if (sid_rc == ERROR_SUCCESS) {
+                        RegCloseKey(sid_hkey);
+                    } else if (sid_rc == ERROR_FILE_NOT_FOUND ||
+                               sid_rc == ERROR_PATH_NOT_FOUND) {
+                        sub_tree = saved_tree;
+                        return (1);
+                    }
+                }
+            }
+        }
+    }
+
+    wrk = os_winreg_utf8_to_wide(rk ? rk : "");
+    if (wrk == NULL) {
+        sub_tree = saved_tree;
+        return (1);
+    }
+
+    open_opts = os_winreg_is_sam_link(full_path) ? 0 : REG_OPTION_OPEN_LINK;
+    rc = RegOpenKeyExW(sub_tree, wrk, open_opts, access, &oshkey);
+    free(wrk);
     sub_tree = saved_tree;
 
     if (rc == ERROR_SUCCESS) {
@@ -330,13 +493,15 @@ static int os_winreg_os_is_64bit(void)
 int os_winreg_changed(char *key, char *md5, char *sha1)
 {
     char buf[SYS_REG_MSG_SIZE + 1];
+    long line_start;
 
     buf[SYS_REG_MSG_SIZE] = '\0';
 
     /* Seek to the beginning of the db */
     fseek(syscheck.reg_fp, 0, SEEK_SET);
 
-    while (fgets(buf, sizeof(buf), syscheck.reg_fp) != NULL) {
+    while ((line_start = ftell(syscheck.reg_fp)),
+           fgets(buf, sizeof(buf), syscheck.reg_fp) != NULL) {
         if ((buf[0] != '#') && (buf[0] != ' ') && (buf[0] != '\n')) {
             char *n_buf;
 
@@ -363,6 +528,17 @@ int os_winreg_changed(char *key, char *md5, char *sha1)
                     (strcmp(buf + sizeof(os_md5) - 1, sha1) == 0)) {
                 /* File didn't change */
                 return (0);
+            }
+
+            /* Overwrite stored checksum in-place so revert and subsequent
+             * changes are detected rather than alerting forever against a
+             * stale baseline (ANT-2026-9H0MKQF5). */
+            if (line_start >= 0 &&
+                    (size_t)(n_buf - buf) == strlen(md5) + strlen(sha1)) {
+                if (fseek(syscheck.reg_fp, line_start, SEEK_SET) == 0) {
+                    fprintf(syscheck.reg_fp, "%s%s", md5, sha1);
+                    fflush(syscheck.reg_fp);
+                }
             }
 
             /* File did change */
@@ -447,84 +623,112 @@ static void __attribute__((noinline))
 os_winreg_queryvalues(HKEY hKey, char *full_key_name, int arch,
                       DWORD value_count)
 {
-    int rc;
-    DWORD i, j;
+    LONG rc;
+    DWORD i;
 
-    /* Variables for RegEnumValue */
-    TCHAR value_buffer[MAX_VALUE_NAME + 1];
-    TCHAR data_buffer[MAX_VALUE_NAME + 1];
+    /* Heap-allocated buffers for wide RegEnumValueW (ANT-2026-NW6LQ85K,
+     * ANT-2026-R5VQ2EQT, ANT-2026-ZDSWZKT7). */
+    WCHAR *value_buffer_w = NULL;
+    char *value_utf8 = NULL;
+    unsigned char *data_buffer = NULL;
+    size_t data_cap = MAX_VALUE_NAME + 1;
     DWORD value_size;
     DWORD data_size;
 
-    /* Data type for RegEnumValue */
+    /* Data type for RegEnumValueW */
     DWORD data_type = 0;
 
     /* md5 and sha1 sum */
     os_md5 mf_sum;
     os_sha1 sf_sum;
     FILE *checksum_fp;
-    char *mt_data;
 
-    /* Clear the values for value_size and data_size */
-    value_buffer[MAX_VALUE_NAME] = '\0';
-    data_buffer[MAX_VALUE_NAME] = '\0';
     checksum_fp = fopen(SYS_REG_TMP, "wb");
     if (!checksum_fp) {
-        printf(FOPEN_ERROR, ARGV0, SYS_REG_TMP, errno, strerror(errno));
+        merror(FOPEN_ERROR, ARGV0, SYS_REG_TMP, errno, strerror(errno));
         return;
+    }
+
+    if (value_count > 0) {
+        os_calloc(MAX_VALUE_NAME + 2, sizeof(WCHAR), value_buffer_w);
+        os_calloc(MAX_VALUE_NAME * 3 + 2, sizeof(char), value_utf8);
+        os_calloc(data_cap + 1, sizeof(unsigned char), data_buffer);
     }
 
     /* Get each value */
     for (i = 0; i < value_count; i++) {
-        value_size = MAX_VALUE_NAME;
-        data_size = MAX_VALUE_NAME;
+        size_t utf8_len = 0;
 
-        value_buffer[0] = '\0';
-        data_buffer[0] = '\0';
+        value_size = MAX_VALUE_NAME + 1;
+        data_size = (DWORD)data_cap;
 
-        rc = RegEnumValue(hKey, i, value_buffer, &value_size,
-                          NULL, &data_type, (LPBYTE)data_buffer, &data_size);
+        value_buffer_w[0] = 0;
+        data_buffer[0] = 0;
 
-        /* No more values available */
-        if (rc != ERROR_SUCCESS) {
+        rc = RegEnumValueW(hKey, i, value_buffer_w, &value_size,
+                           NULL, &data_type, (LPBYTE)data_buffer, &data_size);
+
+        /* Grow data buffer on ERROR_MORE_DATA up to MAX_VALUE_DATA; if larger,
+         * record its index/size and continue so later values are still hashed
+         * (ANT-2026-R5VQ2EQT). */
+        if (rc == ERROR_MORE_DATA) {
+            if (data_size > (DWORD)data_cap && data_size <= MAX_VALUE_DATA) {
+                unsigned char *nbuf = (unsigned char *)realloc(data_buffer,
+                                                               (size_t)data_size + 1);
+                if (nbuf != NULL) {
+                    data_buffer = nbuf;
+                    data_cap = (size_t)data_size;
+                    value_size = MAX_VALUE_NAME + 1;
+                    data_size = (DWORD)data_cap;
+                    rc = RegEnumValueW(hKey, i, value_buffer_w, &value_size,
+                                       NULL, &data_type, (LPBYTE)data_buffer,
+                                       &data_size);
+                }
+            }
+            if (rc == ERROR_MORE_DATA) {
+                fprintf(checksum_fp, "#%lu=(%lu bytes)\n",
+                        (unsigned long)i, (unsigned long)data_size);
+                continue;
+            }
+        }
+
+        if (rc == ERROR_NO_MORE_ITEMS) {
             break;
         }
-
-        /* Check if no value name is specified */
-        if (value_buffer[0] == '\0') {
-            value_buffer[0] = '@';
-            value_buffer[1] = '\0';
+        if (rc != ERROR_SUCCESS) {
+            merror(SK_REG_ENUM, ARGV0, full_key_name, (unsigned long)rc);
+            continue;
         }
 
-        /* Write value name and data in the file (for checksum later) */
-        fprintf(checksum_fp, "%s=", value_buffer);
-        switch (data_type) {
-            case REG_SZ:
-            case REG_EXPAND_SZ:
-                fprintf(checksum_fp, "%s\n", data_buffer);
-                break;
-            case REG_MULTI_SZ:
-                /* Print multiple strings */
-                mt_data = data_buffer;
-
-                while (*mt_data) {
-                    fprintf(checksum_fp, "%s ", mt_data);
-                    mt_data += strlen(mt_data) + 1;
-                }
-                fprintf(checksum_fp, "\n");
-                break;
-            case REG_DWORD:
-                fprintf(checksum_fp, "%08x\n", (unsigned int)*data_buffer);
-                break;
-            default:
-                for (j = 0; j < data_size; j++) {
-                    fprintf(checksum_fp, "%02x",
-                            (unsigned int)data_buffer[j]);
-                }
-                fprintf(checksum_fp, "\n");
-                break;
+        if (value_size == 0) {
+            value_utf8[0] = '@';
+            value_utf8[1] = '\0';
+            utf8_len = 1;
+        } else if (os_winreg_wide_to_utf8(value_buffer_w, (int)value_size,
+                                          value_utf8, MAX_VALUE_NAME * 3 + 2,
+                                          &utf8_len) < 0) {
+            merror(SK_REG_ENUM, ARGV0, full_key_name, (unsigned long)GetLastError());
+            continue;
         }
+
+        /* Write unambiguous type-tagged, length-prefixed record so value type
+         * changes, all 4 bytes of REG_DWORD, embedded NULs, and unterminated
+         * REG_MULTI_SZ are hashed safely without OOB reads (ANT-2026-KAWIB2Q5). */
+        fprintf(checksum_fp, "T=%lu;NL=%lu;N=",
+                (unsigned long)data_type, (unsigned long)utf8_len);
+        if (utf8_len > 0) {
+            fwrite(value_utf8, 1, utf8_len, checksum_fp);
+        }
+        fprintf(checksum_fp, ";DL=%lu;D=", (unsigned long)data_size);
+        if (data_size > 0) {
+            fwrite(data_buffer, 1, (size_t)data_size, checksum_fp);
+        }
+        fputc('\n', checksum_fp);
     }
+
+    free(value_buffer_w);
+    free(value_utf8);
+    free(data_buffer);
 
     /* Generate checksum of the values. Value names and strings may hold any
      * byte, and in text mode a Ctrl-Z (0x1a) ends the file. ANT-2026-QL3RS46Y.
@@ -538,9 +742,13 @@ os_winreg_queryvalues(HKEY hKey, char *full_key_name, int arch,
 
     /* Look for tagged key on the reg db */
     {
-        char tagged_key[MAX_KEY + 16];
-        os_winreg_arch_key(tagged_key, sizeof(tagged_key),
-                           full_key_name, arch);
+        char tagged_key[SYS_REG_KEY_SIZE];
+
+        if (os_winreg_arch_key(tagged_key, sizeof(tagged_key),
+                               full_key_name, arch) < 0) {
+            merror(SK_REG_LONG_ID, ARGV0, full_key_name);
+            return;
+        }
 
         /* Always record presence so a later pass can spot deletions. */
         os_winreg_seen_mark(tagged_key);
@@ -562,68 +770,103 @@ os_winreg_queryvalues(HKEY hKey, char *full_key_name, int arch,
 /* Query the key and get all its values */
 void os_winreg_querykey(HKEY hKey, char *p_key, char *full_key_name, int arch)
 {
-    int rc;
+    LONG rc;
     DWORD i;
-
-    /* QueryInfo and EnumKey variables */
-    TCHAR sub_key_name_b[MAX_KEY_LENGTH + 2];
-    TCHAR class_name_b[MAX_PATH + 1];
-    DWORD sub_key_name_s;
-    DWORD class_name_s = MAX_PATH;
 
     /* Number of sub keys */
     DWORD subkey_count = 0;
 
     /* Number of values */
-    DWORD value_count;
+    DWORD value_count = 0;
 
-    /* Initializing the memory for some variables */
-    class_name_b[0] = '\0';
-    class_name_b[MAX_PATH] = '\0';
-    sub_key_name_b[0] = '\0';
-    sub_key_name_b[MAX_KEY_LENGTH] = '\0';
-    sub_key_name_b[MAX_KEY_LENGTH + 1] = '\0';
-
-    /* We use the class_name, subkey_count and the value count */
-    rc = RegQueryInfoKey(hKey, class_name_b, &class_name_s, NULL,
-                         &subkey_count, NULL, NULL, &value_count,
-                         NULL, NULL, NULL, NULL);
+    /* Do not request the unused key class name; keys with >= MAX_PATH class
+     * names fail RegQueryInfoKey with ERROR_MORE_DATA (ANT-2026-1P2UHD4U). */
+    rc = RegQueryInfoKeyW(hKey, NULL, NULL, NULL,
+                          &subkey_count, NULL, NULL, &value_count,
+                          NULL, NULL, NULL, NULL);
 
     /* Check return code of QueryInfo */
     if (rc != ERROR_SUCCESS) {
+        merror(SK_REG_QUERY, ARGV0, full_key_name, (unsigned long)rc);
         return;
     }
 
     /* Check if we have sub keys */
     if (subkey_count) {
+        WCHAR *sub_key_name_w;
+        char *sub_key_utf8;
         char *new_key;
         char *new_key_full;
 
         /* Live across the recursive call, so allocated rather than on the stack */
+        os_calloc(MAX_KEY_LENGTH + 2, sizeof(WCHAR), sub_key_name_w);
+        os_calloc(MAX_KEY_LENGTH * 3 + 2, sizeof(char), sub_key_utf8);
         os_calloc(MAX_KEY + 2, sizeof(char), new_key);
         os_calloc(MAX_KEY + 2, sizeof(char), new_key_full);
 
-        /* Open each subkey and call open_key */
+        /* Open each subkey and call open_subkey */
         for (i = 0; i < subkey_count; i++) {
-            sub_key_name_s = MAX_KEY_LENGTH;
-            rc = RegEnumKeyEx(hKey, i, sub_key_name_b, &sub_key_name_s,
-                              NULL, NULL, NULL, NULL);
+            DWORD sub_key_name_s = MAX_KEY_LENGTH + 1;
+            size_t utf8_len = 0;
+            DWORD k;
+            int has_nul = 0;
+            int path_rc;
 
-            /* Checking for the rc */
-            if (rc == ERROR_SUCCESS) {
-                if (os_winreg_build_subkey_paths(new_key, new_key_full,
-                                                 MAX_KEY, p_key,
-                                                 full_key_name,
-                                                 sub_key_name_b) < 0) {
-                    merror(SK_REG_LONG, ARGV0, full_key_name, sub_key_name_b);
-                    continue;
-                }
+            rc = RegEnumKeyExW(hKey, i, sub_key_name_w, &sub_key_name_s,
+                               NULL, NULL, NULL, NULL);
 
-                /* Open subkey */
-                os_winreg_open_key(new_key, new_key_full, arch);
+            if (rc == ERROR_NO_MORE_ITEMS) {
+                break;
             }
+            if (rc != ERROR_SUCCESS) {
+                merror(SK_REG_ENUM, ARGV0, full_key_name, (unsigned long)rc);
+                continue;
+            }
+
+            /* Reject counted subkey names with embedded NULs (ANT-2026-3KA1NGQM). */
+            for (k = 0; k < sub_key_name_s; k++) {
+                if (sub_key_name_w[k] == 0) {
+                    has_nul = 1;
+                    break;
+                }
+            }
+            if (has_nul) {
+                merror(SK_REG_NUL, ARGV0, full_key_name);
+                continue;
+            }
+
+            sub_key_name_w[sub_key_name_s] = 0;
+
+            if (os_winreg_wide_to_utf8(sub_key_name_w, (int)sub_key_name_s,
+                                       sub_key_utf8, MAX_KEY_LENGTH * 3 + 2,
+                                       &utf8_len) < 0) {
+                merror(SK_REG_ENUM, ARGV0, full_key_name, (unsigned long)GetLastError());
+                continue;
+            }
+
+            path_rc = os_winreg_build_subkey_paths(new_key, new_key_full,
+                                                   MAX_KEY, p_key,
+                                                   full_key_name,
+                                                   sub_key_utf8, utf8_len);
+            if (path_rc == -2) {
+                merror(SK_REG_NUL, ARGV0, full_key_name);
+                continue;
+            }
+            if (path_rc < 0) {
+                merror(SK_REG_LONG, ARGV0, full_key_name, sub_key_utf8);
+                continue;
+            }
+
+            /* Open subkey relative to parent handle using REG_OPTION_OPEN_LINK
+             * (except HKLM\Security\SAM) so user-created registry symlinks
+             * cannot induce exponential loops (ANT-2026-8NMT3TFX, ANT-2026-NW6LQ85K). */
+            os_winreg_open_subkey(hKey, sub_key_name_w, new_key, new_key_full,
+                                  arch, os_winreg_is_sam_link(new_key_full)
+                                        ? 0 : REG_OPTION_OPEN_LINK);
         }
 
+        free(sub_key_name_w);
+        free(sub_key_utf8);
         free(new_key);
         free(new_key_full);
     }
@@ -635,12 +878,15 @@ void os_winreg_querykey(HKEY hKey, char *p_key, char *full_key_name, int arch)
     os_winreg_queryvalues(hKey, full_key_name, arch, value_count);
 }
 
-/* Open the registry key */
-void os_winreg_open_key(char *subkey, char *full_key_name, int arch)
+/* Open a registry key relative to parent_hkey using wide name and options */
+static void os_winreg_open_subkey(HKEY parent_hkey, const WCHAR *wsubkey,
+                                  char *subkey, char *full_key_name,
+                                  int arch, DWORD options)
 {
     int i = 0;
     HKEY oshkey;
     REGSAM access;
+    LONG rc;
 
     /* Sleep X every Y files */
     if (ig_count >= syscheck.sleep_after) {
@@ -678,30 +924,49 @@ void os_winreg_open_key(char *subkey, char *full_key_name, int arch)
              ((arch == ARCH_64BIT) ? KEY_WOW64_64KEY : KEY_WOW64_32KEY);
 
     {
-        LONG rc;
+        static const WCHAR empty_wstr[1] = { 0 };
 
-        rc = RegOpenKeyEx(sub_tree, subkey, 0, access, &oshkey);
-        if (rc != ERROR_SUCCESS) {
-            /* Absent in this view is common with arch=both; not an error */
-            if (rc == ERROR_FILE_NOT_FOUND || rc == ERROR_PATH_NOT_FOUND) {
-                debug1("%s: DEBUG: Registry key not present (%s): '%s'",
-                       ARGV0,
-                       (arch == ARCH_64BIT) ? "64bit" : "32bit",
-                       subkey);
-                return;
-            }
-            if (arch == ARCH_64BIT) {
-                merror(SK_REG_OPEN64, ARGV0, subkey);
-            } else {
-                merror(SK_REG_OPEN, ARGV0, subkey);
-            }
+        rc = RegOpenKeyExW(parent_hkey, wsubkey ? wsubkey : empty_wstr,
+                           options, access, &oshkey);
+    }
+    if (rc != ERROR_SUCCESS) {
+        /* Absent in this view is common with arch=both; not an error */
+        if (rc == ERROR_FILE_NOT_FOUND || rc == ERROR_PATH_NOT_FOUND) {
+            debug1("%s: DEBUG: Registry key not present (%s): '%s'",
+                   ARGV0,
+                   (arch == ARCH_64BIT) ? "64bit" : "32bit",
+                   subkey ? subkey : "");
             return;
         }
+        if (arch == ARCH_64BIT) {
+            merror(SK_REG_OPEN64, ARGV0, subkey ? subkey : "");
+        } else {
+            merror(SK_REG_OPEN, ARGV0, subkey ? subkey : "");
+        }
+        return;
     }
 
     os_winreg_querykey(oshkey, subkey, full_key_name, arch);
     RegCloseKey(oshkey);
     return;
+}
+
+/* Open a configured root registry key */
+void os_winreg_open_key(char *subkey, char *full_key_name, int arch)
+{
+    WCHAR *wsubkey = os_winreg_utf8_to_wide(subkey ? subkey : "");
+
+    if (wsubkey == NULL) {
+        if (arch == ARCH_64BIT) {
+            merror(SK_REG_OPEN64, ARGV0, subkey ? subkey : "");
+        } else {
+            merror(SK_REG_OPEN, ARGV0, subkey ? subkey : "");
+        }
+        return;
+    }
+
+    os_winreg_open_subkey(sub_tree, wsubkey, subkey, full_key_name, arch, 0);
+    free(wsubkey);
 }
 
 /* Main function to read the registry */

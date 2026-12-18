@@ -42,7 +42,7 @@ static void test_truncation_refused(void)
     fill(full_parent, OS_WINREG_MAX_KEY - 1, 'H');
 
     rc = os_winreg_build_subkey_paths(new_key, new_key_full, OS_WINREG_MAX_KEY,
-                                      parent, full_parent, "x");
+                                      parent, full_parent, "x", 1);
     CHECK(rc == -1,
           "2047-char parent + subkey is refused");
 
@@ -60,7 +60,7 @@ static void test_short_paths_ok(void)
     rc = os_winreg_build_subkey_paths(new_key, new_key_full, OS_WINREG_MAX_KEY,
                                       "Software\\Foo",
                                       "HKEY_LOCAL_MACHINE\\Software\\Foo",
-                                      "Bar");
+                                      "Bar", 3);
     CHECK(rc == 0, "short subkey paths are accepted");
     CHECK(strcmp(new_key, "Software\\Foo\\Bar") == 0,
           "open path is parent\\subkey");
@@ -71,7 +71,7 @@ static void test_short_paths_ok(void)
     rc = os_winreg_build_subkey_paths(new_key, new_key_full, OS_WINREG_MAX_KEY,
                                       NULL,
                                       "HKEY_LOCAL_MACHINE\\Software",
-                                      "Foo");
+                                      "Foo", 3);
     CHECK(rc == 0, "root-level subkey (no p_key) is accepted");
     CHECK(strcmp(new_key, "Foo") == 0, "root-level open path is the subkey");
 }
@@ -89,9 +89,29 @@ static void test_full_name_overflows_first(void)
     fill(full_parent, OS_WINREG_MAX_KEY - 1, 'H');
 
     rc = os_winreg_build_subkey_paths(new_key, new_key_full, OS_WINREG_MAX_KEY,
-                                      parent, full_parent, "x");
+                                      parent, full_parent, "x", 1);
     CHECK(rc == -1,
           "full-name overflow alone is refused");
+}
+
+static void test_embedded_nul_refused(void)
+{
+    char new_key[OS_WINREG_MAX_KEY + 2];
+    char new_key_full[OS_WINREG_MAX_KEY + 2];
+    const char nul_name[] = { 'a', '\0', 'b' };
+    int rc;
+
+    rc = os_winreg_build_subkey_paths(new_key, new_key_full, OS_WINREG_MAX_KEY,
+                                      "Software\\Foo",
+                                      "HKEY_LOCAL_MACHINE\\Software\\Foo",
+                                      nul_name, sizeof(nul_name));
+    CHECK(rc == -2, "embedded NUL in counted subkey name is refused (-2)");
+
+    rc = os_winreg_build_subkey_paths(new_key, new_key_full, OS_WINREG_MAX_KEY,
+                                      "Software\\Foo",
+                                      "HKEY_LOCAL_MACHINE\\Software\\Foo",
+                                      "", 0);
+    CHECK(rc == -2, "empty subkey name is refused (-2)");
 }
 
 int main(void)
@@ -100,6 +120,7 @@ int main(void)
     test_truncation_refused();
     test_short_paths_ok();
     test_full_name_overflows_first();
+    test_embedded_nul_refused();
 
     if (failures) {
         printf("%d failure(s)\n", failures);

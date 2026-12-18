@@ -190,7 +190,8 @@ REGRESSION_BINS = \
 	issue_manager_daemons_low_hardening \
 	issue_logcollector_low_hardening \
 	issue_syscheckd_low_hardening \
-	issue_win_logcollector_low_hardening
+	issue_win_logcollector_low_hardening \
+	issue_win_syscheckd_low_hardening
 
 .PHONY: all check clean
 
@@ -2027,6 +2028,23 @@ issue_win_logcollector_low_hardening: \
 		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
+# Windows syscheckd Registry & Realtime Low hardening (12 findings).
+issue_win_syscheckd_low_hardening: \
+		tests/regressions/issue_win_syscheckd_low_hardening.c \
+		syscheckd/win-registry.c syscheckd/winreg_path.c \
+		tests/regressions/winreg_standin/windows.h \
+		shared.a os_crypto.a os_regex.a
+	$(CC) -g -O2 -w -DCLIENT -DWIN32 -DARGV0=\"ossec-agent\" \
+		-I./tests/regressions/winreg_standin -I./ -I./headers -I./syscheckd \
+		-c syscheckd/win-registry.c \
+		-o syscheckd/win-registry-winsk.o
+	$(CC) $(CFLAGS) -DCLIENT -DWIN32 \
+		-I./tests/regressions/winreg_standin -I./ -I./headers -I./syscheckd -o $@ \
+		tests/regressions/issue_win_syscheckd_low_hardening.c \
+		syscheckd/win-registry-winsk.o syscheckd/winreg_path.c \
+		-Wl,--start-group shared.a os_crypto.a os_regex.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto -lz
+
 clean:
 	rm -f $(REGRESSION_BINS) config-pund.a \
 		os_execd/timeout_dup-snx.o \
@@ -2120,4 +2138,5 @@ clean:
 		analysisd/fts-adlow.o analysisd/decoders/hostinfo-adlow.o analysisd/dodiff-adlow.o \
 		os_csyslogd/csyslog_tls-cslow.o os_csyslogd/csyslog_send-cslow.o \
 		os_dbd/alert-mdlow.o rootcheck/common-mdlow.o monitord/compress_log-mdlow.o \
-		logcollector/read_win_el-winlc.o
+		logcollector/read_win_el-winlc.o \
+		syscheckd/win-registry-winsk.o
