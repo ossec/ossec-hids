@@ -17,7 +17,7 @@
 static EventList g_event_list;
 static __thread EventList *tls_event_list = NULL;
 
-int _max_freq = 0;
+int _max_timeframe = 0;
 
 EventList *analysisd_get_event_list(void)
 {
@@ -134,8 +134,10 @@ void OS_AddEvent_List(Eventinfo *lf, EventList *list)
             int i = 0;
             EventNode *oldlast;
 
+            /* Remove at least the 10 oldest events plus any older than the
+             * longest rule timeframe (ANT-2026-597S261G). */
             while (list->last &&
-                   ((i < 10) || ((lf->time - list->last->event->time) > _max_freq))) {
+                   ((i < 10) || ((lf->time - list->last->event->time) > _max_timeframe))) {
                 oldlast = list->last;
                 list->last = list->last->prev;
                 if (list->last) {

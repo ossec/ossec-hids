@@ -192,7 +192,8 @@ REGRESSION_BINS = \
 	issue_syscheckd_low_hardening \
 	issue_win_logcollector_low_hardening \
 	issue_win_syscheckd_low_hardening \
-	issue_related_low_hardening
+	issue_related_low_hardening \
+	issue_analysisd_bugs
 
 .PHONY: all check clean
 
@@ -2060,6 +2061,27 @@ issue_related_low_hardening: \
 		-Wl,--start-group shared.a os_crypto.a os_regex.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto -lz
 
+# 7 analysisd ordinary bugs (cleanevent short msg, accumulator last-wins,
+# FTS decoder name length, event list timeframe trim, late shard skip,
+# msg_lane == shard_id, weekly stats day counter).
+issue_analysisd_bugs: \
+		tests/regressions/issue_analysisd_bugs.c \
+		analysisd/cleanevent.c analysisd/accumulator.c analysisd/fts.c \
+		analysisd/eventinfo.c analysisd/eventinfo_list.c \
+		analysisd/correlation_shard.c analysisd/stats.c \
+		shared.a os_regex.a os_xml.a
+	$(CC) $(CFLAGS) -DTESTRULE -I./analysisd -c analysisd/fts.c -o analysisd/fts-adbugs.o
+	$(CC) $(CFLAGS) -I./analysisd -c analysisd/cleanevent.c -o analysisd/cleanevent-adbugs.o
+	$(CC) $(CFLAGS) -I./analysisd -c analysisd/stats.c -o analysisd/stats-adbugs.o
+	$(CC) $(CFLAGS) -I./analysisd -o $@ \
+		tests/regressions/issue_analysisd_bugs.c \
+		analysisd/cleanevent-adbugs.o analysisd/accumulator.c \
+		analysisd/fts-adbugs.o analysisd/eventinfo.c \
+		analysisd/eventinfo_list.c analysisd/correlation_shard.c \
+		analysisd/stats-adbugs.o \
+		-Wl,--start-group shared.a os_regex.a os_xml.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto -lz
+
 clean:
 	rm -f $(REGRESSION_BINS) config-pund.a \
 		os_execd/timeout_dup-snx.o \
@@ -2154,4 +2176,5 @@ clean:
 		os_csyslogd/csyslog_tls-cslow.o os_csyslogd/csyslog_send-cslow.o \
 		os_dbd/alert-mdlow.o rootcheck/common-mdlow.o monitord/compress_log-mdlow.o \
 		logcollector/read_win_el-winlc.o \
-		syscheckd/win-registry-winsk.o
+		syscheckd/win-registry-winsk.o \
+		analysisd/fts-adbugs.o analysisd/cleanevent-adbugs.o analysisd/stats-adbugs.o

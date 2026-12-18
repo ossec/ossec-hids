@@ -60,6 +60,7 @@ typedef struct _OS_ACM_Store {
 
 /* Internal Functions */
 static int acm_str_replace(char **dst, const char *src);
+static int acm_str_update(char **dst, const char *src);
 static OS_ACM_Store *InitACMStore(void);
 static void FreeACMStore(OS_ACM_Store *obj);
 static void Accumulate_CleanUp_Store(OSHash *store, int *lookups, time_t *purge_ts);
@@ -268,37 +269,37 @@ Eventinfo *Accumulate(Eventinfo *lf)
     }
 
     stored_data->timestamp = current_ts;
-    if (acm_str_replace(&stored_data->dstuser, lf->dstuser) == 0) {
+    if (acm_str_update(&stored_data->dstuser, lf->dstuser) == 0) {
         debug2("accumulator: DEBUG: (%s) updated stored_data->dstuser to %s",
                _key, stored_data->dstuser);
     }
 
-    if (acm_str_replace(&stored_data->srcuser, lf->srcuser) == 0) {
+    if (acm_str_update(&stored_data->srcuser, lf->srcuser) == 0) {
         debug2("accumulator: DEBUG: (%s) updated stored_data->srcuser to %s",
                _key, stored_data->srcuser);
     }
 
-    if (acm_str_replace(&stored_data->dstip, lf->dstip) == 0) {
+    if (acm_str_update(&stored_data->dstip, lf->dstip) == 0) {
         debug2("accumulator: DEBUG: (%s) updated stored_data->dstip to %s",
                _key, stored_data->dstip);
     }
 
-    if (acm_str_replace(&stored_data->srcip, lf->srcip) == 0) {
+    if (acm_str_update(&stored_data->srcip, lf->srcip) == 0) {
         debug2("accumulator: DEBUG: (%s) updated stored_data->srcip to %s",
                _key, stored_data->srcip);
     }
 
-    if (acm_str_replace(&stored_data->dstport, lf->dstport) == 0) {
+    if (acm_str_update(&stored_data->dstport, lf->dstport) == 0) {
         debug2("accumulator: DEBUG: (%s) updated stored_data->dstport to %s",
                _key, stored_data->dstport);
     }
 
-    if (acm_str_replace(&stored_data->srcport, lf->srcport) == 0) {
+    if (acm_str_update(&stored_data->srcport, lf->srcport) == 0) {
         debug2("accumulator: DEBUG: (%s) updated stored_data->srcport to %s",
                _key, stored_data->srcport);
     }
 
-    if (acm_str_replace(&stored_data->data, lf->data) == 0) {
+    if (acm_str_update(&stored_data->data, lf->data) == 0) {
         debug2("accumulator: DEBUG: (%s) updated stored_data->data to %s",
                _key, stored_data->data);
     }
@@ -450,4 +451,23 @@ static int acm_str_replace(char **dst, const char *src)
         debug1("accumulator: DEBUG: error in acm_str_replace()");
     }
     return result;
+}
+
+/* Update a stored accumulator field (last-wins, ANT-2026-HOUYZGR5). */
+static int acm_str_update(char **dst, const char *src)
+{
+    if (src == NULL || *src == '\0') {
+        return -1;
+    }
+
+    if (*dst != NULL) {
+        if (strcmp(*dst, src) == 0) {
+            return -1;
+        }
+        /* Drop the older value even if the new one is too long to store */
+        free(*dst);
+        *dst = NULL;
+    }
+
+    return acm_str_replace(dst, src);
 }

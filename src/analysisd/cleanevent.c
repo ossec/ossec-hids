@@ -37,7 +37,14 @@ int OS_CleanMSG_ex(char *msg, Eventinfo *lf, time_t recv_time, int update_time_g
 
     /* The message is formatted in the following way:
      * id:location:message.
+     * Verify the id and ':' before advancing past them: queue readers check
+     * datagram byte count, so an embedded NUL leaves a shorter C string
+     * (ANT-2026-5GLNJN2M).
      */
+    if (msg[0] == '\0' || msg[1] != ':') {
+        merror(FORMAT_ERROR, ARGV0);
+        return (-1);
+    }
 
     /* The id is the queue the message is for */
     mq_prefix = *msg;

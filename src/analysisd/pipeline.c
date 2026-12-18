@@ -52,10 +52,14 @@
 extern int hourly_events;
 extern FILE *_aflog;
 
-os_queue *decode_queue_event_input = NULL;
-os_queue *decode_queue_syscheck_input = NULL;
-os_queue *decode_queue_rootcheck_input = NULL;
-os_queue *decode_queue_hostinfo_input = NULL;
+os_queue **decode_queue_event_input = NULL;
+int decode_queue_event_input_count = 0;
+os_queue **decode_queue_syscheck_input = NULL;
+int decode_queue_syscheck_input_count = 0;
+os_queue **decode_queue_rootcheck_input = NULL;
+int decode_queue_rootcheck_input_count = 0;
+os_queue **decode_queue_hostinfo_input = NULL;
+int decode_queue_hostinfo_input_count = 0;
 os_queue **decode_queue_event_output = NULL;
 int decode_queue_event_output_count = 0;
 os_queue *writer_queue_log = NULL;
@@ -63,7 +67,8 @@ os_queue *writer_queue_statistical = NULL;
 os_queue *writer_queue_archive = NULL;
 os_queue *writer_queue_firewall = NULL;
 os_queue *writer_queue_fts = NULL;
-os_queue *raw_input_queue = NULL;
+os_queue **raw_input_queue = NULL;
+int raw_input_queue_count = 0;
 
 /* Cross-thread flags/fd: sig_atomic_t is only defined vs signal handlers.
  * Every read and write goes through atomic_load/atomic_store so EL7's
@@ -260,24 +265,75 @@ long analysisd_claim_alert_id(void)
     return __sync_add_and_fetch(&alert_ticket, 1);
 }
 
-void analysisd_init_queues(void)
+static void analysisd_init_queue_array(os_queue ***arr, int *count,
+                                       int nthreads, int qsize)
+{
+    int i;
+    int n = (nthreads > 0) ? nthreads : 1;
+
+    *count = n;
+    os_calloc((size_t)n, sizeof(os_queue *), *arr);
+    for (i = 0; i < n; i++) {
+        (*arr)[i] = os_queue_init((size_t)qsize);
+    }
+}
+
+static void analysisd_destroy_queue_array(os_queue ***arr, int *count)
 {
     int i;
 
-    /* Parallel demux after single Unix recv. */
-    raw_input_queue = os_queue_init((size_t)cfg_raw_input_queue_size);
-
-    decode_queue_event_input = os_queue_init((size_t)cfg_decode_event_queue_size);
-    decode_queue_syscheck_input = os_queue_init((size_t)cfg_decode_syscheck_queue_size);
-    decode_queue_rootcheck_input = os_queue_init((size_t)cfg_decode_rootcheck_queue_size);
-    decode_queue_hostinfo_input = os_queue_init((size_t)cfg_decode_hostinfo_queue_size);
-
-    decode_queue_event_output_count = process_event_thread_count;
-    os_calloc((size_t)decode_queue_event_output_count, sizeof(os_queue *),
-              decode_queue_event_output);
-    for (i = 0; i < decode_queue_event_output_count; i++) {
-        decode_queue_event_output[i] = os_queue_init((size_t)cfg_decode_output_queue_size);
+    if (*arr) {
+        for (i = 0; i < *count; i++) {
+            os_queue_destroy((*arr)[i]);
+            (*arr)[i] = NULL;
+        }
+        free(*arr);
+        *arr = NULL;
     }
+    *count = 0;
+}
+
+static void analysisd_free_queue_array(os_queue **arr, int count,
+                                       void (*free_fn)(void *))
+{
+    int i;
+
+    if (!arr) {
+        return;
+    }
+    for (i = 0; i < count; i++) {
+        os_queue_free_data(arr[i], free_fn);
+    }
+}
+
+static void analysisd_shutdown_queue_array(os_queue **arr, int count)
+{
+    int i;
+
+    if (!arr) {
+        return;
+    }
+    for (i = 0; i < count; i++) {
+        os_queue_shutdown(arr[i]);
+    }
+}
+
+void analysisd_init_queues(void)
+{
+    /* Per-lane queues keep all messages of one location on one thread in each
+     * stage so correlation rules see lines in order (ANT-2026-BVCFKTAO). */
+    analysisd_init_queue_array(&raw_input_queue, &raw_input_queue_count,
+                               input_demux_thread_count, cfg_raw_input_queue_size);
+    analysisd_init_queue_array(&decode_queue_event_input, &decode_queue_event_input_count,
+                               decode_event_thread_count, cfg_decode_event_queue_size);
+    analysisd_init_queue_array(&decode_queue_syscheck_input, &decode_queue_syscheck_input_count,
+                               decode_syscheck_thread_count, cfg_decode_syscheck_queue_size);
+    analysisd_init_queue_array(&decode_queue_rootcheck_input, &decode_queue_rootcheck_input_count,
+                               decode_rootcheck_thread_count, cfg_decode_rootcheck_queue_size);
+    analysisd_init_queue_array(&decode_queue_hostinfo_input, &decode_queue_hostinfo_input_count,
+                               decode_hostinfo_thread_count, cfg_decode_hostinfo_queue_size);
+    analysisd_init_queue_array(&decode_queue_event_output, &decode_queue_event_output_count,
+                               process_event_thread_count, cfg_decode_output_queue_size);
 
     writer_queue_log = os_queue_init((size_t)cfg_alerts_queue_size);
     writer_queue_statistical = os_queue_init((size_t)cfg_statistical_queue_size);
@@ -288,23 +344,12 @@ void analysisd_init_queues(void)
 
 void analysisd_destroy_queues(void)
 {
-    int i;
-
-    os_queue_destroy(raw_input_queue);
-    os_queue_destroy(decode_queue_event_input);
-    os_queue_destroy(decode_queue_syscheck_input);
-    os_queue_destroy(decode_queue_rootcheck_input);
-    os_queue_destroy(decode_queue_hostinfo_input);
-
-    if (decode_queue_event_output) {
-        for (i = 0; i < decode_queue_event_output_count; i++) {
-            os_queue_destroy(decode_queue_event_output[i]);
-            decode_queue_event_output[i] = NULL;
-        }
-        free(decode_queue_event_output);
-        decode_queue_event_output = NULL;
-    }
-    decode_queue_event_output_count = 0;
+    analysisd_destroy_queue_array(&raw_input_queue, &raw_input_queue_count);
+    analysisd_destroy_queue_array(&decode_queue_event_input, &decode_queue_event_input_count);
+    analysisd_destroy_queue_array(&decode_queue_syscheck_input, &decode_queue_syscheck_input_count);
+    analysisd_destroy_queue_array(&decode_queue_rootcheck_input, &decode_queue_rootcheck_input_count);
+    analysisd_destroy_queue_array(&decode_queue_hostinfo_input, &decode_queue_hostinfo_input_count);
+    analysisd_destroy_queue_array(&decode_queue_event_output, &decode_queue_event_output_count);
 
     os_queue_destroy(writer_queue_log);
     os_queue_destroy(writer_queue_statistical);
@@ -312,11 +357,6 @@ void analysisd_destroy_queues(void)
     os_queue_destroy(writer_queue_firewall);
     os_queue_destroy(writer_queue_fts);
 
-    raw_input_queue = NULL;
-    decode_queue_event_input = NULL;
-    decode_queue_syscheck_input = NULL;
-    decode_queue_rootcheck_input = NULL;
-    decode_queue_hostinfo_input = NULL;
     writer_queue_log = NULL;
     writer_queue_statistical = NULL;
     writer_queue_archive = NULL;
@@ -324,17 +364,23 @@ void analysisd_destroy_queues(void)
     writer_queue_fts = NULL;
 }
 
-static os_queue *analysisd_route_queue(char mq_prefix)
+static os_queue *analysisd_route_queue(const char *msg)
 {
-    switch (mq_prefix) {
+    unsigned int lane;
+
+    switch (msg[0]) {
         case SYSCHECK_MQ:
-            return decode_queue_syscheck_input;
+            lane = analysisd_msg_lane(msg, (unsigned int)decode_queue_syscheck_input_count);
+            return decode_queue_syscheck_input[lane];
         case ROOTCHECK_MQ:
-            return decode_queue_rootcheck_input;
+            lane = analysisd_msg_lane(msg, (unsigned int)decode_queue_rootcheck_input_count);
+            return decode_queue_rootcheck_input[lane];
         case HOSTINFO_MQ:
-            return decode_queue_hostinfo_input;
+            lane = analysisd_msg_lane(msg, (unsigned int)decode_queue_hostinfo_input_count);
+            return decode_queue_hostinfo_input[lane];
         default:
-            return decode_queue_event_input;
+            lane = analysisd_msg_lane(msg, (unsigned int)decode_queue_event_input_count);
+            return decode_queue_event_input[lane];
     }
 }
 
@@ -848,15 +894,15 @@ static void *analysisd_decode_worker_thread(void *arg)
 
 static void *analysisd_decode_syscheck_thread(void *arg)
 {
+    os_queue *input_queue = (os_queue *)arg;
     char *msg;
     Eventinfo *lf;
 
-    (void)arg;
     os_block_worker_signals();
     SyscheckInit();
 
     while (!atomic_load(&analysisd_shutting_down)) {
-        msg = (char *)os_queue_pop_ex(decode_queue_syscheck_input);
+        msg = (char *)os_queue_pop_ex(input_queue);
         if (!msg) {
             if (atomic_load(&analysisd_shutting_down)) {
                 break;
@@ -901,14 +947,14 @@ static void *analysisd_decode_syscheck_thread(void *arg)
 
 static void *analysisd_decode_rootcheck_thread(void *arg)
 {
+    os_queue *input_queue = (os_queue *)arg;
     char *msg;
     Eventinfo *lf;
 
-    (void)arg;
     os_block_worker_signals();
 
     while (!atomic_load(&analysisd_shutting_down)) {
-        msg = (char *)os_queue_pop_ex(decode_queue_rootcheck_input);
+        msg = (char *)os_queue_pop_ex(input_queue);
         if (!msg) {
             if (atomic_load(&analysisd_shutting_down)) {
                 break;
@@ -952,14 +998,14 @@ static void *analysisd_decode_rootcheck_thread(void *arg)
 
 static void *analysisd_decode_hostinfo_thread(void *arg)
 {
+    os_queue *input_queue = (os_queue *)arg;
     char *msg;
     Eventinfo *lf;
 
-    (void)arg;
     os_block_worker_signals();
 
     while (!atomic_load(&analysisd_shutting_down)) {
-        msg = (char *)os_queue_pop_ex(decode_queue_hostinfo_input);
+        msg = (char *)os_queue_pop_ex(input_queue);
         if (!msg) {
             if (atomic_load(&analysisd_shutting_down)) {
                 break;
@@ -1104,11 +1150,15 @@ static void *analysisd_input_recv_thread(void *arg)
 
         analysisd_inc_received_events();
 
-        if (analysisd_queue_push_wait(raw_input_queue, copy,
-                                      cfg_raw_input_push_wait_ms) != 0) {
-            free(copy);
-            analysisd_inc_dropped_events();
-            analysisd_warn_dropped("raw input");
+        {
+            unsigned int lane = analysisd_msg_lane(copy, (unsigned int)raw_input_queue_count);
+
+            if (analysisd_queue_push_wait(raw_input_queue[lane], copy,
+                                          cfg_raw_input_push_wait_ms) != 0) {
+                free(copy);
+                analysisd_inc_dropped_events();
+                analysisd_warn_dropped("raw input");
+            }
         }
     }
 
@@ -1139,15 +1189,15 @@ static void analysisd_close_input_queue(void)
 
 static void *analysisd_input_demux_thread(void *arg)
 {
+    os_queue *input_queue = (os_queue *)arg;
     char *copy;
     os_queue *queue;
     int wait_ms;
 
-    (void)arg;
     os_block_worker_signals();
 
     while (!atomic_load(&analysisd_shutting_down)) {
-        copy = (char *)os_queue_pop_ex(raw_input_queue);
+        copy = (char *)os_queue_pop_ex(input_queue);
         if (!copy) {
             if (atomic_load(&analysisd_shutting_down)) {
                 break;
@@ -1160,7 +1210,7 @@ static void *analysisd_input_demux_thread(void *arg)
          * hostinfo decoders search per-agent databases whose size the agent
          * controls, so a backlog there sheds that type alone.
          */
-        queue = analysisd_route_queue(copy[0]);
+        queue = analysisd_route_queue(copy);
         wait_ms = analysisd_demux_typed_wait_ms(copy[0], cfg_demux_push_wait_ms);
         if (analysisd_queue_push_wait(queue, copy, wait_ms) != 0) {
             free(copy);
@@ -1190,7 +1240,9 @@ void analysisd_log_pipeline_metrics(unsigned int decoded, unsigned int processed
     int i;
 
     if (decode_queue_event_input) {
-        event_in = os_queue_elements(decode_queue_event_input);
+        for (i = 0; i < decode_queue_event_input_count; i++) {
+            event_in += os_queue_elements(decode_queue_event_input[i]);
+        }
     }
     if (decode_queue_event_output) {
         for (i = 0; i < decode_queue_event_output_count; i++) {
@@ -1248,17 +1300,13 @@ static void analysisd_drain_queues(void)
     int i;
 
     /* Defensive: free anything left after workers exit. */
-    os_queue_free_data(raw_input_queue, free);
-    os_queue_free_data(decode_queue_event_input, free);
-    os_queue_free_data(decode_queue_syscheck_input, free);
-    os_queue_free_data(decode_queue_rootcheck_input, free);
-    os_queue_free_data(decode_queue_hostinfo_input, free);
-
-    if (decode_queue_event_output) {
-        for (i = 0; i < decode_queue_event_output_count; i++) {
-            os_queue_free_data(decode_queue_event_output[i], analysisd_free_queued_event);
-        }
-    }
+    analysisd_free_queue_array(raw_input_queue, raw_input_queue_count, free);
+    analysisd_free_queue_array(decode_queue_event_input, decode_queue_event_input_count, free);
+    analysisd_free_queue_array(decode_queue_syscheck_input, decode_queue_syscheck_input_count, free);
+    analysisd_free_queue_array(decode_queue_rootcheck_input, decode_queue_rootcheck_input_count, free);
+    analysisd_free_queue_array(decode_queue_hostinfo_input, decode_queue_hostinfo_input_count, free);
+    analysisd_free_queue_array(decode_queue_event_output, decode_queue_event_output_count,
+                               analysisd_free_queued_event);
 
     os_queue_free_data(writer_queue_log, analysisd_free_queued_event);
     os_queue_free_data(writer_queue_statistical, analysisd_free_queued_event);
@@ -1283,7 +1331,7 @@ void analysisd_pipeline_shutdown(void)
         join_failed = 1;
     }
 
-    os_queue_shutdown(raw_input_queue);
+    analysisd_shutdown_queue_array(raw_input_queue, raw_input_queue_count);
     for (i = 0; i < input_demux_thread_count; i++) {
         snprintf(name, sizeof(name), "input demux thread %d", i);
         if (analysisd_join_thread(input_demux_threads[i], name) != 0) {
@@ -1291,10 +1339,10 @@ void analysisd_pipeline_shutdown(void)
         }
     }
 
-    os_queue_shutdown(decode_queue_event_input);
-    os_queue_shutdown(decode_queue_syscheck_input);
-    os_queue_shutdown(decode_queue_rootcheck_input);
-    os_queue_shutdown(decode_queue_hostinfo_input);
+    analysisd_shutdown_queue_array(decode_queue_event_input, decode_queue_event_input_count);
+    analysisd_shutdown_queue_array(decode_queue_syscheck_input, decode_queue_syscheck_input_count);
+    analysisd_shutdown_queue_array(decode_queue_rootcheck_input, decode_queue_rootcheck_input_count);
+    analysisd_shutdown_queue_array(decode_queue_hostinfo_input, decode_queue_hostinfo_input_count);
 
     for (i = 0; i < decode_event_thread_count; i++) {
         snprintf(name, sizeof(name), "decode event thread %d", i);
@@ -1471,17 +1519,20 @@ void analysisd_pipeline_run(int m_queue)
     CreateThreadJoinable(&state_thread_id, analysisd_state_thread, NULL);
 
     for (i = 0; i < decode_syscheck_thread_count; i++) {
-        CreateThreadJoinable(&decode_syscheck_threads[i], analysisd_decode_syscheck_thread, NULL);
+        CreateThreadJoinable(&decode_syscheck_threads[i], analysisd_decode_syscheck_thread,
+                             decode_queue_syscheck_input[i]);
     }
     for (i = 0; i < decode_rootcheck_thread_count; i++) {
-        CreateThreadJoinable(&decode_rootcheck_threads[i], analysisd_decode_rootcheck_thread, NULL);
+        CreateThreadJoinable(&decode_rootcheck_threads[i], analysisd_decode_rootcheck_thread,
+                             decode_queue_rootcheck_input[i]);
     }
     for (i = 0; i < decode_hostinfo_thread_count; i++) {
-        CreateThreadJoinable(&decode_hostinfo_threads[i], analysisd_decode_hostinfo_thread, NULL);
+        CreateThreadJoinable(&decode_hostinfo_threads[i], analysisd_decode_hostinfo_thread,
+                             decode_queue_hostinfo_input[i]);
     }
     for (i = 0; i < decode_event_thread_count; i++) {
         CreateThreadJoinable(&decode_event_threads[i], analysisd_decode_worker_thread,
-                             decode_queue_event_input);
+                             decode_queue_event_input[i]);
     }
     for (i = 0; i < process_event_thread_count; i++) {
         CreateThreadJoinable(&process_event_threads[i], analysisd_process_event_thread,
@@ -1490,7 +1541,8 @@ void analysisd_pipeline_run(int m_queue)
 
     CreateThreadJoinable(&input_recv_thread_id, analysisd_input_recv_thread, NULL);
     for (i = 0; i < input_demux_thread_count; i++) {
-        CreateThreadJoinable(&input_demux_threads[i], analysisd_input_demux_thread, NULL);
+        CreateThreadJoinable(&input_demux_threads[i], analysisd_input_demux_thread,
+                             raw_input_queue[i]);
     }
 
     verbose("%s: INFO: Multi-threaded analysisd pipeline started "
