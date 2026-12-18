@@ -592,14 +592,20 @@ static const char *__gethour(const char *str, char *ossec_hour)
     /* Get minute */
     if (*str == ':') {
         str++;
-        if ((!isdigit((int)*str) ||
-                !isdigit((int) * (str + 1))) && isdigit((int) * (str + 2))) {
+        cmin = atoi(str);
+
+        /* Go after the minute, never past the end of the string (ANT-2026-V1DBTBR2) */
+        _size = 0;
+        while (isdigit((int)*str)) {
+            _size++;
+            str++;
+        }
+
+        /* Invalid minute */
+        if (_size < 1 || _size > 2) {
             merror(INVALID_TIME, __local_name, str);
             return (NULL);
         }
-
-        cmin = atoi(str);
-        str += 2;
     }
 
     /* Remove spaces */

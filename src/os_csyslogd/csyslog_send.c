@@ -9,6 +9,12 @@
  * Connect / send / reconnect helpers for syslog_output (UDP, TCP, TLS).
  */
 
+#ifdef Linux
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#endif
+
 #include "shared.h"
 #include "csyslogd.h"
 #include "csyslog_tls.h"
@@ -319,6 +325,62 @@ int csyslog_connect(SyslogConfig *cfg)
     return 0;
 }
 
+/* Check whether the remote peer has already closed a kept TCP/TLS connection
+ * (e.g. sitting in CLOSE_WAIT after FIN). Returns 1 if closed/errored, 0 if
+ * still open or has unread non-EOF data (ANT-2026-XMPYSK17).
+ */
+static int csyslog_peer_closed(int sock)
+{
+    struct pollfd pfd;
+    int rc;
+
+    if (sock < 0) {
+        return 0;
+    }
+
+    pfd.fd = sock;
+    pfd.events = POLLIN
+#ifdef POLLRDHUP
+        | POLLRDHUP
+#endif
+        ;
+    pfd.revents = 0;
+
+    do {
+        rc = poll(&pfd, 1, 0);
+    } while (rc < 0 && errno == EINTR);
+
+    if (rc <= 0) {
+        return 0;
+    }
+
+    if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL
+#ifdef POLLRDHUP
+                       | POLLRDHUP
+#endif
+                       )) {
+        return 1;
+    }
+
+    if (pfd.revents & POLLIN) {
+        char byte;
+        ssize_t n;
+
+        do {
+            n = recv(sock, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
+        } while (n < 0 && errno == EINTR);
+
+        if (n == 0) {
+            return 1;
+        }
+        if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+            return 1;
+        }
+    }
+
+    return 0;
+}
+
 /* Send one framed alert. Every transport flattens embedded CR/LF so one
  * alert cannot be split into extra records. TCP/TLS append a trailing
  * newline (RFC 6587). UDP does not: the datagram is the record.
@@ -353,6 +415,13 @@ int csyslog_send(SyslogConfig *cfg, const char *msg, size_t len)
     framed[len] = '\0';
     out = framed;
     out_len = len;
+
+    if (cfg->protocol == CSYSLOG_TCP && cfg->socket >= 0 &&
+            csyslog_peer_closed(cfg->socket)) {
+        merror("%s: WARN: syslog_output '%s:%s' closed the connection; reconnecting.",
+               ARGV0, cfg->server, cfg->port);
+        csyslog_close(cfg);
+    }
 
     for (attempt = 0; attempt < 2; attempt++) {
         if (cfg->socket < 0) {

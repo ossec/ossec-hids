@@ -24,8 +24,9 @@
 static char *gen_diff_alert(const char *filename, time_t alert_diff_time) __attribute__((nonnull));
 static int seechanges_dupfile(const char *old, const char *current) __attribute__((nonnull));
 static int seechanges_safedir(const char *dir) __attribute__((nonnull));
-static int seechanges_createpath(const char *filename, const char *orig_name) __attribute__((nonnull(1)));
+static int seechanges_createpath(const char *filename, const char *orig_name, size_t file_need) __attribute__((nonnull(1)));
 static void seechanges_unlink_counted(const char *path) __attribute__((nonnull));
+static void seechanges_quota_prune(size_t add, size_t drop);
 static int seechanges_quota_allow(const char *filename, size_t add, size_t drop) __attribute__((nonnull));
 static void seechanges_note_added(size_t n);
 static void seechanges_abs_path(const char *in, char *out, size_t outsz) __attribute__((nonnull));
@@ -468,13 +469,14 @@ static int seechanges_quota_allow(const char *filename, size_t add, size_t drop)
 static void seechanges_rmdir_parents(char *dir);
 
 /* Create the missing directories of the path and check the existing ones */
-static int seechanges_createpath(const char *filename, const char *orig_name)
+static int seechanges_createpath(const char *filename, const char *orig_name, size_t file_need)
 {
     char *buffer = NULL;
     char *tmpstr = NULL;
     char *newdir = NULL;
     char local_root[OS_MAXSTR + 1];
     size_t local_root_len;
+    size_t missing_dirs = 0;
 
     snprintf(local_root, sizeof(local_root), "%s/local/", DIFF_DIR_PATH);
     local_root_len = strlen(local_root);
@@ -487,6 +489,25 @@ static int seechanges_createpath(const char *filename, const char *orig_name)
         free(buffer);
         return (0);
     }
+
+    /* Count missing directories under queue/diff/local before creating any,
+     * so we can prune orphaned snapshots before mkdir() runs (ANT-2026-CED2LGMA). */
+    {
+        char *probe = tmpstr;
+        while (probe) {
+            *probe = '\0';
+            if (IsDir(newdir) != 0 &&
+                    strncmp(newdir, local_root, local_root_len) == 0) {
+                missing_dirs++;
+            }
+            *probe = '/';
+            probe = strchr(probe + 1, '/');
+        }
+        if (missing_dirs > 0 || file_need > 0) {
+            seechanges_quota_prune(missing_dirs * SEECHANGES_ENTRY_COST + file_need, 0);
+        }
+    }
+
     *tmpstr = '\0';
     tmpstr++;
 
@@ -842,12 +863,17 @@ static size_t seechanges_snapshot_size(const char *path)
     return (0);
 }
 
-static int seechanges_quota_allow(const char *filename, size_t add, size_t drop)
+#ifndef SEECHANGES_PRUNE_WAIT
+#define SEECHANGES_PRUNE_WAIT 60
+#endif
+
+static time_t seechanges_last_prune = 0;
+
+static int seechanges_quota_fits(size_t add, size_t drop)
 {
     size_t base;
     size_t next;
 
-    seechanges_ensure_store();
     if (syscheck.diff_quota_size == 0) {
         return (1);
     }
@@ -857,6 +883,38 @@ static int seechanges_quota_allow(const char *filename, size_t add, size_t drop)
     base = seechanges_store_used - drop;
     next = base + add;
     if (next < base || next > syscheck.diff_quota_size) {
+        return (0);
+    }
+    return (1);
+}
+
+/* Re-walk the diff store when quota is tight so snapshots of deleted or
+ * renamed-away files are reclaimed without waiting for a daemon restart
+ * (ANT-2026-CED2LGMA). Rate-limited to once per SEECHANGES_PRUNE_WAIT s.
+ */
+static void seechanges_quota_prune(size_t add, size_t drop)
+{
+    time_t now;
+
+    seechanges_ensure_store();
+    if (seechanges_quota_fits(add, drop)) {
+        return;
+    }
+    now = time(NULL);
+    if (seechanges_last_prune != 0 &&
+            now >= seechanges_last_prune &&
+            (now - seechanges_last_prune) < SEECHANGES_PRUNE_WAIT) {
+        return;
+    }
+    seechanges_last_prune = now;
+    seechanges_store_scanned = 0;
+    seechanges_ensure_store();
+}
+
+static int seechanges_quota_allow(const char *filename, size_t add, size_t drop)
+{
+    seechanges_ensure_store();
+    if (!seechanges_quota_fits(add, drop)) {
         merror("%s: WARN: '%s' would exceed syscheck.diff_quota_size. "
                "Not copying it.", ARGV0, filename);
         return (0);
@@ -1030,7 +1088,8 @@ char *seechanges_addfile(const char *filename)
 
     /* Everything below writes to the store by path name: make sure it is ours first */
     seechanges_ensure_store();
-    if (!seechanges_createpath(old_location, filename)) {
+    if (!seechanges_createpath(old_location, filename,
+                               seechanges_entry_cost(&statbuf))) {
         return (NULL);
     }
 
@@ -1115,6 +1174,7 @@ char *seechanges_addfile(const char *filename)
             old_sz = seechanges_entry_cost(&oldst);
         }
     }
+    seechanges_quota_prune(seechanges_entry_cost(&statbuf), old_sz);
     if (!seechanges_quota_allow(filename, seechanges_entry_cost(&statbuf), old_sz)) {
         return (NULL);
     }

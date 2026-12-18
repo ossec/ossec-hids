@@ -21,6 +21,7 @@ void Monitord(void) __attribute__((noreturn));
 void manage_files(int cday, int cmon, int cyear);
 void generate_reports(int cday, int cmon, int cyear);
 void monitor_agents(void);
+int monitor_send_msg(const char *msg, const char *location);
 void OS_SignLog(const char *logfile, const char *logfile_old, int log_missing);
 void OS_CompressLog(const char *logfile);
 

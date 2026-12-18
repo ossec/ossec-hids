@@ -40,6 +40,31 @@ void monitor_disconnect_location(const char *agent, const char *prog,
     }
 }
 
+/* Send a message to analysisd's queue, reconnecting once via StartMQ() if
+ * the previous queue descriptor was closed after a restart (ANT-2026-3GVJO3BL).
+ */
+int monitor_send_msg(const char *msg, const char *location)
+{
+    if (mond.a_queue < 0 ||
+            SendMSG(mond.a_queue, msg, location, LOCALFILE_MQ) < 0) {
+        merror(QUEUE_SEND, ARGV0);
+
+        if ((mond.a_queue = StartMQ(DEFAULTQUEUE, WRITE)) < 0) {
+            merror(QUEUE_FATAL, ARGV0, DEFAULTQUEUE);
+            mond.a_queue = -1;
+            return (-1);
+        }
+
+        if (SendMSG(mond.a_queue, msg, location, LOCALFILE_MQ) < 0) {
+            merror(QUEUE_SEND, ARGV0);
+            mond.a_queue = -1;
+            return (-1);
+        }
+    }
+
+    return (0);
+}
+
 void monitor_agents()
 {
     char **cr_agents;
@@ -79,9 +104,11 @@ void monitor_agents()
             monitor_disconnect_location(*cr_agents, ARGV0,
                                         refined_location, sizeof(refined_location));
 
-            if (SendMSG(mond.a_queue, str, refined_location,
-                        LOCALFILE_MQ) < 0) {
-                merror(QUEUE_SEND, ARGV0);
+            if (monitor_send_msg(str, refined_location) < 0) {
+                /* Keep previous mond.agents so the next check retries once
+                 * analysisd is back. */
+                free_agents(av_agents);
+                return;
             }
         }
 

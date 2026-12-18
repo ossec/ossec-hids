@@ -316,6 +316,9 @@ int main(int argc, char **argv)
         goDaemon();
     }
 
+    /* Setup random before the chroot (seeds of the hash tables) (ANT-2026-I7EVR6SK) */
+    srandom_init();
+
     /* Privilege separation */
     if (Privsep_SetGroup(gid) < 0) {
         ErrorExit(SETGID_ERROR, ARGV0, group, errno, strerror(errno));
