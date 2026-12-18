@@ -62,6 +62,8 @@ int logcollector_read_remaining(int i)
 
     if (finished) {
         logff[i].skip_to_nl = 0;
+        logff[i].ml_lines = 0;
+        logff[i].ml_since = 0;
     }
     return (finished);
 }

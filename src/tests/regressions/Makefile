@@ -191,7 +191,8 @@ REGRESSION_BINS = \
 	issue_logcollector_low_hardening \
 	issue_syscheckd_low_hardening \
 	issue_win_logcollector_low_hardening \
-	issue_win_syscheckd_low_hardening
+	issue_win_syscheckd_low_hardening \
+	issue_related_low_hardening
 
 .PHONY: all check clean
 
@@ -588,15 +589,15 @@ issue_dxpirjgm_realtime_dir_replace: \
 		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
-# ANT-2026-16QLZ097: a renamed directory keeps the watch on its new path.
+# ANT-2026-16QLZ097 / ANT-2026-A9QCNQKR: a renamed directory keeps the watch on its new path.
 issue_16qlz097_realtime_rename: \
 		tests/regressions/issue_16qlz097_realtime_rename.c \
-		syscheckd/run_realtime.c syscheckd/syscheck_path.c shared.a
+		syscheckd/run_realtime.c syscheckd/syscheck_path.c syscheckd/fim_dir.c shared.a
 	$(CC) $(CFLAGS) -ffunction-sections -fdata-sections -DINOTIFY_ENABLED -I./syscheckd \
 		-c syscheckd/run_realtime.c -o syscheckd/run_realtime-16q.o
 	$(CC) $(CFLAGS) -DINOTIFY_ENABLED -I./syscheckd -o $@ \
 		tests/regressions/issue_16qlz097_realtime_rename.c \
-		syscheckd/run_realtime-16q.o syscheckd/syscheck_path.c \
+		syscheckd/run_realtime-16q.o syscheckd/syscheck_path.c syscheckd/fim_dir.c \
 		-Wl,--gc-sections \
 		-Wl,--start-group shared.a os_regex.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
@@ -2042,6 +2043,20 @@ issue_win_syscheckd_low_hardening: \
 		-I./tests/regressions/winreg_standin -I./ -I./headers -I./syscheckd -o $@ \
 		tests/regressions/issue_win_syscheckd_low_hardening.c \
 		syscheckd/win-registry-winsk.o syscheckd/winreg_path.c \
+		-Wl,--start-group shared.a os_crypto.a os_regex.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto -lz
+
+# Related-to-previously-sent Low hardening (inode hash cache, multiline EOF rewind,
+# readel max_lines, diff quota inode cost, realtime symlink watch).
+issue_related_low_hardening: \
+		tests/regressions/issue_related_low_hardening.c \
+		syscheckd/fim_hash.c syscheckd/fim_dir.c \
+		logcollector/read_multiline.c logcollector/logr_fgets.c \
+		shared.a os_crypto.a os_regex.a
+	$(CC) $(CFLAGS) -I./syscheckd -I./logcollector -o $@ \
+		tests/regressions/issue_related_low_hardening.c \
+		syscheckd/fim_hash.c syscheckd/fim_dir.c \
+		logcollector/read_multiline.c logcollector/logr_fgets.c \
 		-Wl,--start-group shared.a os_crypto.a os_regex.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto -lz
 

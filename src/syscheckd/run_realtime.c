@@ -833,6 +833,7 @@ void realtime_pending_process(void)
     realtime_overflow_process();
 #endif
 
+    fim_hash_cache_begin();
     prev = NULL;
     for (entry = rt_pend_head; entry != NULL; entry = next) {
         int read_rc;
@@ -939,6 +940,7 @@ void realtime_pending_process(void)
 #endif
         rt_pend_drop(prev, entry);
     }
+    fim_hash_cache_end();
 
 #ifdef INOTIFY_ENABLED
     /* Queue missing cached children of moved-away directories after the
@@ -1345,12 +1347,20 @@ int realtime_start()
 }
 
 /* Verify whether the stored name odir still resolves to the directory behind
- * watch descriptor wd, without re-stat'ing the incoming path (ANT-2026-37849G6U).
+ * watch descriptor wd without traversing a symlink below a configured
+ * directory (ANT-2026-37849G6U, ANT-2026-A9QCNQKR).
+ * If odir now resolves only through a symlink (mv d e; ln -s e d),
+ * fim_lstat_monitored() refuses it and the watch must adopt the new real path.
  */
 static int rt_watch_name_valid(const char *odir, int wd)
 {
+    struct stat ost;
     int check_wd;
     unsigned int flags = REALTIME_MONITOR_FLAGS;
+
+    if (fim_lstat_monitored(odir, &ost) < 0 || !S_ISDIR(ost.st_mode)) {
+        return (0);
+    }
 
 #ifdef IN_DONT_FOLLOW
     flags &= ~IN_DONT_FOLLOW;

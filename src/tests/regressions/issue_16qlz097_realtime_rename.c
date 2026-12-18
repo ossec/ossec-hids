@@ -134,8 +134,9 @@ static void test_old_name_recreated(void)
     rmdir(oldn);
 }
 
-/* A symlink left at the old name still reaches this directory, so it stays. */
-static void test_symlink_keeps_old_name(void)
+/* A symlink left at the old name is refused by fim_lstat_monitored(), so the
+ * watch must adopt the directory's real new name (ANT-2026-A9QCNQKR). */
+static void test_symlink_at_old_name(void)
 {
     char oldn[80];
     char newn[80];
@@ -157,8 +158,8 @@ static void test_symlink_keeps_old_name(void)
     }
     realtime_adddir(newn, 0);
     stored = stored_path(newn);
-    expect(stored != NULL && strcmp(stored, oldn) == 0,
-           "a name that still reaches the directory is kept");
+    expect(stored != NULL && strcmp(stored, newn) == 0,
+           "symlink at old name is replaced with the directory's real new name");
     unlink(oldn);
 }
 
@@ -194,7 +195,7 @@ int main(void)
 
     test_rename_updates_path();
     test_old_name_recreated();
-    test_symlink_keeps_old_name();
+    test_symlink_at_old_name();
     test_same_path_unchanged();
 
     {

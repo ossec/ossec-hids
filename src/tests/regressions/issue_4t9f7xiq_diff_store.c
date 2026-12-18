@@ -160,11 +160,16 @@ int main(void)
     CHECK(count_history(snap_a) == 0, "state and diff files removed");
 
     printf("quota:\n");
-    syscheck.diff_quota_size = 100;
+    /* Account for SEECHANGES_ENTRY_COST (4096) per store directory + last-entry
+     * (ANT-2026-CC683EDW): a.txt sits at queue/diff/local/tmp/<tmpdir>/a.txt/last-entry
+     * (4 dirs + 1 file = 5 * 4096 + 80 = 20560). Cap at 24576 so b.txt (needs
+     * 2 * 4096 + 80 = 8272 more) is refused, and fits once a.txt is deleted. */
+    syscheck.diff_quota_size = 24576;
     CHECK(write_bytes(file_b, 80, 'C') == 0, "write b");
     diff = seechanges_addfile(file_b);
     free(diff);
     CHECK(stat(last_b, &st) != 0, "over-quota file is not copied");
+    CHECK(stat(snap_b, &st) != 0, "refused over-quota file leaves no empty directory");
 
     printf("delete:\n");
     seechanges_delfile(file_a);
@@ -173,6 +178,23 @@ int main(void)
     free(diff);
     CHECK(stat(last_b, &st) == 0 && st.st_size == 80,
           "quota frees up after the snapshot is removed");
+
+    /* ANT-2026-CC683EDW: empty 0-byte files must still consume quota and be
+     * refused without leaving empty directories once the quota is full. */
+    {
+        char file_e[PATH_MAX];
+        char snap_e[PATH_MAX];
+        char last_e[PATH_MAX];
+
+        snprintf(file_e, sizeof(file_e), "%s/empty.txt", tmpdir);
+        snprintf(snap_e, sizeof(snap_e), "queue/diff/local%s", file_e);
+        snprintf(last_e, sizeof(last_e), "%s/last-entry", snap_e);
+        CHECK(write_bytes(file_e, 0, 'X') == 0, "write empty file");
+        diff = seechanges_addfile(file_e);
+        free(diff);
+        CHECK(stat(last_e, &st) != 0, "empty file refused when quota is full");
+        CHECK(stat(snap_e, &st) != 0, "refused empty file leaves no directory");
+    }
 
     if (failures) {
         printf("%d failure(s)\n", failures);

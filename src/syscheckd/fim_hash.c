@@ -18,6 +18,57 @@
 #define FIM_WARN_BURST    20
 #define FIM_WARN_INTERVAL 60
 
+#ifndef WIN32
+#define FIM_INODE_CACHE_MAX     4096
+#define FIM_INODE_CACHE_MIN_SZ  65536
+
+typedef struct _fim_cached_hash {
+    os_md5 mf_sum;
+    os_sha1 sf_sum;
+    os_sha256 sha256_sum;
+} fim_cached_hash_t;
+
+static OSHash *fim_inode_cache = NULL;
+static size_t fim_inode_cache_count = 0;
+
+static void fim_inode_cache_clear(void)
+{
+    unsigned int i;
+    OSHashNode *node;
+
+    if (fim_inode_cache == NULL) {
+        return;
+    }
+    for (i = 0; i <= fim_inode_cache->rows; i++) {
+        for (node = fim_inode_cache->table[i]; node != NULL; node = node->next) {
+            free(node->data);
+            node->data = NULL;
+        }
+    }
+    OSHash_Free(fim_inode_cache);
+    fim_inode_cache = NULL;
+    fim_inode_cache_count = 0;
+}
+#endif
+
+void fim_hash_cache_begin(void)
+{
+#ifndef WIN32
+    fim_inode_cache_clear();
+    fim_inode_cache = OSHash_Create();
+    if (fim_inode_cache != NULL) {
+        (void)OSHash_setSize(fim_inode_cache, 1024);
+    }
+#endif
+}
+
+void fim_hash_cache_end(void)
+{
+#ifndef WIN32
+    fim_inode_cache_clear();
+#endif
+}
+
 static fim_warn_rl_t fim_size_warn_rl = {0, 0, 0};
 
 /* Allow up to FIM_WARN_BURST warnings per FIM_WARN_INTERVAL seconds,
@@ -54,6 +105,11 @@ int fim_warn_ratelimit(fim_warn_rl_t *rl, const char *what)
 static int c_hash_stream(const char *file_name, FILE *fp, const struct stat *st,
                          os_md5 mf_sum, os_sha1 sf_sum, os_sha256 sha256_sum)
 {
+#ifndef WIN32
+    char cache_key[128];
+    int use_cache = 0;
+#endif
+
     strncpy(mf_sum, "xxx", 4);
     strncpy(sf_sum, "xxx", 4);
     strncpy(sha256_sum, "xxx", 4);
@@ -76,6 +132,35 @@ static int c_hash_stream(const char *file_name, FILE *fp, const struct stat *st,
         return (-1);
     }
 
+#ifndef WIN32
+    /* Deduplicate hashing of the same inode (hardlinks or symlinks to a large
+     * sparse file) within a single scan or realtime round (ANT-2026-Q1K5GLPP). */
+    if (fim_inode_cache != NULL) {
+        struct stat fst;
+
+        if (fstat(fileno(fp), &fst) == 0 && S_ISREG(fst.st_mode) &&
+                (fst.st_nlink > 1 || fst.st_size >= FIM_INODE_CACHE_MIN_SZ)) {
+            fim_cached_hash_t *hit;
+
+            snprintf(cache_key, sizeof(cache_key), "%lu:%lu:%lld:%lld:%lld",
+                     (unsigned long)fst.st_dev,
+                     (unsigned long)fst.st_ino,
+                     (long long)fst.st_size,
+                     (long long)fst.st_mtime,
+                     (long long)fst.st_ctime);
+            hit = (fim_cached_hash_t *)OSHash_Get(fim_inode_cache, cache_key);
+            if (hit != NULL) {
+                fclose(fp);
+                memcpy(mf_sum, hit->mf_sum, sizeof(os_md5));
+                memcpy(sf_sum, hit->sf_sum, sizeof(os_sha1));
+                memcpy(sha256_sum, hit->sha256_sum, sizeof(os_sha256));
+                return (0);
+            }
+            use_cache = 1;
+        }
+    }
+#endif
+
     if (OS_MD5_SHA1_SHA256_Fp(fp, mf_sum, sf_sum, sha256_sum,
                               syscheck.file_max_size) < 0) {
         fclose(fp);
@@ -94,6 +179,24 @@ static int c_hash_stream(const char *file_name, FILE *fp, const struct stat *st,
         return (-1);
     }
     fclose(fp);
+
+#ifndef WIN32
+    if (use_cache && fim_inode_cache != NULL &&
+            fim_inode_cache_count < FIM_INODE_CACHE_MAX) {
+        fim_cached_hash_t *entry = (fim_cached_hash_t *)calloc(1, sizeof(*entry));
+
+        if (entry != NULL) {
+            memcpy(entry->mf_sum, mf_sum, sizeof(os_md5));
+            memcpy(entry->sf_sum, sf_sum, sizeof(os_sha1));
+            memcpy(entry->sha256_sum, sha256_sum, sizeof(os_sha256));
+            if (OSHash_Add(fim_inode_cache, cache_key, entry) > 0) {
+                fim_inode_cache_count++;
+            } else {
+                free(entry);
+            }
+        }
+    }
+#endif
     return (0);
 }
 

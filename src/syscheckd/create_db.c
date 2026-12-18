@@ -212,6 +212,10 @@ stat_failed:
         strncpy(sf_sum2, "xxx", 4);
         strncpy(sf_sum3, "xxx", 4);
 
+        /* Known files are hashed by c_read_file() in the else branch below;
+         * skip computing unused baseline hashes here (ANT-2026-Q1K5GLPP). */
+        buf = (char *) OSHash_Get(syscheck.fp, file_name);
+        if (!buf) {
         /* Generate checksums */
         if ((opts & CHECK_MD5SUM) || (opts & CHECK_SHA1SUM) || (opts & CHECK_SHA256SUM)) {
             /* If it is a link, check if dest is valid */
@@ -304,8 +308,7 @@ stat_failed:
             }
         }
 
-        buf = (char *) OSHash_Get(syscheck.fp, file_name);
-        if (!buf) {
+        {
             char alert_msg[OS_MAXSTR + 1];
             char hash_entry[916 + 1];
             char *hash_full = NULL;     /* optional ACL snapshot entry */
@@ -576,6 +579,7 @@ stat_failed:
                 merror("%s: WARN: Failed to send syscheck baseline for '%s'. "
                       "File will be retried on the next scan.", ARGV0, file_name);
             }
+        }
         } else {
             char alert_msg[OS_MAXSTR + 1];
             char c_sum[OS_MAXSTR + 1];
@@ -1262,6 +1266,7 @@ int run_dbcheck()
     int i = 0;
 
     __counter = 0;
+    fim_hash_cache_begin();
     while (syscheck.dir[i] != NULL) {
         /* Periodic walks only see names that still exist. After a complete
          * tree pass, drop cached paths that are gone (Windows FindFirstFile
@@ -1277,6 +1282,7 @@ int run_dbcheck()
         }
         i++;
     }
+    fim_hash_cache_end();
 
     return (0);
 }
@@ -1306,6 +1312,7 @@ int create_db()
 
     /* Read all available directories */
     __counter = 0;
+    fim_hash_cache_begin();
     do {
         read_dir_depth = 0;
         read_dir_depth_warned = 0;
@@ -1314,6 +1321,7 @@ int create_db()
         }
         i++;
     } while (syscheck.dir[i] != NULL);
+    fim_hash_cache_end();
 
 #if defined (INOTIFY_ENABLED) || defined (WIN32)
     if (syscheck.realtime && (syscheck.realtime->fd >= 0)) {

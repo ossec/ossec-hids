@@ -24,7 +24,7 @@
 static char *gen_diff_alert(const char *filename, time_t alert_diff_time) __attribute__((nonnull));
 static int seechanges_dupfile(const char *old, const char *current) __attribute__((nonnull));
 static int seechanges_safedir(const char *dir) __attribute__((nonnull));
-static int seechanges_createpath(const char *filename) __attribute__((nonnull));
+static int seechanges_createpath(const char *filename, const char *orig_name) __attribute__((nonnull(1)));
 static void seechanges_unlink_counted(const char *path) __attribute__((nonnull));
 static int seechanges_quota_allow(const char *filename, size_t add, size_t drop) __attribute__((nonnull));
 static void seechanges_note_added(size_t n);
@@ -442,12 +442,42 @@ static int seechanges_safedir(const char *dir)
     return (1);
 }
 
+/* One last-entry per file, plus a byte cap on the whole diff store
+ * (ANT-2026-4T9F7XIQ). Charge each store directory and last-entry inode a
+ * fixed cost on top of snapshot bytes so empty or refused files cannot
+ * exhaust inodes (ANT-2026-CC683EDW). History files from older versions are
+ * removed the first time a snapshot is written. */
+#define SEECHANGES_ENTRY_COST 4096
+
+static size_t seechanges_store_used;
+static int seechanges_store_scanned;
+
+static size_t seechanges_entry_cost(const struct stat *st)
+{
+    size_t n = SEECHANGES_ENTRY_COST;
+
+    if (S_ISREG(st->st_mode) && st->st_size > 0) {
+        n += (size_t)st->st_size;
+    }
+    return (n);
+}
+
+static void seechanges_note_removed(size_t n);
+static void seechanges_note_added(size_t n);
+static int seechanges_quota_allow(const char *filename, size_t add, size_t drop);
+static void seechanges_rmdir_parents(char *dir);
+
 /* Create the missing directories of the path and check the existing ones */
-static int seechanges_createpath(const char *filename)
+static int seechanges_createpath(const char *filename, const char *orig_name)
 {
     char *buffer = NULL;
     char *tmpstr = NULL;
     char *newdir = NULL;
+    char local_root[OS_MAXSTR + 1];
+    size_t local_root_len;
+
+    snprintf(local_root, sizeof(local_root), "%s/local/", DIFF_DIR_PATH);
+    local_root_len = strlen(local_root);
 
     os_strdup(filename, buffer);
     newdir = buffer;
@@ -462,6 +492,15 @@ static int seechanges_createpath(const char *filename)
 
     while (1) {
         if (IsDir(newdir) != 0) {
+            int charge_dir = (strncmp(newdir, local_root, local_root_len) == 0);
+
+            if (charge_dir &&
+                    !seechanges_quota_allow(orig_name ? orig_name : filename,
+                                            SEECHANGES_ENTRY_COST, 0)) {
+                seechanges_rmdir_parents(newdir);
+                free(buffer);
+                return (0);
+            }
 #ifndef WIN32
             if (mkdir(newdir, 0750) == -1)
 #else
@@ -469,8 +508,12 @@ static int seechanges_createpath(const char *filename)
 #endif
             {
                 merror(MKDIR_ERROR, ARGV0, newdir, errno, strerror(errno));
+                seechanges_rmdir_parents(newdir);
                 free(buffer);
                 return (0);
+            }
+            if (charge_dir) {
+                seechanges_note_added(SEECHANGES_ENTRY_COST);
             }
         } else {
             size_t diff_len = strlen(DIFF_DIR_PATH);
@@ -503,12 +546,6 @@ static int seechanges_createpath(const char *filename)
     return (1);
 }
 
-/* One last-entry per file, plus a byte cap on the whole diff store
- * (ANT-2026-4T9F7XIQ). History files from older versions are removed
- * the first time a snapshot is written. */
-static size_t seechanges_store_used;
-static int seechanges_store_scanned;
-
 static void seechanges_note_removed(size_t n)
 {
     if (!seechanges_store_scanned || n == 0) {
@@ -534,8 +571,8 @@ static void seechanges_unlink_counted(const char *path)
     struct stat st;
     size_t n = 0;
 
-    if (lstat(path, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) {
-        n = (size_t)st.st_size;
+    if (lstat(path, &st) == 0 && S_ISREG(st.st_mode)) {
+        n = seechanges_entry_cost(&st);
     }
     if (unlink(path) == 0) {
         seechanges_note_removed(n);
@@ -621,8 +658,8 @@ static size_t seechanges_rmtree_at(int parentfd, const char *name, int depth)
     if (!S_ISDIR(st.st_mode)) {
         size_t n = 0;
 
-        if (S_ISREG(st.st_mode) && st.st_size > 0) {
-            n = (size_t)st.st_size;
+        if (S_ISREG(st.st_mode)) {
+            n = seechanges_entry_cost(&st);
         }
         if (unlinkat(parentfd, name, 0) == 0) {
             return (n);
@@ -653,7 +690,9 @@ static size_t seechanges_rmtree_at(int parentfd, const char *name, int depth)
     }
     closedir(dp);
     close(fd);
-    (void)unlinkat(parentfd, name, AT_REMOVEDIR);
+    if (unlinkat(parentfd, name, AT_REMOVEDIR) == 0) {
+        bytes += SEECHANGES_ENTRY_COST;
+    }
     return (bytes);
 }
 
@@ -679,6 +718,7 @@ static void seechanges_rmdir_parents(char *dir)
         if (rmdir(dir) < 0) {
             break;
         }
+        seechanges_note_removed(SEECHANGES_ENTRY_COST);
         slash = strrchr(dir, '/');
         if (!slash) {
             break;
@@ -745,6 +785,11 @@ static void seechanges_scan_at(int dirfd, char *live, size_t live_sz,
             } else {
                 seechanges_scan_at(child, live, live_sz, next_len, depth + 1);
                 close(child);
+                /* Drop empty directories left behind by older versions or
+                 * refused snapshots; count surviving ones toward quota. */
+                if (unlinkat(dirfd, ent->d_name, AT_REMOVEDIR) != 0) {
+                    seechanges_store_used += SEECHANGES_ENTRY_COST;
+                }
             }
             live[live_len] = '\0';
             continue;
@@ -755,15 +800,15 @@ static void seechanges_scan_at(int dirfd, char *live, size_t live_sz,
             continue;
         }
         if (strcmp(ent->d_name, DIFF_LAST_FILE) == 0 &&
-                S_ISREG(st.st_mode) && st.st_size > 0) {
+                S_ISREG(st.st_mode)) {
             /* A snapshot taken before the per-file cap must not sit in the
              * quota forever. The next change of that path starts clean. */
-            if (syscheck.diff_max_size > 0 &&
+            if (syscheck.diff_max_size > 0 && st.st_size > 0 &&
                     (size_t)st.st_size > syscheck.diff_max_size) {
                 (void)unlinkat(dirfd, ent->d_name, 0);
                 continue;
             }
-            seechanges_store_used += (size_t)st.st_size;
+            seechanges_store_used += seechanges_entry_cost(&st);
         }
     }
     closedir(dp);
@@ -791,8 +836,8 @@ static size_t seechanges_snapshot_size(const char *path)
 {
     struct stat st;
 
-    if (lstat(path, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) {
-        return ((size_t)st.st_size);
+    if (lstat(path, &st) == 0 && S_ISREG(st.st_mode)) {
+        return (seechanges_entry_cost(&st));
     }
     return (0);
 }
@@ -831,8 +876,8 @@ static void seechanges_drop_replaced(const char *state_path, const char *diff_pa
     if (lstat(diff_path, &st) == 0) {
         size_t n = 0;
 
-        if (S_ISREG(st.st_mode) && st.st_size > 0) {
-            n = (size_t)st.st_size;
+        if (S_ISREG(st.st_mode)) {
+            n = seechanges_entry_cost(&st);
         }
         if (unlink(diff_path) != 0 && n > 0) {
             seechanges_note_added(n);
@@ -984,10 +1029,10 @@ char *seechanges_addfile(const char *filename)
     );
 
     /* Everything below writes to the store by path name: make sure it is ours first */
-    if (!seechanges_createpath(old_location)) {
+    seechanges_ensure_store();
+    if (!seechanges_createpath(old_location, filename)) {
         return (NULL);
     }
-    seechanges_ensure_store();
 
     /* Diff copies use a smaller cap than checksums, so one sparse file
      * cannot write a gigabyte of zeros into queue/diff (ANT-2026-J8XF7LCX).
@@ -997,6 +1042,7 @@ char *seechanges_addfile(const char *filename)
     if (syscheck.diff_max_size > 0 && statbuf.st_size > 0 &&
             (size_t)statbuf.st_size > syscheck.diff_max_size) {
         seechanges_reclaim_snapshot(old_location);
+        seechanges_rmdir_parents(old_location);
         debug1("%s: DEBUG: '%s' is over the diff size limit.", ARGV0, filename);
         return (NULL);
     }
@@ -1020,17 +1066,20 @@ char *seechanges_addfile(const char *filename)
              * copy, which must not truncate the link target. */
             seechanges_reclaim_snapshot(old_location);
         }
-        if (!seechanges_quota_allow(filename, (size_t)statbuf.st_size, 0)) {
+        if (!seechanges_quota_allow(filename, seechanges_entry_cost(&statbuf), 0)) {
+            seechanges_rmdir_parents(old_location);
             return (NULL);
         }
         if (seechanges_dupfile(filename, old_location) != 1) {
             merror("%s: ERROR: Unable to create snapshot for %s", ARGV0, filename);
+            seechanges_rmdir_parents(old_location);
             return (NULL);
         }
         /* Book the bytes actually written. The file can grow during the copy. */
         new_sz = seechanges_snapshot_size(old_location);
         if (!seechanges_quota_allow(filename, new_sz, 0)) {
             (void)unlink(old_location);
+            seechanges_rmdir_parents(old_location);
             return (NULL);
         }
         seechanges_note_added(new_sz);
@@ -1062,12 +1111,11 @@ char *seechanges_addfile(const char *filename)
     {
         struct stat oldst;
 
-        if (lstat(old_location, &oldst) == 0 && S_ISREG(oldst.st_mode) &&
-                oldst.st_size > 0) {
-            old_sz = (size_t)oldst.st_size;
+        if (lstat(old_location, &oldst) == 0 && S_ISREG(oldst.st_mode)) {
+            old_sz = seechanges_entry_cost(&oldst);
         }
     }
-    if (!seechanges_quota_allow(filename, (size_t)statbuf.st_size, old_sz)) {
+    if (!seechanges_quota_allow(filename, seechanges_entry_cost(&statbuf), old_sz)) {
         return (NULL);
     }
 

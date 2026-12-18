@@ -157,6 +157,10 @@ int c_hash_entry(DIR *parent, const char *name, const char *file_name,
 int c_hash_entry_follow(DIR *parent, const char *name, const char *file_name,
                         const struct stat *st,
                         os_md5 mf_sum, os_sha1 sf_sum, os_sha256 sha256_sum);
+/* Per-scan / per-round inode hash cache so hardlinks and symlinks to one
+ * large sparse file are hashed once per scan/round (ANT-2026-Q1K5GLPP). */
+void fim_hash_cache_begin(void);
+void fim_hash_cache_end(void);
 
 /* Look up `name` in the directory `parent` was opened on. A NULL parent
  * falls back to `path` (Windows, and callers with no directory fd). */
