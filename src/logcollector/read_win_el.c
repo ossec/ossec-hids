@@ -194,6 +194,23 @@ char *el_getEventDLL(char *evt_name, char *source, char *event)
     return (event);
 }
 
+/* Replace the WinEvtLog field separator ':' in an event source (provider)
+ * name so a writer-chosen source name cannot forge user/domain/computer
+ * fields in the decoded event (ANT-2026-1SMSGDEF). */
+void win_format_event_source(char *source)
+{
+    if (source == NULL) {
+        return;
+    }
+
+    while (*source != '\0') {
+        if (*source == ':') {
+            *source = '_';
+        }
+        source++;
+    }
+}
+
 #ifdef WIN32
 /* Returns a descriptive message of the event - Vista only */
 char *el_vista_getMessage(int evt_id_int, LPTSTR *el_sstring)
@@ -445,6 +462,13 @@ void readel(os_el *el, int printit)
                                       &account_type)) {
                     strncpy(el_user, "(no user)", 255);
                     strncpy(el_domain, "no domain", 255);
+                } else {
+                    if (el_user[0] == '\0') {
+                        strncpy(el_user, "(no user)", 255);
+                    }
+                    if (el_domain[0] == '\0') {
+                        strncpy(el_domain, "no domain", 255);
+                    }
                 }
             }
 
@@ -485,6 +509,9 @@ void readel(os_el *el, int printit)
             if (printit) {
                 DWORD _evtid = 65535;
                 int id = (int)el->er->EventID & _evtid;
+
+                /* Message lookup above was the last use of the raw source name. */
+                win_format_event_source(source);
 
                 final_msg[OS_MAXSTR - OS_LOG_HEADER] = '\0';
                 final_msg[OS_MAXSTR - OS_LOG_HEADER - 1] = '\0';
