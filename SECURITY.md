@@ -2,11 +2,12 @@
 
 ## Supported Versions
 
+Only the current stable release receives security updates.
+
 | Version | Supported          |
 | ------- | ------------------ |
-| 4.7.x   | :white_check_mark: |
-| 3.7.x   | :white_check_mark: |
-| < 3.7.0   | :x:                |
+| 4.5.1   | :white_check_mark: |
+| < 4.5.1 | :x:                |
 
 ## Reporting a Vulnerability
 
