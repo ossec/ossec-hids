@@ -10,6 +10,7 @@
 #include "shared.h"
 #include "os_crypto/md5/md5_op.h"
 #include "agentlessd.h"
+#include <pthread.h>
 
 /* Prototypes */
 static int  save_agentless_entry(const char *host, const char *script, const char *agttype);
@@ -22,6 +23,120 @@ static int  run_periodic_cmd(agentlessd_entries *entry, int test_it);
 
 /* Global variables */
 agentlessd_config lessdc;
+
+static pthread_mutex_t lessd_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t lessd_cond = PTHREAD_COND_INITIALIZER;
+
+typedef struct _lessd_job {
+    agentlessd_entries *entry;
+    int server_idx;
+    struct _lessd_job *next;
+} lessd_job_t;
+
+static lessd_job_t *lessd_job_head = NULL;
+static lessd_job_t *lessd_job_tail = NULL;
+
+typedef struct _lessd_diff_lock {
+    char *host;
+    char *script;
+    pthread_mutex_t mutex;
+    struct _lessd_diff_lock *next;
+} lessd_diff_lock_t;
+
+static lessd_diff_lock_t *lessd_diff_locks = NULL;
+
+static void lessd_lock(void)
+{
+    if (pthread_mutex_lock(&lessd_mutex) != 0) {
+        ErrorExit("%s: ERROR: mutex lock failed.", ARGV0);
+    }
+}
+
+static void lessd_unlock(void)
+{
+    if (pthread_mutex_unlock(&lessd_mutex) != 0) {
+        ErrorExit("%s: ERROR: mutex unlock failed.", ARGV0);
+    }
+}
+
+static lessd_diff_lock_t *lessd_get_diff_lock(const char *host, const char *script)
+{
+    lessd_diff_lock_t *it;
+
+    lessd_lock();
+    for (it = lessd_diff_locks; it; it = it->next) {
+        if (strcmp(it->host, host) == 0 && strcmp(it->script, script) == 0) {
+            lessd_unlock();
+            return it;
+        }
+    }
+
+    os_calloc(1, sizeof(lessd_diff_lock_t), it);
+    os_strdup(host, it->host);
+    os_strdup(script, it->script);
+    if (pthread_mutex_init(&it->mutex, NULL) != 0) {
+        lessd_unlock();
+        ErrorExit("%s: ERROR: diff mutex init failed.", ARGV0);
+    }
+    it->next = lessd_diff_locks;
+    lessd_diff_locks = it;
+    lessd_unlock();
+
+    return it;
+}
+
+static void lessd_diff_lock(const char *host, const char *script)
+{
+    lessd_diff_lock_t *lock = lessd_get_diff_lock(host, script);
+
+    if (pthread_mutex_lock(&lock->mutex) != 0) {
+        ErrorExit("%s: ERROR: diff mutex lock failed.", ARGV0);
+    }
+}
+
+static void lessd_diff_unlock(const char *host, const char *script)
+{
+    lessd_diff_lock_t *lock = lessd_get_diff_lock(host, script);
+
+    if (pthread_mutex_unlock(&lock->mutex) != 0) {
+        ErrorExit("%s: ERROR: diff mutex unlock failed.", ARGV0);
+    }
+}
+
+static void lessd_enqueue_job_locked(agentlessd_entries *entry, int server_idx)
+{
+    lessd_job_t *job;
+
+    os_calloc(1, sizeof(lessd_job_t), job);
+    job->entry = entry;
+    job->server_idx = server_idx;
+    job->next = NULL;
+
+    if (lessd_job_tail) {
+        lessd_job_tail->next = job;
+        lessd_job_tail = job;
+    } else {
+        lessd_job_head = lessd_job_tail = job;
+    }
+}
+
+static lessd_job_t *lessd_dequeue_job(void)
+{
+    lessd_job_t *job = NULL;
+
+    lessd_lock();
+    while (lessd_job_head == NULL) {
+        pthread_cond_wait(&lessd_cond, &lessd_mutex);
+    }
+    job = lessd_job_head;
+    lessd_job_head = job->next;
+    if (!lessd_job_head) {
+        lessd_job_tail = NULL;
+    }
+    lessd_unlock();
+
+    return job;
+}
 
 
 /* Save agentless entry for the control tools to gather */
@@ -53,16 +168,19 @@ static int send_intcheck_msg(const char *script, const char *host, const char *m
     sys_location[1024] = '\0';
     snprintf(sys_location, 1024, "(%s) %s->%s", script, host, SYSCHECK);
 
+    lessd_lock();
     if (SendMSG(lessdc.queue, msg, sys_location, SYSCHECK_MQ) < 0) {
         merror(QUEUE_SEND, ARGV0);
 
         if ((lessdc.queue = StartMQ(DEFAULTQPATH, WRITE)) < 0) {
+            lessd_unlock();
             ErrorExit(QUEUE_FATAL, ARGV0, DEFAULTQPATH);
         }
 
         /* If we reach here, we can try to send it again */
         SendMSG(lessdc.queue, msg, sys_location, SYSCHECK_MQ);
     }
+    lessd_unlock();
 
     return (0);
 }
@@ -75,15 +193,18 @@ static int send_log_msg(const char *script, const char *host, const char *msg)
     sys_location[1024] = '\0';
     snprintf(sys_location, 1024, "(%s) %s->%s", script, host, SYSCHECK);
 
+    lessd_lock();
     if (SendMSG(lessdc.queue, msg, sys_location, LOCALFILE_MQ) < 0) {
         merror(QUEUE_SEND, ARGV0);
         if ((lessdc.queue = StartMQ(DEFAULTQPATH, WRITE)) < 0) {
+            lessd_unlock();
             ErrorExit(QUEUE_FATAL, ARGV0, DEFAULTQPATH);
         }
 
         /* If we reach here, we can try to send it again */
         SendMSG(lessdc.queue, msg, sys_location, LOCALFILE_MQ);
     }
+    lessd_unlock();
     return (0);
 }
 
@@ -159,16 +280,19 @@ static int gen_diff_alert(const char *host, const char *script, time_t alert_dif
 
     snprintf(buf, 1024, "(%s) %s->agentless", script, host);
 
+    lessd_lock();
     if (SendMSG(lessdc.queue, diff_alert, buf, LOCALFILE_MQ) < 0) {
         merror(QUEUE_SEND, ARGV0);
 
         if ((lessdc.queue = StartMQ(DEFAULTQPATH, WRITE)) < 0) {
+            lessd_unlock();
             ErrorExit(QUEUE_FATAL, ARGV0, DEFAULTQPATH);
         }
 
         /* If we reach here, we can try to send it again */
         SendMSG(lessdc.queue, diff_alert, buf, LOCALFILE_MQ);
     }
+    lessd_unlock();
 
     save_agentless_entry(host, script, "diff");
 
@@ -287,17 +411,116 @@ static FILE *open_diff_file(const char *host, const char *script)
     return (fp);
 }
 
-/* Run periodic commands */
-static int run_periodic_cmd(agentlessd_entries *entry, int test_it)
+static int run_periodic_server(agentlessd_entries *entry, int i)
 {
-    int i = 0;
     char *tmp_str;
     char buf[OS_SIZE_2048 + 1];
     char command[OS_SIZE_1024 + 1];
     FILE *fp;
     FILE *fp_store = NULL;
+    const char *host;
+    int diff_locked = 0;
 
     buf[0] = '\0';
+    command[0] = '\0';
+    command[OS_SIZE_1024] = '\0';
+
+    if (!entry->server[i] || entry->server[i][0] == '\0') {
+        return (0);
+    }
+
+    host = entry->server[i] + 1;
+
+    if (entry->server[i][0] == 's') {
+        snprintf(command, OS_SIZE_1024, "%s/%s \"use_su\" \"%s\" %s 2>&1",
+                 AGENTLESSDIRPATH, entry->type, host,
+                 entry->options);
+    } else if (entry->server[i][0] == 'o') {
+        snprintf(command, OS_SIZE_1024, "%s/%s \"use_sudo\" \"%s\" %s 2>&1",
+                 AGENTLESSDIRPATH, entry->type, host,
+                 entry->options);
+    } else {
+        snprintf(command, OS_SIZE_1024, "%s/%s \"%s\" %s 2>&1",
+                 AGENTLESSDIRPATH, entry->type, host,
+                 entry->options);
+    }
+
+    /* Serialize diff/state operations for the same host+script. */
+    lessd_diff_lock(host, entry->type);
+    diff_locked = 1;
+
+    fp = popen(command, "r");
+    if (fp) {
+        while (fgets(buf, OS_SIZE_2048, fp) != NULL) {
+            /* Remove newlines and carriage returns */
+            tmp_str = strchr(buf, '\r');
+            if (tmp_str) {
+                *tmp_str = '\0';
+            }
+            tmp_str = strchr(buf, '\n');
+            if (tmp_str) {
+                *tmp_str = '\0';
+            }
+
+            if (strncmp(buf, "ERROR: ", 7) == 0) {
+                merror("%s: ERROR: %s: %s: %s", ARGV0,
+                       entry->type, host, buf + 7);
+                lessd_lock();
+                entry->error_flag++;
+                lessd_unlock();
+                break;
+            } else if (strncmp(buf, "INFO: ", 6) == 0) {
+                verbose("%s: INFO: %s: %s: %s", ARGV0,
+                        entry->type, host, buf + 6);
+            } else if (strncmp(buf, "FWD: ", 4) == 0) {
+                tmp_str = buf + 5;
+                send_intcheck_msg(entry->type, host, tmp_str);
+            } else if (strncmp(buf, "LOG: ", 4) == 0) {
+                tmp_str = buf + 5;
+                send_log_msg(entry->type, host, tmp_str);
+            } else if ((entry->state & LESSD_STATE_DIFF) &&
+                       (strncmp(buf, "STORE: ", 7) == 0)) {
+                if (fp_store) {
+                    fclose(fp_store);
+                }
+                fp_store = open_diff_file(host, entry->type);
+            } else if (fp_store) {
+                fprintf(fp_store, "%s\n", buf);
+            } else {
+                debug1("%s: DEBUG: buffer: %s", ARGV0, buf);
+            }
+        }
+
+        if (fp_store) {
+            fclose(fp_store);
+            fp_store = NULL;
+
+            check_diff_file(host, entry->type);
+        } else {
+            save_agentless_entry(host, entry->type, "syscheck");
+        }
+        pclose(fp);
+    } else {
+        merror("%s: ERROR: popen failed on '%s' for '%s'.", ARGV0,
+               entry->type, host);
+        lessd_lock();
+        entry->error_flag++;
+        lessd_unlock();
+    }
+
+    if (diff_locked) {
+        lessd_diff_unlock(host, entry->type);
+    }
+
+    return (0);
+}
+
+/* Run periodic commands */
+static int run_periodic_cmd(agentlessd_entries *entry, int test_it)
+{
+    int i = 0;
+    char command[OS_SIZE_1024 + 1];
+
     command[0] = '\0';
     command[OS_SIZE_1024] = '\0';
 
@@ -325,7 +548,9 @@ static int run_periodic_cmd(agentlessd_entries *entry, int test_it)
                 }
                 merror("%s: ERROR: Test failed for '%s' (%d). Ignoring.",
                        ARGV0, entry->type, ret_code / 256);
+                lessd_lock();
                 entry->error_flag = 99;
+                lessd_unlock();
                 return (-1);
             }
 
@@ -333,87 +558,31 @@ static int run_periodic_cmd(agentlessd_entries *entry, int test_it)
             return (0);
         }
 
-        if (entry->server[i][0] == 's') {
-            snprintf(command, OS_SIZE_1024, "%s/%s \"use_su\" \"%s\" %s 2>&1",
-                     AGENTLESSDIRPATH, entry->type, entry->server[i] + 1,
-                     entry->options);
-        } else if (entry->server[i][0] == 'o') {
-            snprintf(command, OS_SIZE_1024, "%s/%s \"use_sudo\" \"%s\" %s 2>&1",
-                     AGENTLESSDIRPATH, entry->type, entry->server[i] + 1,
-                     entry->options);
-        } else {
-            snprintf(command, OS_SIZE_1024, "%s/%s \"%s\" %s 2>&1",
-                     AGENTLESSDIRPATH, entry->type, entry->server[i] + 1,
-                     entry->options);
-        }
-
-        fp = popen(command, "r");
-        if (fp) {
-            while (fgets(buf, OS_SIZE_2048, fp) != NULL) {
-                /* Remove newlines and carriage returns */
-                tmp_str = strchr(buf, '\r');
-                if (tmp_str) {
-                    *tmp_str = '\0';
-                }
-                tmp_str = strchr(buf, '\n');
-                if (tmp_str) {
-                    *tmp_str = '\0';
-                }
-
-                if (strncmp(buf, "ERROR: ", 7) == 0) {
-                    merror("%s: ERROR: %s: %s: %s", ARGV0,
-                           entry->type, entry->server[i] + 1, buf + 7);
-                    entry->error_flag++;
-                    break;
-                } else if (strncmp(buf, "INFO: ", 6) == 0) {
-                    verbose("%s: INFO: %s: %s: %s", ARGV0,
-                            entry->type, entry->server[i] + 1, buf + 6);
-                } else if (strncmp(buf, "FWD: ", 4) == 0) {
-                    tmp_str = buf + 5;
-                    send_intcheck_msg(entry->type, entry->server[i] + 1,
-                                      tmp_str);
-                } else if (strncmp(buf, "LOG: ", 4) == 0) {
-                    tmp_str = buf + 5;
-                    send_log_msg(entry->type, entry->server[i] + 1,
-                                 tmp_str);
-                } else if ((entry->state & LESSD_STATE_DIFF) &&
-                           (strncmp(buf, "STORE: ", 7) == 0)) {
-                    if (fp_store) {
-                        fclose(fp_store);
-                    }
-                    fp_store = open_diff_file(entry->server[i] + 1,
-                                              entry->type);
-                } else if (fp_store) {
-                    fprintf(fp_store, "%s\n", buf);
-                } else {
-                    debug1("%s: DEBUG: buffer: %s", ARGV0, buf);
-                }
-            }
-
-            if (fp_store) {
-                fclose(fp_store);
-                fp_store = NULL;
-
-                check_diff_file(entry->server[i] + 1, entry->type);
-            } else {
-                save_agentless_entry(entry->server[i] + 1,
-                                     entry->type, "syscheck");
-            }
-            pclose(fp);
-        } else {
-            merror("%s: ERROR: popen failed on '%s' for '%s'.", ARGV0,
-                   entry->type, entry->server[i] + 1);
-            entry->error_flag++;
-        }
-
+        run_periodic_server(entry, i);
         i++;
     }
 
-    if (fp_store) {
-        fclose(fp_store);
+    return (0);
+}
+
+static void *lessd_worker(void *arg)
+{
+    (void)arg;
+
+    while (1) {
+        lessd_job_t *job = lessd_dequeue_job();
+        if (job) {
+            run_periodic_server(job->entry, job->server_idx);
+            lessd_lock();
+            if (job->entry->inflight > 0) {
+                job->entry->inflight--;
+            }
+            lessd_unlock();
+            free(job);
+        }
     }
 
-    return (0);
+    return (NULL);
 }
 
 /* Main agentlessd */
@@ -424,6 +593,7 @@ void Agentlessd()
 
     int today = 0;
     int test_it = 1;
+    int use_threads;
 
     char str[OS_SIZE_1024 + 1];
 
@@ -442,6 +612,19 @@ void Agentlessd()
         ErrorExit(QUEUE_FATAL, ARGV0, DEFAULTQUEUE);
     }
 
+    use_threads = (lessdc.threads > 1);
+    if (use_threads) {
+        int t;
+        for (t = 0; t < lessdc.threads; t++) {
+            pthread_t tid;
+            if (pthread_create(&tid, NULL, lessd_worker, NULL) != 0) {
+                ErrorExit("%s: ERROR: Could not create agentless worker thread.", ARGV0);
+            }
+            pthread_detach(tid);
+        }
+        verbose("%s: INFO: Agentless worker threads: %d", ARGV0, lessdc.threads);
+    }
+
     /* Main monitor loop */
     while (1) {
         unsigned int i = 0;
@@ -454,11 +637,19 @@ void Agentlessd()
         }
 
         while (lessdc.entries[i]) {
-            if (lessdc.entries[i]->error_flag >= 10) {
-                if (lessdc.entries[i]->error_flag != 99) {
+            int error_flag;
+            int do_run = 0;
+
+            lessd_lock();
+            error_flag = lessdc.entries[i]->error_flag;
+            if (error_flag >= 10) {
+                if (error_flag != 99) {
+                    lessdc.entries[i]->error_flag = 99;
+                    lessd_unlock();
                     merror("%s: ERROR: Too many failures for '%s'. Ignoring it.",
                            ARGV0, lessdc.entries[i]->type);
-                    lessdc.entries[i]->error_flag = 99;
+                } else {
+                    lessd_unlock();
                 }
 
                 i++;
@@ -470,15 +661,57 @@ void Agentlessd()
             if ((lessdc.entries[i]->state & LESSD_STATE_PERIODIC) &&
                     ((lessdc.entries[i]->current_state +
                       lessdc.entries[i]->frequency) < tm)) {
-                run_periodic_cmd(lessdc.entries[i], test_it);
-                if (!test_it) {
-                    lessdc.entries[i]->current_state = tm;
+                do_run = 1;
+            }
+            lessd_unlock();
+
+            if (do_run) {
+                if (use_threads && !test_it) {
+                    lessd_lock();
+                    if (lessdc.entries[i]->inflight == 0) {
+                        int j = 0;
+                        lessdc.entries[i]->inflight = 0;
+                        while (lessdc.entries[i]->server[j]) {
+                            if (lessdc.entries[i]->server[j][0] != '\0') {
+                                lessdc.entries[i]->inflight++;
+                            }
+                            j++;
+                        }
+
+                        if (lessdc.entries[i]->inflight > 0) {
+                            lessdc.entries[i]->current_state = tm;
+                            j = 0;
+                            while (lessdc.entries[i]->server[j]) {
+                                if (lessdc.entries[i]->server[j][0] != '\0') {
+                                    lessd_enqueue_job_locked(lessdc.entries[i], j);
+                                }
+                                j++;
+                            }
+                            pthread_cond_broadcast(&lessd_cond);
+                            lessd_unlock();
+                        } else {
+                            lessdc.entries[i]->current_state = tm;
+                            lessd_unlock();
+                        }
+                    } else {
+                        /* previous pass still running: do not enqueue duplicates */
+                        lessd_unlock();
+                    }
+                } else {
+                    run_periodic_cmd(lessdc.entries[i], test_it);
+                    if (!test_it) {
+                        lessd_lock();
+                        lessdc.entries[i]->current_state = tm;
+                        lessd_unlock();
+                    }
                 }
             }
 
             i++;
 
-            sleep(i);
+            if (!use_threads) {
+                sleep(i);
+            }
         }
 
         /* We only check every minute */

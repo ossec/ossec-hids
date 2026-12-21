@@ -110,6 +110,7 @@ int main(int argc, char **argv)
     c |= CAGENTLESS;
     lessdc.entries = NULL;
     lessdc.queue = 0;
+    lessdc.threads = 1;
 
     if (ReadConfig(c, cfg, &lessdc, NULL) < 0) {
         ErrorExit(XML_INV_AGENTLESS, ARGV0);

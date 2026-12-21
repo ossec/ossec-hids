@@ -25,6 +25,7 @@ typedef struct _agentlessd_entries {
     time_t current_state;
     int port;
     int error_flag;
+    int inflight; /* queued/running server jobs for current pass */
 
     char *type;
     char **server;
@@ -36,6 +37,7 @@ typedef struct _agentlessd_entries {
 /* Configuration structure */
 typedef struct _agentlessd_config {
     int queue;
+    int threads;
     agentlessd_entries **entries;
 
 } agentlessd_config;
