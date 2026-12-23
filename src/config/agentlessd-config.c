@@ -24,6 +24,8 @@ int Read_CAgentless(XML_NODE node, void *config, __attribute__((unused)) void *c
     const char *xml_lessd_state = "state";
     const char *xml_lessd_command = "run_command";
     const char *xml_lessd_options = "arguments";
+    const char *xml_lessd_threads = "threads";
+    const char *xml_lessd_threads2 = "max_threads";
 
     agentlessd_config *lessd_config = (agentlessd_config *)config;
 
@@ -52,6 +54,10 @@ int Read_CAgentless(XML_NODE node, void *config, __attribute__((unused)) void *c
     lessd_config->entries[s]->error_flag = 0;
 
     /* Read the XML */
+    {
+        int has_global = 0;
+        int has_task = 0;
+
     while (node[i]) {
         if (!node[i]->element) {
             merror(XML_ELEMNULL, __local_name);
@@ -59,6 +65,19 @@ int Read_CAgentless(XML_NODE node, void *config, __attribute__((unused)) void *c
         } else if (!node[i]->content) {
             merror(XML_VALUENULL, __local_name, node[i]->element);
             return (OS_INVALID);
+        } else if (strcmp(node[i]->element, xml_lessd_threads) == 0 ||
+                   strcmp(node[i]->element, xml_lessd_threads2) == 0) {
+            if (!OS_StrIsNum(node[i]->content)) {
+                merror(XML_VALUEERR, __local_name, node[i]->element, node[i]->content);
+                return (OS_INVALID);
+            }
+
+            lessd_config->threads = atoi(node[i]->content);
+            if (lessd_config->threads < 1) {
+                merror(XML_VALUEERR, __local_name, node[i]->element, node[i]->content);
+                return (OS_INVALID);
+            }
+            has_global = 1;
         } else if (strcmp(node[i]->element, xml_lessd_frequency) == 0) {
             if (!OS_StrIsNum(node[i]->content)) {
                 merror(XML_VALUEERR, __local_name, node[i]->element, node[i]->content);
@@ -66,6 +85,7 @@ int Read_CAgentless(XML_NODE node, void *config, __attribute__((unused)) void *c
             }
 
             lessd_config->entries[s]->frequency = atoi(node[i]->content);
+            has_task = 1;
         } else if (strcmp(node[i]->element, xml_lessd_port) == 0) {
             if (!OS_StrIsNum(node[i]->content)) {
                 merror(XML_VALUEERR, __local_name, node[i]->element, node[i]->content);
@@ -73,6 +93,7 @@ int Read_CAgentless(XML_NODE node, void *config, __attribute__((unused)) void *c
             }
 
             lessd_config->entries[s]->port = atoi(node[i]->content);
+            has_task = 1;
         } else if (strcmp(node[i]->element, xml_lessd_server) == 0) {
             char s_content[1024 + 1];
             s_content[1024] = '\0';
@@ -99,6 +120,7 @@ int Read_CAgentless(XML_NODE node, void *config, __attribute__((unused)) void *c
             os_strdup(s_content,
                       lessd_config->entries[s]->server[j]);
             lessd_config->entries[s]->server[j + 1] = NULL;
+            has_task = 1;
         } else if (strcmp(node[i]->element, xml_lessd_type) == 0) {
             char script_path[1024 + 1];
 
@@ -113,10 +135,13 @@ int Read_CAgentless(XML_NODE node, void *config, __attribute__((unused)) void *c
                 return (OS_INVALID);
             }
             os_strdup(node[i]->content, lessd_config->entries[s]->type);
+            has_task = 1;
         } else if (strcmp(node[i]->element, xml_lessd_command) == 0) {
             os_strdup(node[i]->content, lessd_config->entries[s]->command);
+            has_task = 1;
         } else if (strcmp(node[i]->element, xml_lessd_options) == 0) {
             os_strdup(node[i]->content, lessd_config->entries[s]->options);
+            has_task = 1;
         } else if (strcmp(node[i]->element, xml_lessd_state) == 0) {
             if (strcmp(node[i]->content, "periodic") == 0) {
                 lessd_config->entries[s]->state |= LESSD_STATE_PERIODIC;
@@ -129,6 +154,7 @@ int Read_CAgentless(XML_NODE node, void *config, __attribute__((unused)) void *c
                 merror(XML_VALUEERR, __local_name, node[i]->element, node[i]->content);
                 return (OS_INVALID);
             }
+            has_task = 1;
         } else {
             merror(XML_INVELEM, __local_name, node[i]->element);
             return (OS_INVALID);
@@ -140,9 +166,25 @@ int Read_CAgentless(XML_NODE node, void *config, __attribute__((unused)) void *c
     if (!lessd_config->entries[s]->server ||
             !lessd_config->entries[s]->state ||
             !lessd_config->entries[s]->type) {
+        /* Allow a config-only block (e.g. only <threads>/<max_threads>) */
+        if (has_global && !has_task &&
+                !lessd_config->entries[s]->server &&
+                !lessd_config->entries[s]->state &&
+                !lessd_config->entries[s]->type &&
+                !lessd_config->entries[s]->command) {
+            free(lessd_config->entries[s]);
+            lessd_config->entries[s] = NULL;
+            if (s == 0) {
+                free(lessd_config->entries);
+                lessd_config->entries = NULL;
+            }
+            return (0);
+        }
         merror(XML_INV_MISSOPTS, __local_name);
         return (OS_INVALID);
     }
+
+    lessd_config->entries[s]->inflight = 0;
 
     if ((lessd_config->entries[s]->state == LESSD_STATE_PERIODIC) &&
             !lessd_config->entries[s]->frequency) {
@@ -151,5 +193,6 @@ int Read_CAgentless(XML_NODE node, void *config, __attribute__((unused)) void *c
     }
 
     return (0);
+    }
 }
 
