@@ -91,6 +91,7 @@ REGRESSION_BINS = \
 	issue_empty_ciphertext \
 	issue_bf_partial_block \
 	issue_aes_stale_cleartext \
+	issue_readsecmsg_short_frame \
 	issue_agent_recv_counter_store \
 	issue_remoted_nofile_agents \
 	issue_keys_same_second \
@@ -1536,6 +1537,34 @@ issue_aes_stale_cleartext: \
 		os_crypto/shared/msgs-aesstale.o \
 		-lpthread
 
+# ReadSecMSG must reject compressed (< 53) and old-format (< 49) short frames
+# before advancing past the NUL terminator into residual buffer bytes.
+issue_readsecmsg_short_frame: \
+		tests/regressions/issue_readsecmsg_short_frame.c \
+		os_crypto/shared/msgs.c \
+		os_crypto/blowfish/bf_op.c \
+		os_crypto/blowfish/bf_enc.c \
+		os_crypto/blowfish/bf_skey.c \
+		os_crypto/md5/md5.c \
+		os_crypto/md5/md5_op.c \
+		os_zlib/os_zlib.c
+	$(CC) $(CFLAGS) -c os_crypto/shared/msgs.c -o os_crypto/shared/msgs-shortframe.o
+	$(CC) $(CFLAGS) -Wno-implicit-fallthrough -I./os_crypto/blowfish -c os_crypto/blowfish/bf_op.c -o os_crypto/blowfish/bf_op-shortframe.o
+	$(CC) $(CFLAGS) -Wno-implicit-fallthrough -I./os_crypto/blowfish -c os_crypto/blowfish/bf_enc.c -o os_crypto/blowfish/bf_enc-shortframe.o
+	$(CC) $(CFLAGS) -Wno-implicit-fallthrough -I./os_crypto/blowfish -c os_crypto/blowfish/bf_skey.c -o os_crypto/blowfish/bf_skey-shortframe.o
+	$(CC) $(CFLAGS) -I./os_crypto/md5 -c os_crypto/md5/md5.c -o os_crypto/md5/md5-shortframe.o
+	$(CC) $(CFLAGS) -I./os_crypto/md5 -c os_crypto/md5/md5_op.c -o os_crypto/md5/md5_op-shortframe.o
+	$(CC) $(CFLAGS) -I./os_zlib -c os_zlib/os_zlib.c -o os_zlib/os_zlib-shortframe.o
+	$(CC) $(CFLAGS) -o $@ tests/regressions/issue_readsecmsg_short_frame.c \
+		os_crypto/shared/msgs-shortframe.o \
+		os_crypto/blowfish/bf_op-shortframe.o \
+		os_crypto/blowfish/bf_enc-shortframe.o \
+		os_crypto/blowfish/bf_skey-shortframe.o \
+		os_crypto/md5/md5-shortframe.o \
+		os_crypto/md5/md5_op-shortframe.o \
+		os_zlib/os_zlib-shortframe.o \
+		-lz -lpthread
+
 # An agent stores every receive counter it accepts: it has no shutdown store.
 # The test includes msgs.c as the agent builds it and stubs BF/AES/zlib.
 issue_agent_recv_counter_store: \
@@ -2179,6 +2208,13 @@ clean:
 		os_crypto/md5/md5-bfpart.o \
 		os_crypto/md5/md5_op-bfpart.o \
 		os_crypto/shared/msgs-aesstale.o \
+		os_crypto/shared/msgs-shortframe.o \
+		os_crypto/blowfish/bf_op-shortframe.o \
+		os_crypto/blowfish/bf_enc-shortframe.o \
+		os_crypto/blowfish/bf_skey-shortframe.o \
+		os_crypto/md5/md5-shortframe.o \
+		os_crypto/md5/md5_op-shortframe.o \
+		os_zlib/os_zlib-shortframe.o \
 		os_crypto/shared/keys-kss.o \
 		analysisd/decoders/plugins/ossecalert_decoder-ht.o \
 		analysisd/dodiff-ht.o \
