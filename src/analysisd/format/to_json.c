@@ -304,10 +304,11 @@ char *Eventinfo_to_jsonstr(const Eventinfo *lf)
     if(lf->decoder_info){
         cJSON *decoder;
         // Dynamic fields
-        if (lf->decoder_info->fields) {
+        if (lf->fields && (lf->field_names || lf->decoder_info->fields)) {
             for (i = 0; i < Config.decoder_order_size; i++) {
-                if (lf->decoder_info->fields[i] && lf->fields[i]) {
-                    cJSON_AddStringToObject(root, lf->decoder_info->fields[i], lf->fields[i]);
+                const char *fname = Eventinfo_FieldName(lf, i);
+                if (fname && lf->fields[i]) {
+                    cJSON_AddStringToObject(root, fname, lf->fields[i]);
                 }
             }
         }
@@ -470,10 +471,11 @@ char *Archiveinfo_to_jsonstr(const Eventinfo *lf)
     if(lf->decoder_info){
         cJSON *decoder;
         // Dynamic fields
-        if (lf->decoder_info->fields) {
+        if (lf->fields && (lf->field_names || lf->decoder_info->fields)) {
             for (i = 0; i < Config.decoder_order_size; i++) {
-                if (lf->decoder_info->fields[i] && lf->fields[i]) {
-                    cJSON_AddStringToObject(root, lf->decoder_info->fields[i], lf->fields[i]);
+                const char *fname = Eventinfo_FieldName(lf, i);
+                if (fname && lf->fields[i]) {
+                    cJSON_AddStringToObject(root, fname, lf->fields[i]);
                 }
             }
         }

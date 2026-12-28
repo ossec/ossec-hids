@@ -56,6 +56,9 @@ typedef struct _Eventinfo {
     char *data;
     char *systemname;
     char **fields;
+    /* Optional per-event dynamic field names (used by JSON_Decoder so match
+     * threads never mutate shared OSDecoderInfo->fields). */
+    char **field_names;
 
 
 
@@ -180,6 +183,22 @@ extern int alert_only;
 #define FTS_DONE        010000
 
 /** Functions for events **/
+
+/* Return the name of dynamic field slot i (per-event name first, then
+ * static decoder <order> name). */
+static inline const char *Eventinfo_FieldName(const Eventinfo *lf, int i)
+{
+    if (!lf || i < 0) {
+        return NULL;
+    }
+    if (lf->field_names && lf->field_names[i]) {
+        return lf->field_names[i];
+    }
+    if (lf->decoder_info && lf->decoder_info->fields) {
+        return lf->decoder_info->fields[i];
+    }
+    return NULL;
+}
 
 /* Search for matches in the last events */
 Eventinfo *Search_LastEvents(Eventinfo *lf, RuleInfo *currently_rule);

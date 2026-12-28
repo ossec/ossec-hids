@@ -695,6 +695,14 @@ Eventinfo *analysisd_copy_event_for_log(const Eventinfo *lf)
             os_strdup(lf->fields[i], cpy->fields[i]);
         }
     }
+    if (lf->field_names) {
+        os_calloc(Config.decoder_order_size, sizeof(char *), cpy->field_names);
+        for (i = 0; i < Config.decoder_order_size; i++) {
+            if (lf->field_names[i]) {
+                os_strdup(lf->field_names[i], cpy->field_names[i]);
+            }
+        }
+    }
 
     if (lf->comment) {
         os_strdup(lf->comment, cpy->comment);
