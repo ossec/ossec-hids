@@ -60,6 +60,7 @@ static int _do_print_attrs_syscheck(const char *prev_attrs, const char *attrs, _
     const char *p_size, *size;
     char *p_perm, *p_uid, *p_gid, *p_md5, *p_sha1;
     char *perm, *uid, *gid, *md5, *sha1;
+    char *sha1_end = NULL, *p_sha1_end = NULL;
     char perm_str[36];
 
 
@@ -109,6 +110,20 @@ static int _do_print_attrs_syscheck(const char *prev_attrs, const char *attrs, _
             cJSON_AddStringToObject(json_output, "event", "added");
         else
             printf("File added to the database. ");
+    }
+
+    /* The sum continues past sha1 (sha256, Windows attrs/ACL, extended
+     * mtime/inode/uname/gname). Cut sha1 at its own field so those do not
+     * show up, or compare, as a sha1 change. Restored below. */
+    sha1_end = strchr(sha1, ':');
+    if (sha1_end) {
+        *sha1_end = '\0';
+    }
+    if (p_sha1 != sha1) {
+        p_sha1_end = strchr(p_sha1, ':');
+        if (p_sha1_end) {
+            *p_sha1_end = '\0';
+        }
     }
 
     if (!json_output) {
@@ -163,6 +178,12 @@ static int _do_print_attrs_syscheck(const char *prev_attrs, const char *attrs, _
     }
 
     /* Fix entries */
+    if (sha1_end) {
+        *sha1_end = ':';
+    }
+    if (p_sha1_end) {
+        *p_sha1_end = ':';
+    }
     perm[-1] = ':';
     uid[-1] = ':';
     gid[-1] = ':';

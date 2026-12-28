@@ -199,7 +199,8 @@ REGRESSION_BINS = \
 	issue_win_rootcheck_bugs \
 	issue_remaining_ordinary_bugs \
 	issue_win_file_diff \
-	issue_460_qa_fixes
+	issue_460_qa_fixes \
+	issue_fim_rich_json
 
 .PHONY: all check clean
 
@@ -2183,6 +2184,16 @@ issue_460_qa_fixes: tests/regressions/issue_460_qa_fixes.c \
 		shared/read-agents-460qa.o \
 		-Wl,--start-group config.a shared.a os_regex.a os_xml.a os_net.a os_crypto.a os_zlib.a libcJSON.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto -lz
+
+issue_fim_rich_json: tests/regressions/issue_fim_rich_json.c \
+		analysisd/format/to_json.o analysisd/format/json_extended.o \
+		$(EVENTINFO_OBJS) config.a shared.a libcJSON.a
+	$(CC) $(CFLAGS) -I./external/cJSON -o $@ \
+		tests/regressions/issue_fim_rich_json.c \
+		analysisd/format/to_json.o analysisd/format/json_extended.o \
+		$(EVENTINFO_OBJS) \
+		-Wl,--start-group config.a shared.a os_regex.a os_xml.a os_net.a os_crypto.a libcJSON.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
 clean:
 	rm -f $(REGRESSION_BINS) config-pund.a \

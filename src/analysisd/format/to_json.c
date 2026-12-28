@@ -265,17 +265,56 @@ char *Eventinfo_to_jsonstr(const Eventinfo *lf)
         } else if (!lf->sha256_before && lf->sha256_after) {
             cJSON_AddStringToObject(file_diff, "sha256_after", lf->sha256_after);
         }
+        if (lf->size_before && lf->size_after && strcmp(lf->size_before, lf->size_after) != 0) {
+            cJSON_AddStringToObject(file_diff, "size_before", lf->size_before);
+            cJSON_AddStringToObject(file_diff, "size_after", lf->size_after);
+        } else if (!lf->size_before && lf->size_after) {
+            cJSON_AddStringToObject(file_diff, "size_after", lf->size_after);
+        }
         if(lf->owner_before && lf->owner_after && strcmp(lf->owner_before, lf->owner_after) != 0) {
             cJSON_AddStringToObject(file_diff, "owner_before", lf->owner_before);
+            cJSON_AddStringToObject(file_diff, "owner_after", lf->owner_after);
+        } else if (!lf->owner_before && lf->owner_after) {
             cJSON_AddStringToObject(file_diff, "owner_after", lf->owner_after);
         }
         if(lf->gowner_before && lf->gowner_after && strcmp(lf->gowner_before, lf->gowner_after) != 0) {
             cJSON_AddStringToObject(file_diff, "gowner_before", lf->gowner_before);
             cJSON_AddStringToObject(file_diff, "gowner_after", lf->gowner_after);
+        } else if (!lf->gowner_before && lf->gowner_after) {
+            cJSON_AddStringToObject(file_diff, "gowner_after", lf->gowner_after);
+        }
+        if (lf->uname_before && lf->uname_after && strcmp(lf->uname_before, lf->uname_after) != 0) {
+            cJSON_AddStringToObject(file_diff, "uname_before", lf->uname_before);
+            cJSON_AddStringToObject(file_diff, "uname_after", lf->uname_after);
+        } else if (!lf->uname_before && lf->uname_after) {
+            cJSON_AddStringToObject(file_diff, "uname_after", lf->uname_after);
+        }
+        if (lf->gname_before && lf->gname_after && strcmp(lf->gname_before, lf->gname_after) != 0) {
+            cJSON_AddStringToObject(file_diff, "gname_before", lf->gname_before);
+            cJSON_AddStringToObject(file_diff, "gname_after", lf->gname_after);
+        } else if (!lf->gname_before && lf->gname_after) {
+            cJSON_AddStringToObject(file_diff, "gname_after", lf->gname_after);
         }
         if(lf->perm_before && lf->perm_after && (lf->perm_before != lf->perm_after)) {
             cJSON_AddNumberToObject(file_diff, "perm_before", lf->perm_before);
             cJSON_AddNumberToObject(file_diff, "perm_after", lf->perm_after);
+        } else if (!lf->perm_before && lf->perm_after) {
+            cJSON_AddNumberToObject(file_diff, "perm_after", lf->perm_after);
+        }
+        if (lf->mtime_before && lf->mtime_after && strcmp(lf->mtime_before, lf->mtime_after) != 0) {
+            cJSON_AddStringToObject(file_diff, "mtime_before", lf->mtime_before);
+            cJSON_AddStringToObject(file_diff, "mtime_after", lf->mtime_after);
+        } else if (!lf->mtime_before && lf->mtime_after) {
+            cJSON_AddStringToObject(file_diff, "mtime_after", lf->mtime_after);
+        }
+        if (lf->inode_before && lf->inode_after && strcmp(lf->inode_before, lf->inode_after) != 0) {
+            cJSON_AddStringToObject(file_diff, "inode_before", lf->inode_before);
+            cJSON_AddStringToObject(file_diff, "inode_after", lf->inode_after);
+        } else if (!lf->inode_before && lf->inode_after) {
+            cJSON_AddStringToObject(file_diff, "inode_after", lf->inode_after);
+        }
+        if (lf->changed_content && lf->changed_content[0] != '\0') {
+            cJSON_AddStringToObject(file_diff, "diff", lf->changed_content);
         }
     }
     if ( lf->hostname ) {
@@ -402,7 +441,7 @@ char *Archiveinfo_to_jsonstr(const Eventinfo *lf)
            cJSON_AddStringToObject(root, "md5_before", lf->md5_before);
            cJSON_AddStringToObject(root, "md5_after", lf->md5_after);
        }
-       if (lf->sha1_before && lf->sha1_after && !(strcmp(lf->sha1_before, lf->sha1_after) != 0)) {
+       if (lf->sha1_before && lf->sha1_after && (strcmp(lf->sha1_before, lf->sha1_after) != 0)) {
            cJSON_AddStringToObject(root, "sha1_before", lf->sha1_before);
            cJSON_AddStringToObject(root, "sha1_after", lf->sha1_after);
        }
@@ -410,17 +449,56 @@ char *Archiveinfo_to_jsonstr(const Eventinfo *lf)
             cJSON_AddStringToObject(root, "sha256_before", lf->sha256_before);
             cJSON_AddStringToObject(root, "sha256_after", lf->sha256_after);
         }
-       if (lf->owner_before && lf->owner_after && !(strcmp(lf->owner_before, lf->owner_after) != 0)) {
+       if (lf->size_before && lf->size_after && (strcmp(lf->size_before, lf->size_after) != 0)) {
+           cJSON_AddStringToObject(root, "size_before", lf->size_before);
+           cJSON_AddStringToObject(root, "size_after", lf->size_after);
+       } else if (!lf->size_before && lf->size_after) {
+           cJSON_AddStringToObject(root, "size_after", lf->size_after);
+       }
+       if (lf->owner_before && lf->owner_after && (strcmp(lf->owner_before, lf->owner_after) != 0)) {
            cJSON_AddStringToObject(root, "owner_before", lf->owner_before);
            cJSON_AddStringToObject(root, "owner_after", lf->owner_after);
+       } else if (!lf->owner_before && lf->owner_after) {
+           cJSON_AddStringToObject(root, "owner_after", lf->owner_after);
        }
-       if (lf->gowner_before && lf->gowner_after && !(strcmp(lf->gowner_before, lf->gowner_after) != 0)) {
+       if (lf->gowner_before && lf->gowner_after && (strcmp(lf->gowner_before, lf->gowner_after) != 0)) {
            cJSON_AddStringToObject(root, "gowner_before", lf->gowner_before);
            cJSON_AddStringToObject(root, "gowner_after", lf->gowner_after);
+       } else if (!lf->gowner_before && lf->gowner_after) {
+           cJSON_AddStringToObject(root, "gowner_after", lf->gowner_after);
+       }
+       if (lf->uname_before && lf->uname_after && (strcmp(lf->uname_before, lf->uname_after) != 0)) {
+           cJSON_AddStringToObject(root, "uname_before", lf->uname_before);
+           cJSON_AddStringToObject(root, "uname_after", lf->uname_after);
+       } else if (!lf->uname_before && lf->uname_after) {
+           cJSON_AddStringToObject(root, "uname_after", lf->uname_after);
+       }
+       if (lf->gname_before && lf->gname_after && (strcmp(lf->gname_before, lf->gname_after) != 0)) {
+           cJSON_AddStringToObject(root, "gname_before", lf->gname_before);
+           cJSON_AddStringToObject(root, "gname_after", lf->gname_after);
+       } else if (!lf->gname_before && lf->gname_after) {
+           cJSON_AddStringToObject(root, "gname_after", lf->gname_after);
        }
        if (lf->perm_before && lf->perm_after && lf->perm_before != lf->perm_after) {
            cJSON_AddNumberToObject(root, "perm_before", lf->perm_before);
            cJSON_AddNumberToObject(root, "perm_after", lf->perm_after);
+       } else if (!lf->perm_before && lf->perm_after) {
+           cJSON_AddNumberToObject(root, "perm_after", lf->perm_after);
+       }
+       if (lf->mtime_before && lf->mtime_after && (strcmp(lf->mtime_before, lf->mtime_after) != 0)) {
+           cJSON_AddStringToObject(root, "mtime_before", lf->mtime_before);
+           cJSON_AddStringToObject(root, "mtime_after", lf->mtime_after);
+       } else if (!lf->mtime_before && lf->mtime_after) {
+           cJSON_AddStringToObject(root, "mtime_after", lf->mtime_after);
+       }
+       if (lf->inode_before && lf->inode_after && (strcmp(lf->inode_before, lf->inode_after) != 0)) {
+           cJSON_AddStringToObject(root, "inode_before", lf->inode_before);
+           cJSON_AddStringToObject(root, "inode_after", lf->inode_after);
+       } else if (!lf->inode_before && lf->inode_after) {
+           cJSON_AddStringToObject(root, "inode_after", lf->inode_after);
+       }
+       if (lf->changed_content && lf->changed_content[0] != '\0') {
+           cJSON_AddStringToObject(root, "diff", lf->changed_content);
        }
    }
 

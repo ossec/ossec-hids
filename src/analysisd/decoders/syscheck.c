@@ -34,6 +34,8 @@ typedef struct __sdb {
     char sha1[OS_FLSIZE + 1];
     char sha256[OS_FLSIZE + 1];
     char attrs[OS_FLSIZE + 1];
+    char mtime[OS_FLSIZE + 1];
+    char inode[OS_FLSIZE + 1];
 
     int db_err;
 
@@ -165,6 +167,8 @@ void SyscheckInit()
     memset(sdb.sha1, '\0', OS_FLSIZE + 1);
     memset(sdb.sha256, '\0', OS_FLSIZE + 1);
     memset(sdb.attrs, '\0', OS_FLSIZE + 1);
+    memset(sdb.mtime, '\0', OS_FLSIZE + 1);
+    memset(sdb.inode, '\0', OS_FLSIZE + 1);
 
 #ifndef WIN32
     /* Shared agent table + locks + decoders: once per process (workers each call Init). */
@@ -1085,6 +1089,14 @@ static int DB_ProcessFoundEntry(int agent_id, const char *f_name,
         char *oldsha256 = NULL, *newsha256 = NULL;
         char *oldattrs = NULL, *newattrs = NULL;
         char *oldacl = NULL, *newacl = NULL;
+        char *oldmtime = NULL, *newmtime = NULL;
+        char *oldinode = NULL, *newinode = NULL;
+        char *olduname = NULL, *newuname = NULL;
+        char *oldgname = NULL, *newgname = NULL;
+        char old_uname_dec[128] = "";
+        char new_uname_dec[128] = "";
+        char old_gname_dec[128] = "";
+        char new_gname_dec[128] = "";
 
         oldsize = saved_sum;
         newsize = c_sum;
@@ -1163,6 +1175,26 @@ static int DB_ProcessFoundEntry(int agent_id, const char *f_name,
                                     if (oldacl) {
                                         *oldacl = '\0';
                                         oldacl++;
+                                        oldmtime = strchr(oldacl, ':');
+                                        if (oldmtime) {
+                                            *oldmtime = '\0';
+                                            oldmtime++;
+                                            oldinode = strchr(oldmtime, ':');
+                                            if (oldinode) {
+                                                *oldinode = '\0';
+                                                oldinode++;
+                                                olduname = strchr(oldinode, ':');
+                                                if (olduname) {
+                                                    *olduname = '\0';
+                                                    olduname++;
+                                                    oldgname = strchr(olduname, ':');
+                                                    if (oldgname) {
+                                                        *oldgname = '\0';
+                                                        oldgname++;
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                                 newattrs = strchr(newsha256, ':');
@@ -1173,6 +1205,26 @@ static int DB_ProcessFoundEntry(int agent_id, const char *f_name,
                                     if (newacl) {
                                         *newacl = '\0';
                                         newacl++;
+                                        newmtime = strchr(newacl, ':');
+                                        if (newmtime) {
+                                            *newmtime = '\0';
+                                            newmtime++;
+                                            newinode = strchr(newmtime, ':');
+                                            if (newinode) {
+                                                *newinode = '\0';
+                                                newinode++;
+                                                newuname = strchr(newinode, ':');
+                                                if (newuname) {
+                                                    *newuname = '\0';
+                                                    newuname++;
+                                                    newgname = strchr(newuname, ':');
+                                                    if (newgname) {
+                                                        *newgname = '\0';
+                                                        newgname++;
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1293,8 +1345,10 @@ static int DB_ProcessFoundEntry(int agent_id, const char *f_name,
                      old_abuf, new_abuf);
         }
 
-        /* ACL digest (detailed ACE matrix may also be in lf->data). */
-        if (oldacl && newacl && strcmp(oldacl, newacl) != 0) {
+        /* ACL digest (detailed ACE matrix may also be in lf->data).
+         * Empty = check_acl off; see fim_sum_has_real_change(). */
+        if (oldacl && newacl && oldacl[0] != '\0' && newacl[0] != '\0' &&
+                strcmp(oldacl, newacl) != 0) {
             char acl_line[OS_FLSIZE];
 
             snprintf(acl_line, sizeof(acl_line),
@@ -1309,9 +1363,83 @@ static int DB_ProcessFoundEntry(int agent_id, const char *f_name,
             }
         }
 
+        /* Resolved user/group names (percent-decoded from extended sum). */
+        if (olduname && olduname[0] != '\0') {
+            fim_sum_decode_token(olduname, old_uname_dec, sizeof(old_uname_dec));
+        }
+        if (newuname && newuname[0] != '\0') {
+            fim_sum_decode_token(newuname, new_uname_dec, sizeof(new_uname_dec));
+        }
+        if (old_uname_dec[0] != '\0' && new_uname_dec[0] != '\0' &&
+                strcmp(old_uname_dec, new_uname_dec) != 0) {
+            os_strdup(old_uname_dec, lf->uname_before);
+            os_strdup(new_uname_dec, lf->uname_after);
+        } else if (new_uname_dec[0] != '\0') {
+            os_strdup(new_uname_dec, lf->uname_after);
+        }
+
+        if (oldgname && oldgname[0] != '\0') {
+            fim_sum_decode_token(oldgname, old_gname_dec, sizeof(old_gname_dec));
+        }
+        if (newgname && newgname[0] != '\0') {
+            fim_sum_decode_token(newgname, new_gname_dec, sizeof(new_gname_dec));
+        }
+        if (old_gname_dec[0] != '\0' && new_gname_dec[0] != '\0' &&
+                strcmp(old_gname_dec, new_gname_dec) != 0) {
+            os_strdup(old_gname_dec, lf->gname_before);
+            os_strdup(new_gname_dec, lf->gname_after);
+        } else if (new_gname_dec[0] != '\0') {
+            os_strdup(new_gname_dec, lf->gname_after);
+        }
+
+        /* Modification time message */
+        if (oldmtime && newmtime && oldmtime[0] != '\0' && newmtime[0] != '\0' &&
+                strcmp(oldmtime, newmtime) != 0) {
+            snprintf(sdb.mtime, OS_FLSIZE,
+                     "Modification time changed from '%s' to '%s'\n",
+                     oldmtime, newmtime);
+            os_strdup(oldmtime, lf->mtime_before);
+            os_strdup(newmtime, lf->mtime_after);
+        } else {
+            sdb.mtime[0] = '\0';
+            if (newmtime && newmtime[0] != '\0') {
+                os_strdup(newmtime, lf->mtime_after);
+            }
+        }
+
+        /* Inode message */
+        if (oldinode && newinode && oldinode[0] != '\0' && newinode[0] != '\0' &&
+                strcmp(oldinode, newinode) != 0) {
+            snprintf(sdb.inode, OS_FLSIZE,
+                     "Inode changed from '%s' to '%s'\n",
+                     oldinode, newinode);
+            os_strdup(oldinode, lf->inode_before);
+            os_strdup(newinode, lf->inode_after);
+        } else {
+            sdb.inode[0] = '\0';
+            if (newinode && newinode[0] != '\0') {
+                os_strdup(newinode, lf->inode_after);
+            }
+        }
+
+        /* Preserve report_changes diff for structured JSON output before
+         * lf->full_log is replaced and lf->data is cleared. */
+        if (lf->data && lf->data[0] != '\0') {
+            if (strncmp(lf->data, "Permissions:", 12) == 0) {
+                const char *wc = strstr(lf->data, "\nWhat changed:\n");
+                if (wc && wc[15] != '\0') {
+                    os_strdup(wc + 15, lf->changed_content);
+                }
+            } else {
+                os_strdup(lf->data, lf->changed_content);
+            }
+        }
+
         /* Provide information about the file */
         snprintf(sdb.comment, OS_MAXSTR, "Integrity checksum changed for: "
                  "'%.756s'\n"
+                 "%s"
+                 "%s"
                  "%s"
                  "%s"
                  "%s"
@@ -1330,6 +1458,8 @@ static int DB_ProcessFoundEntry(int agent_id, const char *f_name,
                  sdb.sha1,
                  sdb.sha256,
                  sdb.attrs,
+                 sdb.mtime,
+                 sdb.inode,
                  lf->data == NULL ? "" :
                     (strncmp(lf->data, "Permissions:", 12) == 0 ? "" : "What changed:\n"),
                  lf->data == NULL ? "" : lf->data
@@ -1518,34 +1648,69 @@ static int DB_Search(const char *f_name, const char *c_sum, Eventinfo *lf)
         sdb.syscheck_dec = sk_dec_new;
 
         char *newfilec_sum = NULL;
+        char *fields[14];
+        int nfields = 0;
+        char *p;
         char *newfilemd5 = NULL;
         char *newfilesha1 = NULL;
         char *newfilesha256 = NULL;
-        char *saveptr = NULL;
 
         os_strdup(c_sum, newfilec_sum);
-
-        char *token = strtok_r(newfilec_sum, ":", &saveptr);
-
-        int tok_count = 1;
-
-        while (token != NULL)
-        {
-            if(tok_count == 5)
-            {
-                newfilemd5 = token;
+        p = newfilec_sum;
+        fields[nfields++] = p;
+        while (*p && nfields < 14) {
+            if (*p == ':') {
+                *p = '\0';
+                p++;
+                fields[nfields++] = p;
+                continue;
             }
-            if(tok_count == 6)
-            {
-                newfilesha1 = token;
-            }
-            if(tok_count == 7)
-            {
-                newfilesha256 = token;
-            }
+            p++;
+        }
 
-            token = strtok_r(NULL, ":", &saveptr);
-            tok_count++;
+        if (nfields >= 1 && fields[0][0] != '\0' && strcmp(fields[0], "0") != 0) {
+            os_strdup(fields[0], lf->size_after);
+        }
+        if (nfields >= 2 && fields[1][0] != '\0') {
+            int nperm = atoi(fields[1]);
+            if (nperm > 0) {
+                lf->perm_after = nperm;
+            }
+        }
+        if (nfields >= 3 && fields[2][0] != '\0') {
+            os_strdup(fields[2], lf->owner_after);
+        }
+        if (nfields >= 4 && fields[3][0] != '\0') {
+            os_strdup(fields[3], lf->gowner_after);
+        }
+        if (nfields >= 5 && fields[4][0] != '\0') {
+            newfilemd5 = fields[4];
+        }
+        if (nfields >= 6 && fields[5][0] != '\0') {
+            newfilesha1 = fields[5];
+        }
+        if (nfields >= 7 && fields[6][0] != '\0') {
+            newfilesha256 = fields[6];
+        }
+        if (nfields >= 10 && fields[9][0] != '\0') {
+            os_strdup(fields[9], lf->mtime_after);
+        }
+        if (nfields >= 11 && fields[10][0] != '\0') {
+            os_strdup(fields[10], lf->inode_after);
+        }
+        if (nfields >= 12 && fields[11][0] != '\0') {
+            char dec[128];
+            fim_sum_decode_token(fields[11], dec, sizeof(dec));
+            if (dec[0] != '\0') {
+                os_strdup(dec, lf->uname_after);
+            }
+        }
+        if (nfields >= 13 && fields[12][0] != '\0') {
+            char dec[128];
+            fim_sum_decode_token(fields[12], dec, sizeof(dec));
+            if (dec[0] != '\0') {
+                os_strdup(dec, lf->gname_after);
+            }
         }
 
         /* SHA-256 message */

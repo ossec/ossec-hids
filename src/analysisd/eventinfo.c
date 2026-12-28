@@ -905,6 +905,15 @@ void Zero_Eventinfo(Eventinfo *lf)
     lf->owner_after = NULL;
     lf->gowner_before = NULL;
     lf->gowner_after = NULL;
+    lf->uname_before = NULL;
+    lf->uname_after = NULL;
+    lf->gname_before = NULL;
+    lf->gname_after = NULL;
+    lf->mtime_before = NULL;
+    lf->mtime_after = NULL;
+    lf->inode_before = NULL;
+    lf->inode_after = NULL;
+    lf->changed_content = NULL;
 
     return;
 }
@@ -1113,6 +1122,33 @@ void Free_Eventinfo(Eventinfo *lf)
     }
     if (lf->gowner_after) {
         free(lf->gowner_after);
+    }
+    if (lf->uname_before) {
+        free(lf->uname_before);
+    }
+    if (lf->uname_after) {
+        free(lf->uname_after);
+    }
+    if (lf->gname_before) {
+        free(lf->gname_before);
+    }
+    if (lf->gname_after) {
+        free(lf->gname_after);
+    }
+    if (lf->mtime_before) {
+        free(lf->mtime_before);
+    }
+    if (lf->mtime_after) {
+        free(lf->mtime_after);
+    }
+    if (lf->inode_before) {
+        free(lf->inode_before);
+    }
+    if (lf->inode_after) {
+        free(lf->inode_after);
+    }
+    if (lf->changed_content) {
+        free(lf->changed_content);
     }
 
     if (lf->alert_last_events) {
