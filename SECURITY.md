@@ -6,8 +6,8 @@ Only the current stable release receives security updates.
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 4.5.1   | :white_check_mark: |
-| < 4.5.1 | :x:                |
+| 4.6.0   | :white_check_mark: |
+| < 4.6.0 | :x:                |
 
 ## Reporting a Vulnerability
 
