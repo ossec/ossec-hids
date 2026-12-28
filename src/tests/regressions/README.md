@@ -61,6 +61,7 @@
 #   - issue_empty_ciphertext           ReadSecMSG rejects empty/oversized body
 #   - issue_bf_partial_block           ReadSecMSG rejects Blowfish body of partial blocks
 #   - issue_aes_stale_cleartext        ReadSecMSG parses only AES decrypted length
+#   - issue_readsecmsg_short_frame     ReadSecMSG rejects frames shorter than the counter header
 #   - issue_agent_recv_counter_store   agent persists receive counter on every accepted msg
 #   - issue_remoted_nofile_agents      remoted raises RLIMIT_NOFILE for MAX_AGENTS rids
 #   - issue_keys_same_second           OS_CheckUpdateKeys notices same-second key append

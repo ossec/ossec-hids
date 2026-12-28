@@ -448,6 +448,13 @@ char *ReadSecMSG(keystore *keys, char *buffer, size_t buffer_max, char *cleartex
     crypt_method crypto_method = keys->keyentries[id]->crypto_method;
     int aes_len;
 
+    /* *final_size is only meaningful when a message is returned. Zero it
+     * here and only populate it on success so every reject leaves 0 behind,
+     * not a prior datagram's size (receiver-win.c reuses the variable across
+     * datagrams).
+     */
+    *final_size = 0;
+
     /* The message is inflated back into buffer, so the room left in it
      * (buffer_max) shrinks with every prefix byte stepped over here.
      */
@@ -535,6 +542,9 @@ char *ReadSecMSG(keystore *keys, char *buffer, size_t buffer_max, char *cleartex
 
     /* Compressed */
     if (cleartext[0] == '!') {
+        size_t uncompressed_size;
+        size_t payload_size;
+
         cleartext[buffer_size] = '\0';
         cleartext++;
         buffer_size--;
@@ -549,16 +559,26 @@ char *ReadSecMSG(keystore *keys, char *buffer, size_t buffer_max, char *cleartex
          * the terminator os_zlib_uncompress() appends (ANT-2026-739QMECR).
          */
         if (buffer_max < 1 ||
-            (*final_size = os_zlib_uncompress(cleartext, buffer, buffer_size,
-                                              buffer_max - 1), !*final_size)) {
+            (uncompressed_size = os_zlib_uncompress(cleartext, buffer, buffer_size,
+                                                    buffer_max - 1), !uncompressed_size)) {
             SECMSG_MERROR(UNCOMPRESS_ERR, __local_name);
             return (NULL);
         }
 
         /* Check checksum */
 
-        if (f_msg = CheckSum(buffer, *final_size), !f_msg) {
+        if (f_msg = CheckSum(buffer, uncompressed_size), !f_msg) {
             SECMSG_MERROR(ENCSUM_ERROR, __local_name, keys->keyentries[id]->ip->ip);
+            return (NULL);
+        }
+
+        /* Header is 32-byte MD5 + 5-byte random + 10-byte global counter +
+         * ':' + 5-byte local counter (53 bytes total). Refuse shorter frames
+         * before advancing f_msg past the NUL written by os_zlib_uncompress()
+         * into residual bytes from an earlier datagram.
+         */
+        if (uncompressed_size < 53) {
+            SECMSG_MERROR(ENCFORMAT_ERROR, __local_name, keys->keyentries[id]->id);
             return (NULL);
         }
 
@@ -578,7 +598,7 @@ char *ReadSecMSG(keystore *keys, char *buffer, size_t buffer_max, char *cleartex
 
         msg_local = (unsigned int) atoi(f_msg);
         f_msg += 5;
-        *final_size -= (f_msg - buffer);
+        payload_size = uncompressed_size - (size_t)(f_msg - buffer);
 
 #ifndef CLIENT
         /* One of our own messages, sent back to us. Refused whatever
@@ -603,6 +623,7 @@ char *ReadSecMSG(keystore *keys, char *buffer, size_t buffer_max, char *cleartex
                 rcv_count = 0;
             }
             rcv_count++;
+            *final_size = payload_size;
             return (f_msg);
         }
 
@@ -625,6 +646,7 @@ char *ReadSecMSG(keystore *keys, char *buffer, size_t buffer_max, char *cleartex
                 rcv_count = 0;
             }
             rcv_count++;
+            *final_size = payload_size;
             return (f_msg);
         }
 
@@ -661,6 +683,16 @@ char *ReadSecMSG(keystore *keys, char *buffer, size_t buffer_max, char *cleartex
             return (NULL);
         }
 
+        /* Header is leading ':' + 32-byte MD5 + 11-byte time + 5-byte count
+         * (49 bytes total). Refuse shorter frames before advancing f_msg past
+         * cleartext[buffer_size - 1] (the NUL terminator) and scanning stale
+         * bytes from an earlier datagram.
+         */
+        if (buffer_size < 49) {
+            SECMSG_MERROR(ENCFORMAT_ERROR, __local_name, keys->keyentries[id]->id);
+            return (NULL);
+        }
+
         /* Check time -- protect against replay attacks */
         msg_time = (unsigned int) atoi(f_msg);
         f_msg += 11;
@@ -673,13 +705,13 @@ char *ReadSecMSG(keystore *keys, char *buffer, size_t buffer_max, char *cleartex
         if (!_s_verify_counter) {
             /* Update current counts */
             keys->keyentries[id]->global = msg_time;
-            keys->keyentries[id]->local = msg_local;
+            keys->keyentries[id]->local = msg_count;
 
             f_msg = strchr(f_msg, ':');
             if (f_msg) {
                 f_msg++;
                 keys->keyentries[id]->crypto_method = crypto_method;
-                *final_size = buffer_size - (f_msg - cleartext);
+                *final_size = (buffer_size - 1) - (size_t)(f_msg - cleartext);
                 return (f_msg);
             } else {
                 SECMSG_MERROR(ENCFORMAT_ERROR, __local_name, keys->keyentries[id]->id);
@@ -699,7 +731,7 @@ char *ReadSecMSG(keystore *keys, char *buffer, size_t buffer_max, char *cleartex
             if (f_msg) {
                 f_msg++;
                 keys->keyentries[id]->crypto_method = crypto_method;
-                *final_size = buffer_size - (f_msg - cleartext);
+                *final_size = (buffer_size - 1) - (size_t)(f_msg - cleartext);
                 return (f_msg);
             } else {
                 SECMSG_MERROR(ENCFORMAT_ERROR, __local_name, keys->keyentries[id]->id);
