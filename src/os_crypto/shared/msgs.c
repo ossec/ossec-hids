@@ -703,13 +703,12 @@ char *ReadSecMSG(keystore *keys, char *buffer, size_t buffer_max, char *cleartex
 
         /* Return the message if we don't need to verify the counter */
         if (!_s_verify_counter) {
-            /* Update current counts */
-            keys->keyentries[id]->global = msg_time;
-            keys->keyentries[id]->local = msg_count;
-
             f_msg = strchr(f_msg, ':');
             if (f_msg) {
                 f_msg++;
+                /* Update current counts */
+                keys->keyentries[id]->global = msg_time;
+                keys->keyentries[id]->local = msg_count;
                 keys->keyentries[id]->crypto_method = crypto_method;
                 *final_size = (buffer_size - 1) - (size_t)(f_msg - cleartext);
                 return (f_msg);
@@ -723,13 +722,12 @@ char *ReadSecMSG(keystore *keys, char *buffer, size_t buffer_max, char *cleartex
         if ((msg_time > keys->keyentries[id]->global) ||
                 ((msg_time == keys->keyentries[id]->global) &&
                  (msg_count > keys->keyentries[id]->local))) {
-            /* Update current time and count */
-            keys->keyentries[id]->global = msg_time;
-            keys->keyentries[id]->local = msg_count;
-
             f_msg = strchr(f_msg, ':');
             if (f_msg) {
                 f_msg++;
+                /* Update current time and count */
+                keys->keyentries[id]->global = msg_time;
+                keys->keyentries[id]->local = msg_count;
                 keys->keyentries[id]->crypto_method = crypto_method;
                 *final_size = (buffer_size - 1) - (size_t)(f_msg - cleartext);
                 return (f_msg);

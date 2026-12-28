@@ -321,8 +321,9 @@ static void test_old_format_short_frames(void)
         out = deliver_aes(&keys, 0, buffer, sizeof(buffer), cleartext,
                           plain, plain_len, &final_size);
         CHECK(out == NULL && final_size == 0 &&
-              last_error != NULL && strstr(last_error, "(1403)") != NULL,
-              "old-format: 49-byte frame without ':' rejected instead of reading stale ':'");
+              last_error != NULL && strstr(last_error, "(1403)") != NULL &&
+              entries_storage[0].global == 0 && entries_storage[0].local == 0,
+              "old-format: 49-byte frame without ':' rejected without mutating counters");
     }
 
     /* 50-byte old-format frame (header + ':' + empty payload): final_size must be 0. */
