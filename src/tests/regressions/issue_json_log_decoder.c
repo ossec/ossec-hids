@@ -39,12 +39,18 @@ static int failures = 0;
 #define MAX_CAPTURED 16
 static char captured_msgs[MAX_CAPTURED][OS_MAXSTR + 1];
 static int captured_count = 0;
+static int send_fail_once = 0;
+static int startmq_calls = 0;
 
 int SendMSG(int queue, const char *message, const char *locmsg, char loc)
 {
     (void)queue;
     (void)locmsg;
     (void)loc;
+    if (send_fail_once > 0) {
+        send_fail_once--;
+        return -1;
+    }
     if (captured_count < MAX_CAPTURED) {
         snprintf(captured_msgs[captured_count], OS_MAXSTR + 1, "%s", message);
         captured_count++;
@@ -56,6 +62,7 @@ int StartMQ(const char *path, short int type)
 {
     (void)path;
     (void)type;
+    startmq_calls++;
     return 1;
 }
 
@@ -76,9 +83,12 @@ static void test_json_decoder_fields(void)
     os_calloc(Config.decoder_order_size, sizeof(char *), lf->fields);
     lf->decoder_info = &dec;
     lf->full_log = strdup(
-        "  {\"srcip\":\"198.51.100.10\",\"user\":\"alice\",\"srcport\":44321,"
-        "\"action\":\"allow\",\"aws\":{\"region\":\"us-east-1\",\"ok\":true,"
-        "\"retries\":3,\"ratio\":1.5,\"note\":null},"
+        "  {\"srcip\":\"198.51.100.10\",\"user\":\"alice\\n\\nextra\",\"srcport\":44321,"
+        "\"action\":\"allow\",\"Status\":\"failed\",\"command\":\"whoami\","
+        "\"rule\":\"app-rule\",\"location\":\"app-loc\","
+        "\"\":{\"srcip\":\"192.0.2.99\"},"
+        "\"aws\":{\"region\":\"us-east-1\",\"ok\":true,"
+        "\"retries\":3,\"ratio\":1.2345678901234567,\"note\":null},"
         "\"tags\":[\"web\",\"prod\",42],\"srcip\":\"203.0.113.5\","
         "\"aws\":{\"region\":\"eu-west-1\"}}"
     );
@@ -90,13 +100,21 @@ static void test_json_decoder_fields(void)
     JSON_Decoder_Exec(lf);
 
     CHECK(lf->srcip && strcmp(lf->srcip, "203.0.113.5") == 0,
-          "static srcip decoded and duplicate key overwrites cleanly");
-    CHECK(lf->dstuser && strcmp(lf->dstuser, "alice") == 0,
-          "user alias maps to dstuser");
+          "static srcip decoded, duplicate key overwrites, and empty-key subtree ignored");
+    CHECK(lf->dstuser && strcmp(lf->dstuser, "alice  extra") == 0,
+          "user alias maps to dstuser with newlines sanitized to spaces");
     CHECK(lf->srcport && strcmp(lf->srcport, "44321") == 0,
           "integer number formatted cleanly");
     CHECK(lf->action && strcmp(lf->action, "allow") == 0,
           "static action decoded");
+    CHECK(lf->status && strcmp(lf->status, "failed") == 0 &&
+          EventFieldByName(lf, "Status") &&
+          strcmp(EventFieldByName(lf, "Status"), "failed") == 0,
+          "case-insensitive reserved key Status maps to lf->status and resolves");
+    CHECK(lf->command && strcmp(lf->command, "whoami") == 0 &&
+          EventFieldByName(lf, "command") &&
+          strcmp(EventFieldByName(lf, "command"), "whoami") == 0,
+          "command maps to lf->command and resolves via EventFieldByName");
 
     CHECK(EventFieldByName(lf, "aws.region") &&
           strcmp(EventFieldByName(lf, "aws.region"), "eu-west-1") == 0,
@@ -108,8 +126,8 @@ static void test_json_decoder_fields(void)
           strcmp(EventFieldByName(lf, "aws.retries"), "3") == 0,
           "nested integer flattened");
     CHECK(EventFieldByName(lf, "aws.ratio") &&
-          strcmp(EventFieldByName(lf, "aws.ratio"), "1.5") == 0,
-          "nested float flattened");
+          strcmp(EventFieldByName(lf, "aws.ratio"), "1.2345678901234567") == 0,
+          "nested double preserves full round-trip precision");
     CHECK(EventFieldByName(lf, "aws.note") &&
           strcmp(EventFieldByName(lf, "aws.note"), "null") == 0,
           "null value flattened");
@@ -117,23 +135,27 @@ static void test_json_decoder_fields(void)
           strcmp(EventFieldByName(lf, "tags"), "web,prod,42") == 0,
           "scalar array joined with commas");
 
-    /* Verify $(field) rule description expansion works with JSON dynamic fields */
+    /* Verify $(field) rule description expansion works with JSON dynamic & static fields */
     memset(&rule, 0, sizeof(rule));
     rule.sigid = 100100;
     rule.level = 5;
-    rule.comment = "User $(dstuser) from $(srcip) in $(aws.region) tags=$(tags)";
+    rule.comment = "User $(dstuser) cmd=$(command) status=$(Status) from $(srcip) in $(aws.region) tags=$(tags)";
     lf->generated_rule = &rule;
     EventExpandComment(lf);
     expanded = lf->comment;
     CHECK(expanded && strcmp(expanded,
-          "User alice from 203.0.113.5 in eu-west-1 tags=web,prod,42") == 0,
-          "$(field) rule description expands JSON static and dynamic fields");
+          "User alice  extra cmd=whoami status=failed from 203.0.113.5 in eu-west-1 tags=web,prod,42") == 0,
+          "$(field) rule description expands JSON static, command, case-insensitive, and dynamic fields");
 
-    /* Verify alerts.json includes per-event dynamic fields */
+    /* Verify alerts.json includes dynamic fields and isolates colliding metadata keys */
     json_out = Eventinfo_to_jsonstr(lf);
     CHECK(json_out && strstr(json_out, "\"aws.region\":\"eu-west-1\"") != NULL &&
           strstr(json_out, "\"tags\":\"web,prod,42\"") != NULL,
           "Eventinfo_to_jsonstr emits JSON decoder dynamic fields");
+    CHECK(json_out && strstr(json_out, "\"extra_fields\":{\"rule\":\"app-rule\",\"location\":\"app-loc\"}") != NULL &&
+          strstr(json_out, "\"location\":\"agent1->/var/log/app.json\"") != NULL &&
+          strstr(json_out, "\"rule\":{") != NULL,
+          "colliding rule/location keys placed in extra_fields without shadowing trusted metadata");
     free(json_out);
 
     Free_Eventinfo(lf);
@@ -169,6 +191,16 @@ static void test_json_decoder_safety(void)
     lf->log = lf->full_log;
     JSON_Decoder_Exec(lf);
     CHECK(lf->field_names == NULL, "malformed JSON is ignored safely");
+    Free_Eventinfo(lf);
+
+    /* Trailing garbage after JSON object must be rejected */
+    os_calloc(1, sizeof(Eventinfo), lf);
+    os_calloc(Config.decoder_order_size, sizeof(char *), lf->fields);
+    lf->decoder_info = &dec;
+    lf->full_log = strdup("{\"action\":\"allow\"}garbage");
+    lf->log = lf->full_log;
+    JSON_Decoder_Exec(lf);
+    CHECK(lf->action == NULL, "trailing garbage after JSON object is rejected");
     Free_Eventinfo(lf);
 
     /* Field count cap */
@@ -216,9 +248,10 @@ static void test_read_json_logcollector(void)
     }
 
     wfp = fdopen(fd, "w");
-    fputs("  { \"event\": \"login\", \"user\": \"bob\" }  \r\n", wfp);
+    fputs("  {\"event\":\"login\",\"id\":9007199254740993}  \r\n", wfp);
     fputs("\n", wfp);
     fputs("not a json line\n", wfp);
+    fputs("{\"event\":\"login\"} trailing_garbage\n", wfp);
     fputs("[1, 2, 3]\n", wfp);
     fputs("{\"event\":\"partial\"", wfp); /* no trailing newline yet */
     fflush(wfp);
@@ -229,14 +262,17 @@ static void test_read_json_logcollector(void)
     readers[0].fp = fopen(tmppath, "r");
     logff = readers;
     captured_count = 0;
+    send_fail_once = 1;
+    startmq_calls = 0;
 
     logr_begin_read();
     read_json(0, &rc, 0);
 
-    CHECK(captured_count == 1, "forwarded exactly 1 complete JSON object (skipped blank/invalid/array/partial)");
+    CHECK(startmq_calls == 1, "SendMSG failure triggers StartMQ reconnect");
+    CHECK(captured_count == 1, "retried and forwarded 1 complete JSON object (skipped blank/invalid/garbage/array/partial)");
     CHECK(captured_count == 1 &&
-          strcmp(captured_msgs[0], "{\"event\":\"login\",\"user\":\"bob\"}") == 0,
-          "compacted JSON object forwarded cleanly");
+          strcmp(captured_msgs[0], "{\"event\":\"login\",\"id\":9007199254740993}") == 0,
+          "original validated line forwarded verbatim preserving 64-bit integer");
 
     /* Finish the partial line */
     fputs(",\"done\":true}\n", wfp);

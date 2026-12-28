@@ -66,7 +66,8 @@ void *read_json(int pos, int *rc, int drop_it)
 {
     int __ms = 0;
     char *p;
-    char *json_out;
+    char *start;
+    char *end;
     char str[OS_MAXSTR + 1];
     fpos_t fp_pos;
     size_t rbytes;
@@ -125,7 +126,8 @@ void *read_json(int pos, int *rc, int drop_it)
             continue;
         }
 
-        obj = cJSON_Parse(str);
+        /* Require strict full-line JSON object parsing (no trailing garbage). */
+        obj = cJSON_ParseWithOpts(str, NULL, 1);
         if (!obj || !cJSON_IsObject(obj)) {
             if (obj) {
                 cJSON_Delete(obj);
@@ -135,27 +137,36 @@ void *read_json(int pos, int *rc, int drop_it)
             fgetpos(logff[pos].fp, &fp_pos);
             continue;
         }
-
-        json_out = cJSON_PrintUnformatted(obj);
         cJSON_Delete(obj);
-        if (!json_out) {
-            fgetpos(logff[pos].fp, &fp_pos);
-            continue;
+
+        /* Forward the trimmed original validated line to preserve exact 64-bit
+         * integer tokens and stay strictly within JSON_CHUNK / OS_MAXSTR. */
+        start = str;
+        while (*start == ' ' || *start == '\t') {
+            start++;
+        }
+        end = start + strlen(start);
+        while (end > start && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r')) {
+            *--end = '\0';
         }
 
-        debug2("%s: DEBUG: Reading json message: '%s'", ARGV0, json_out);
+        debug2("%s: DEBUG: Reading json message: '%s'", ARGV0, start);
 
         if (drop_it == 0) {
-            if (SendMSG(logr_queue, json_out, logff[pos].file,
-                        LOCALFILE_MQ) < 0) {
+            if (SendMSG(logr_queue, start, logff[pos].file, LOCALFILE_MQ) < 0) {
                 merror(QUEUE_SEND, ARGV0);
                 if ((logr_queue = StartMQ(DEFAULTQPATH, WRITE)) < 0) {
-                    free(json_out);
                     ErrorExit(QUEUE_FATAL, ARGV0, DEFAULTQPATH);
+                }
+                /* Retry the current record on the reconnected queue; if it
+                 * still fails, rewind so the next poll retries it. */
+                if (SendMSG(logr_queue, start, logff[pos].file, LOCALFILE_MQ) < 0) {
+                    merror(QUEUE_SEND, ARGV0);
+                    fsetpos(logff[pos].fp, &fp_pos);
+                    break;
                 }
             }
         }
-        free(json_out);
         fgetpos(logff[pos].fp, &fp_pos);
     }
 

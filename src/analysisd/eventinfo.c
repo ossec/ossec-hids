@@ -639,6 +639,8 @@ static int event_static_field(const Eventinfo *lf, const char *name, const char 
         *out = lf->data;
     } else if (strcasecmp(name, "status") == 0) {
         *out = lf->status;
+    } else if (strcasecmp(name, "command") == 0) {
+        *out = lf->command;
     } else if (strcasecmp(name, "srcuser") == 0) {
         *out = lf->srcuser;
     } else if (strcasecmp(name, "dstuser") == 0 || strcasecmp(name, "user") == 0) {

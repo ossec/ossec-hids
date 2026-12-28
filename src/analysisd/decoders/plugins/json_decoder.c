@@ -42,10 +42,27 @@ void *JSON_Decoder_Init(void)
     return (NULL);
 }
 
+/* Duplicate value while replacing C0/DEL control characters with spaces so
+ * decoded JSON strings (e.g. "\n\n") cannot break line-oriented alert framing. */
+static char *json_dup_sanitized(const char *value)
+{
+    char *copy = NULL;
+    size_t i;
+
+    os_strdup(value, copy);
+    for (i = 0; copy[i] != '\0'; i++) {
+        unsigned char c = (unsigned char)copy[i];
+        if (c < 0x20 || c == 0x7f) {
+            copy[i] = ' ';
+        }
+    }
+    return copy;
+}
+
 static void json_set_static(char **dst, const char *label, const char *value)
 {
     free(*dst);
-    os_strdup(value, *dst);
+    *dst = json_dup_sanitized(value);
 #ifdef TESTRULE
     if (!alert_only) {
         print_out("       %s: '%s'", label, *dst);
@@ -64,64 +81,65 @@ static void json_fill_field(Eventinfo *lf, json_decode_state_t *st,
         return;
     }
 
-    /* Map standard top-level event fields directly */
-    if (strcmp(key, "srcip") == 0) {
+    /* Map standard top-level event fields directly (case-insensitive to match
+     * EventFieldByName() / event_static_field()). */
+    if (strcasecmp(key, "srcip") == 0) {
         json_set_static(&lf->srcip, "srcip", value);
         return;
     }
-    if (strcmp(key, "dstip") == 0) {
+    if (strcasecmp(key, "dstip") == 0) {
         json_set_static(&lf->dstip, "dstip", value);
         return;
     }
-    if (strcmp(key, "srcport") == 0) {
+    if (strcasecmp(key, "srcport") == 0) {
         json_set_static(&lf->srcport, "srcport", value);
         return;
     }
-    if (strcmp(key, "dstport") == 0) {
+    if (strcasecmp(key, "dstport") == 0) {
         json_set_static(&lf->dstport, "dstport", value);
         return;
     }
-    if (strcmp(key, "protocol") == 0) {
+    if (strcasecmp(key, "protocol") == 0) {
         json_set_static(&lf->protocol, "protocol", value);
         return;
     }
-    if (strcmp(key, "action") == 0) {
+    if (strcasecmp(key, "action") == 0) {
         json_set_static(&lf->action, "action", value);
         return;
     }
-    if (strcmp(key, "srcuser") == 0) {
+    if (strcasecmp(key, "srcuser") == 0) {
         json_set_static(&lf->srcuser, "srcuser", value);
         return;
     }
-    if (strcmp(key, "dstuser") == 0 || strcmp(key, "user") == 0) {
+    if (strcasecmp(key, "dstuser") == 0 || strcasecmp(key, "user") == 0) {
         json_set_static(&lf->dstuser, "dstuser", value);
         return;
     }
-    if (strcmp(key, "id") == 0) {
+    if (strcasecmp(key, "id") == 0) {
         json_set_static(&lf->id, "id", value);
         return;
     }
-    if (strcmp(key, "status") == 0) {
+    if (strcasecmp(key, "status") == 0) {
         json_set_static(&lf->status, "status", value);
         return;
     }
-    if (strcmp(key, "command") == 0) {
+    if (strcasecmp(key, "command") == 0) {
         json_set_static(&lf->command, "command", value);
         return;
     }
-    if (strcmp(key, "url") == 0) {
+    if (strcasecmp(key, "url") == 0) {
         json_set_static(&lf->url, "url", value);
         return;
     }
-    if (strcmp(key, "data") == 0 || strcmp(key, "extra_data") == 0) {
+    if (strcasecmp(key, "data") == 0 || strcasecmp(key, "extra_data") == 0) {
         json_set_static(&lf->data, "extra_data", value);
         return;
     }
-    if (strcmp(key, "systemname") == 0 || strcmp(key, "system_name") == 0) {
+    if (strcasecmp(key, "systemname") == 0 || strcasecmp(key, "system_name") == 0) {
         json_set_static(&lf->systemname, "system_name", value);
         return;
     }
-    if (strcmp(key, "filename") == 0) {
+    if (strcasecmp(key, "filename") == 0) {
         json_set_static(&lf->filename, "filename", value);
         return;
     }
@@ -138,7 +156,7 @@ static void json_fill_field(Eventinfo *lf, json_decode_state_t *st,
     for (i = 0; i < st->count; i++) {
         if (lf->field_names[i] && strcmp(lf->field_names[i], key) == 0) {
             free(lf->fields[i]);
-            os_strdup(value, lf->fields[i]);
+            lf->fields[i] = json_dup_sanitized(value);
 #ifdef TESTRULE
             if (!alert_only) {
                 print_out("       %s: '%s'", key, lf->fields[i]);
@@ -157,8 +175,8 @@ static void json_fill_field(Eventinfo *lf, json_decode_state_t *st,
         return;
     }
 
-    os_strdup(key, lf->field_names[st->count]);
-    os_strdup(value, lf->fields[st->count]);
+    lf->field_names[st->count] = json_dup_sanitized(key);
+    lf->fields[st->count] = json_dup_sanitized(value);
 #ifdef TESTRULE
     if (!alert_only) {
         print_out("       %s: '%s'", lf->field_names[st->count], lf->fields[st->count]);
@@ -175,7 +193,7 @@ static void json_format_number(const cJSON *item, char *buf, size_t bufsz)
             d >= -9007199254740992.0 && d <= 9007199254740992.0) {
         snprintf(buf, bufsz, "%.0f", d);
     } else {
-        snprintf(buf, bufsz, "%.15g", d);
+        snprintf(buf, bufsz, "%.17g", d);
     }
 }
 
@@ -190,20 +208,23 @@ static void json_walk(const cJSON *node, const char *parent, int depth,
 
     for (cur = node; cur != NULL; cur = cur->next) {
         char keybuf[JSON_DECODER_MAX_KEY + 1];
-        const char *key = NULL;
+        const char *key;
+        int n;
 
-        if (cur->string && cur->string[0] != '\0') {
-            int n;
-            if (parent && parent[0] != '\0') {
-                n = snprintf(keybuf, sizeof(keybuf), "%s.%s", parent, cur->string);
-            } else {
-                n = snprintf(keybuf, sizeof(keybuf), "%s", cur->string);
-            }
-            if (n <= 0 || (size_t)n >= sizeof(keybuf)) {
-                continue;
-            }
-            key = keybuf;
+        /* Skip empty keys so nested children are never promoted into parent scope. */
+        if (!cur->string || cur->string[0] == '\0') {
+            continue;
         }
+
+        if (parent && parent[0] != '\0') {
+            n = snprintf(keybuf, sizeof(keybuf), "%s.%s", parent, cur->string);
+        } else {
+            n = snprintf(keybuf, sizeof(keybuf), "%s", cur->string);
+        }
+        if (n <= 0 || (size_t)n >= sizeof(keybuf)) {
+            continue;
+        }
+        key = keybuf;
 
         if (cJSON_IsString(cur)) {
             if (cur->valuestring) {
@@ -221,7 +242,7 @@ static void json_walk(const cJSON *node, const char *parent, int depth,
             json_fill_field(lf, st, key, "null");
         } else if (cJSON_IsObject(cur)) {
             if (cur->child) {
-                json_walk(cur->child, key ? key : parent, depth + 1, lf, st);
+                json_walk(cur->child, key, depth + 1, lf, st);
             }
         } else if (cJSON_IsArray(cur)) {
             char *arrbuf = NULL;
@@ -292,7 +313,8 @@ void *JSON_Decoder_Exec(Eventinfo *lf)
         return (NULL);
     }
 
-    root = cJSON_Parse(input);
+    /* Require full consumption of the event (only trailing whitespace allowed). */
+    root = cJSON_ParseWithOpts(input, NULL, 1);
     if (!root) {
         debug2("%s: JSON_Decoder: input is not valid JSON.", ARGV0);
         return (NULL);
