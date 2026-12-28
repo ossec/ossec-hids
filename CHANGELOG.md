@@ -10,6 +10,7 @@ Scott R. Shinn (https://www.atomicorp.com)
 - @carfeii
 - @inanna-malick
 - @mari0d
+- @shazaum
 - @atomicturtle
 
 **Release Notes**
@@ -46,6 +47,8 @@ Scott R. Shinn (https://www.atomicorp.com)
 - @atomicturtle - [PR 2522](https://github.com/ossec/ossec-hids/pull/2522) - Fix remaining reliability bugs: ``__gethour()`` out-of-bounds read on trailing colon, ``ossec-csyslogd`` TCP peer-close detection before send, ``ossec-monitord`` ``StartMQ()`` reconnect after ``analysisd`` restart, ``report_changes`` orphaned snapshot quota pruning, and ``srandom_init()`` before chroot in ``ossec-monitord`` and ``ossec-reportd`` (ANT-2026-V1DBTBR2, ANT-2026-XMPYSK17, ANT-2026-3GVJO3BL, ANT-2026-CED2LGMA, ANT-2026-I7EVR6SK)
 - @atomicturtle - [PR 2523](https://github.com/ossec/ossec-hids/pull/2523) - Add ``report_changes`` file content diffs on the Windows agent. Normalized local paths are stored under ``queue/diff/local/<sha256>/``. ``fc.exe /n /t`` runs with no shell, a 512 MiB job memory cap, an output cap, and the existing ``syscheck.diff_max_time`` budget. Its output is converted to the same ``<`` / ``---`` / ``>`` alert text as Unix ``diff(1)``, with the same truncation. ``queue/diff`` allows only SYSTEM and Administrators. A failed alert delivery restores the previous snapshot so a retry still includes the diff
 - @atomicturtle - [PR 2524](https://github.com/ossec/ossec-hids/pull/2524) - Fill ``$(field)`` in a rule ``<description>`` when the alert is written. The text stored on the rule stays the template, because that string is shared by every event and match thread. Each alert keeps its own filled copy for the log, JSON, Prelude, and logtest output. A newline inside a substituted value becomes a space so it cannot split the alert record
+- @atomicturtle - [PR 2525](https://github.com/ossec/ossec-hids/pull/2525) - Correct ``SECURITY.md`` supported versions to 4.5.1
+- @shazaum - [PR 2526](https://github.com/ossec/ossec-hids/pull/2526) - Add opt-in parallel host check worker pool to ``ossec-agentlessd`` via ``<threads>`` / ``<max_threads>`` (default ``1`` preserves serial behavior; refs [#1753](https://github.com/ossec/ossec-hids/issues/1753))
 - @atomicturtle - [PR 2488](https://github.com/ossec/ossec-hids/pull/2488), [PR 2489](https://github.com/ossec/ossec-hids/pull/2489), [PR 2490](https://github.com/ossec/ossec-hids/pull/2490), [PR 2491](https://github.com/ossec/ossec-hids/pull/2491), [PR 2492](https://github.com/ossec/ossec-hids/pull/2492), [PR 2493](https://github.com/ossec/ossec-hids/pull/2493), [PR 2494](https://github.com/ossec/ossec-hids/pull/2494), [PR 2495](https://github.com/ossec/ossec-hids/pull/2495) - Bug-fix batches across ``analysisd``, ``logcollector``, ``syscheckd``/``rootcheck``, ``remoted``/``agentd``, ``authd``, ``maild``/``execd``/``os_xml``, and ``csyslogd``/DNS resolver
 
 **Upgrade notes**
