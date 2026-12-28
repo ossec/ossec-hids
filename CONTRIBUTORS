@@ -1,4 +1,4 @@
-OSSEC v4.5.0
+OSSEC v4.6.0
 Copyright (C) 2026 Atomicorp, Inc.
 Copyright (C) 2009 Trend Micro Inc.
 
@@ -60,6 +60,9 @@ who helped us since our first release (0.1).
   - Neil Garratt <ngarratt@gmail.com>
   - Stanislav Kysel <staskysel+baculagit@gmail.com>
   - Logan Mitchell <loganmitchell2011@gmail.com>
+  - Renato dos Santos (@shazaum)
+  - @bearxy123
+  - @AdUser
 
 -Testing/Patches Rules and other contributions.
   - Cédric Bleimling <cedri@dryades.org
@@ -104,6 +107,10 @@ who helped us since our first release (0.1).
   - Ralf Spenneberg <ralf@os-t.de>
   - Darren Worrall <darren@iweb.co.uk>
   - aalberdi <aalberdi@indra.es>
+  - Inanna Malick (@inanna-malick)
+  - Mario R. De Tore (@mari0d)
+  - @TristanInSec
+  - @carfeii
 
 
 -Translations
