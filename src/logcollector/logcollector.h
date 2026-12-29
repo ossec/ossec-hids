@@ -89,6 +89,12 @@ void *read_multiline(int pos, int *rc, int drop_it);
 /* read indented multi line logs */
 void *read_multiline_indented(int pos, int *rc, int drop_it);
 
+/* read variable-length multi-line logs matched by <multiline_regex> */
+void *read_multiline_regex(int pos, int *rc, int drop_it);
+void logcollector_multiline_regex_flush_if_expired(int pos, time_t now);
+void logcollector_multiline_regex_flush(int pos);
+void logcollector_multiline_regex_free(int pos);
+
 /* Read DJB multilog format */
 /* Initializes multilog */
 int init_djbmultilog(int pos);

@@ -15,6 +15,18 @@
 #define VCHECK_FILES    64
 #define DATE_MODIFIED   1
 
+/* Variable-length multiline regex modes */
+#define ML_MATCH_START         0
+#define ML_MATCH_ALL           1
+#define ML_MATCH_END           2
+
+#define ML_REPLACE_WSPACE      0
+#define ML_REPLACE_NO_REPLACE  1
+#define ML_REPLACE_NONE        2
+
+#define ML_DEFAULT_TIMEOUT     5
+#define ML_MAX_TIMEOUT         3600
+
 /* For ino_t and uint64_t */
 #include <sys/types.h>
 #include <stdint.h>
@@ -75,6 +87,12 @@ typedef struct _logreader {
     /* Incomplete multi-line:N group pending at EOF (ANT-2026-N9GI9MJA). */
     int ml_lines;
     time_t ml_since;
+    /* Variable-length multiline regex configuration and runtime state. */
+    char *multiline_regex;
+    char multiline_match;
+    char multiline_replace;
+    int multiline_timeout;
+    void *multiline_state;
 } logreader;
 
 typedef struct _logreader_config {

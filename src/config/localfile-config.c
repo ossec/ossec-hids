@@ -50,6 +50,10 @@ int Read_Localfile(XML_NODE node, void *d1, __attribute__((unused)) void *d2)
     unsigned int pl = 0;
     unsigned int i = 0;
     unsigned int glob_set = 0;
+    char *saved_ml_re = NULL;
+    char saved_ml_match = ML_MATCH_START;
+    char saved_ml_replace = ML_REPLACE_WSPACE;
+    int saved_ml_timeout = ML_DEFAULT_TIMEOUT;
 
     /* XML Definitions */
     const char *xml_localfile_location = "location";
@@ -59,6 +63,7 @@ int Read_Localfile(XML_NODE node, void *d1, __attribute__((unused)) void *d2)
     const char *xml_localfile_alias = "alias";
     const char *xml_localfile_future = "only-future-events";
     const char *xml_localfile_query = "query";
+    const char *xml_localfile_ml_regex = "multiline_regex";
 
     logreader *logf;
     logreader_config *log_config;
@@ -101,6 +106,81 @@ int Read_Localfile(XML_NODE node, void *d1, __attribute__((unused)) void *d2)
             }
         } else if (strcmp(node[i]->element, xml_localfile_query) == 0) {
             os_strdup(node[i]->content, logf[pl].query);
+        } else if (strcmp(node[i]->element, xml_localfile_ml_regex) == 0) {
+            OSPcre2 test_re;
+            int att = 0;
+
+            if (node[i]->content[0] == '\0') {
+                merror(XML_VALUENULL, __local_name, node[i]->element);
+                return (OS_INVALID);
+            }
+            memset(&test_re, 0, sizeof(test_re));
+            if (!OSPcre2_Compile(node[i]->content, &test_re, 0)) {
+                merror(XML_VALUEERR, __local_name, node[i]->element,
+                       node[i]->content);
+                return (OS_INVALID);
+            }
+            OSPcre2_FreePattern(&test_re);
+
+            free(logf[pl].multiline_regex);
+            os_strdup(node[i]->content, logf[pl].multiline_regex);
+            logf[pl].multiline_match = ML_MATCH_START;
+            logf[pl].multiline_replace = ML_REPLACE_WSPACE;
+            logf[pl].multiline_timeout = ML_DEFAULT_TIMEOUT;
+
+            if (node[i]->attributes && node[i]->values) {
+                while (node[i]->attributes[att] && node[i]->values[att]) {
+                    if (strcmp(node[i]->attributes[att], "match") == 0) {
+                        if (strcmp(node[i]->values[att], "start") == 0) {
+                            logf[pl].multiline_match = ML_MATCH_START;
+                        } else if (strcmp(node[i]->values[att], "all") == 0) {
+                            logf[pl].multiline_match = ML_MATCH_ALL;
+                        } else if (strcmp(node[i]->values[att], "end") == 0) {
+                            logf[pl].multiline_match = ML_MATCH_END;
+                        } else {
+                            merror(XML_VALUEERR, __local_name,
+                                   node[i]->attributes[att],
+                                   node[i]->values[att]);
+                            return (OS_INVALID);
+                        }
+                    } else if (strcmp(node[i]->attributes[att], "replace") == 0) {
+                        if (strcmp(node[i]->values[att], "wspace") == 0) {
+                            logf[pl].multiline_replace = ML_REPLACE_WSPACE;
+                        } else if (strcmp(node[i]->values[att], "no-replace") == 0) {
+                            logf[pl].multiline_replace = ML_REPLACE_NO_REPLACE;
+                        } else if (strcmp(node[i]->values[att], "none") == 0) {
+                            logf[pl].multiline_replace = ML_REPLACE_NONE;
+                        } else {
+                            merror(XML_VALUEERR, __local_name,
+                                   node[i]->attributes[att],
+                                   node[i]->values[att]);
+                            return (OS_INVALID);
+                        }
+                    } else if (strcmp(node[i]->attributes[att], "timeout") == 0) {
+                        char *endp = NULL;
+                        long tval;
+                        errno = 0;
+                        tval = strtol(node[i]->values[att], &endp, 10);
+                        if (errno != 0 || !endp || endp == node[i]->values[att] ||
+                                *endp != '\0' || tval < 1 || tval > ML_MAX_TIMEOUT) {
+                            merror(XML_VALUEERR, __local_name,
+                                   node[i]->attributes[att],
+                                   node[i]->values[att]);
+                            return (OS_INVALID);
+                        }
+                        logf[pl].multiline_timeout = (int)tval;
+                    } else {
+                        merror(XML_INVELEM, __local_name,
+                               node[i]->attributes[att]);
+                        return (OS_INVALID);
+                    }
+                    att++;
+                }
+            }
+            saved_ml_re = logf[pl].multiline_regex;
+            saved_ml_match = logf[pl].multiline_match;
+            saved_ml_replace = logf[pl].multiline_replace;
+            saved_ml_timeout = logf[pl].multiline_timeout;
         } else if (strcmp(node[i]->element, xml_localfile_command) == 0) {
             /* We don't accept remote commands from the manager - just in case */
             if (log_config->agent_cfg == 1 && log_config->accept_remote == 0) {
@@ -344,6 +424,7 @@ int Read_Localfile(XML_NODE node, void *d1, __attribute__((unused)) void *d2)
             } else if (strcmp(logf[pl].logformat, "modsec-audit") == 0) {
             } else if (strcmp(logf[pl].logformat, "journald") == 0) {
             } else if (strcmp(logf[pl].logformat, "multi-line_indented") == 0) {
+            } else if (strcmp(logf[pl].logformat, "multi-line-regex") == 0) {
             } else if (strncmp(logf[pl].logformat, "multi-line", 10) == 0) {
                 int x = 0;
                 char *lines = logf[pl].logformat + 10;
@@ -399,6 +480,10 @@ int Read_Localfile(XML_NODE node, void *d1, __attribute__((unused)) void *d2)
     /* Validate glob entries */
     if (glob_set) {
         char *format;
+        char *ml_re = saved_ml_re;
+        char ml_match = saved_ml_match;
+        char ml_replace = saved_ml_replace;
+        int ml_timeout = saved_ml_timeout;
 
         /* Get log format */
         if (logf[pl].logformat) {
@@ -428,20 +513,39 @@ int Read_Localfile(XML_NODE node, void *d1, __attribute__((unused)) void *d2)
                 os_strdup(format, logf[i].logformat);
             }
 
+            if (ml_re) {
+                if (logf[i].multiline_regex == NULL) {
+                    os_strdup(ml_re, logf[i].multiline_regex);
+                }
+                logf[i].multiline_match = ml_match;
+                logf[i].multiline_replace = ml_replace;
+                logf[i].multiline_timeout = ml_timeout;
+            }
         }
 
-        /* A format given after the location sits on the empty slot that
-         * ends the list; it was copied to the entries above.
+        /* A format or option given after the location sits on the empty slot
+         * that ends the list; it was copied to the entries above.
          */
         if (!logf[pl + 1].file && logf[pl + 1].logformat) {
             free(logf[pl + 1].logformat);
             logf[pl + 1].logformat = NULL;
+        }
+        if (!logf[pl + 1].file && logf[pl + 1].multiline_regex) {
+            free(logf[pl + 1].multiline_regex);
+            logf[pl + 1].multiline_regex = NULL;
         }
     }
 
     /* Missing log format */
     if (!logf[pl].logformat) {
         merror(MISS_LOG_FORMAT, __local_name);
+        return (OS_INVALID);
+    }
+
+    if (strcmp(logf[pl].logformat, "multi-line-regex") == 0 &&
+            !logf[pl].multiline_regex) {
+        merror("%s: ERROR: 'multi-line-regex' log_format requires "
+               "<multiline_regex>.", __local_name);
         return (OS_INVALID);
     }
 

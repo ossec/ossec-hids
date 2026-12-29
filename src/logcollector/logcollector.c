@@ -114,6 +114,11 @@ static void clear_logreader_entry(int idx)
         free(logff[idx].djb_program_name);
     }
 
+    logcollector_multiline_regex_free(idx);
+    if (logff[idx].multiline_regex) {
+        free(logff[idx].multiline_regex);
+    }
+
     memset(&logff[idx], 0, sizeof(logreader));
 }
 
@@ -298,6 +303,8 @@ void LogCollectorStart()
                 logff[i].read = read_modsec_audit;
             } else if (strcmp("multi-line_indented", logff[i].logformat) == 0) {
                 logff[i].read = read_multiline_indented;
+            } else if (strcmp("multi-line-regex", logff[i].logformat) == 0) {
+                logff[i].read = read_multiline_regex;
             } else {
                 logff[i].read = read_syslog;
             }
@@ -469,6 +476,7 @@ void LogCollectorStart()
                              "ossec: File size reduced (inode remained): '%s'.",
                              logff[i].file);
                     logcollector_queue_send(msg_alert, "ossec-logcollector");
+                    logcollector_multiline_regex_flush(i);
                     fclose(logff[i].fp);
                     logff[i].fp = NULL;
                     if (handle_file(i, 0, 1) < 0) {
@@ -492,6 +500,7 @@ void LogCollectorStart()
              */
             if ((r = fgetc(logff[i].fp)) == EOF) {
                 clearerr(logff[i].fp);
+                logcollector_multiline_regex_flush_if_expired(i, time(NULL));
                 if (logff[i].file && stat(logff[i].file, &tmp_stat) == 0 &&
                     (tmp_stat.st_ino != logff[i].fd ||
                      tmp_stat.st_size < logff[i].size)) {
@@ -694,6 +703,7 @@ void LogCollectorStart()
                            ARGV0, logff[i].file);
 
                     /* Get new file */
+                    logcollector_multiline_regex_flush(i);
                     fclose(logff[i].fp);
 
 #ifdef WIN32
