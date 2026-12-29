@@ -66,6 +66,12 @@ static void test_localfile_realloc_zeroed(void)
         return;
     }
     fp = fdopen(fd, "w");
+    if (!fp) {
+        CHECK(0, "A1: fdopen failed");
+        close(fd);
+        unlink(tmpl);
+        return;
+    }
     fprintf(fp, "<ossec_config>\n");
     for (i = 0; i < 14; i++) {
         fprintf(fp,

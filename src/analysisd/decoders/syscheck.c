@@ -297,9 +297,13 @@ static void DB_SetEntrySum(sk_db_entry *ent, const char *prefix_sum)
     os_strdup(prefix_sum, ent->prefix_sum);
 }
 
+/* Forward declaration for write-site stat tracking. */
+static void DB_RecordStat(int agent_id, FILE *fp);
+
 /* Quietly comment the old DB line and append the new checksum (new baseline). */
-static int DB_QuietUpdate(const char *f_name, const char *c_sum, Eventinfo *lf,
-                          FILE *fp, sk_db_entry *db_entry, int log_maint)
+static int DB_QuietUpdate(int agent_id, const char *f_name, const char *c_sum,
+                          Eventinfo *lf, FILE *fp, sk_db_entry *db_entry,
+                          int log_maint)
 {
     char new_prefix[OS_MAXSTR + 1];
     fpos_t new_pos;
@@ -331,6 +335,7 @@ static int DB_QuietUpdate(const char *f_name, const char *c_sum, Eventinfo *lf,
         lf->data = NULL;
         return (0);
     }
+    DB_RecordStat(agent_id, fp);
     if (db_entry) {
         db_entry->pos = new_pos;
         DB_SetEntrySum(db_entry, new_prefix);
@@ -490,6 +495,12 @@ static void DB_RecordStat(int agent_id, FILE *fp)
     struct stat st;
 
     if (!fp || fstat(fileno(fp), &st) != 0) {
+        return;
+    }
+    /* Never snapshot a concurrent external unlink or truncation as our own
+     * state; preserve the previous size so DB_CheckReplaced() reloads. */
+    if (st.st_nlink == 0 ||
+            (sk_agent_stat_valid[agent_id] && st.st_size < sk_agent_size[agent_id])) {
         return;
     }
     sk_agent_size[agent_id] = st.st_size;
@@ -927,8 +938,8 @@ static sk_db_entry *DB_GetOrCreateIndexEntry(int agent_id, const char *f_name)
 /* Process a located syscheck db entry. sdb.buf holds the prefix sum and
  * sdb.init_pos points at the line in fp. Returns 0 if checksum matched,
  * 1 if a change alert was generated. */
-static int DB_ProcessFoundEntry(const char *f_name, const char *c_sum,
-                                Eventinfo *lf, FILE *fp,
+static int DB_ProcessFoundEntry(int agent_id, const char *f_name,
+                                const char *c_sum, Eventinfo *lf, FILE *fp,
                                 sk_db_entry *db_entry, int maintenance)
 {
     int p = 0;
@@ -951,12 +962,12 @@ static int DB_ProcessFoundEntry(const char *f_name, const char *c_sum,
     /* Placeholder-only hash transitions (xxx -> real) are not integrity
      * events; update the DB quietly so future scans stay clean (#1590/#1704). */
     if (!fim_sum_has_real_change(saved_sum, c_sum)) {
-        return DB_QuietUpdate(f_name, c_sum, lf, fp, db_entry, 0);
+        return DB_QuietUpdate(agent_id, f_name, c_sum, lf, fp, db_entry, 0);
     }
 
     /* During FIM maintenance, accept the new checksum as baseline with no alert. */
     if (maintenance) {
-        return DB_QuietUpdate(f_name, c_sum, lf, fp, db_entry, 1);
+        return DB_QuietUpdate(agent_id, f_name, c_sum, lf, fp, db_entry, 1);
     }
 
 
@@ -1039,6 +1050,7 @@ static int DB_ProcessFoundEntry(const char *f_name, const char *c_sum,
             lf->data = NULL;
             return (0);
         }
+        DB_RecordStat(agent_id, fp);
         if (db_entry) {
             db_entry->pos = new_pos;
             DB_SetEntrySum(db_entry, new_prefix);
@@ -1394,7 +1406,7 @@ static int DB_SearchLinear(const char *f_name, const char *c_sum, Eventinfo *lf,
             continue;
         }
 
-        return DB_ProcessFoundEntry(f_name, c_sum, lf, fp,
+        return DB_ProcessFoundEntry(agent_id, f_name, c_sum, lf, fp,
                                     DB_GetOrCreateIndexEntry(agent_id, f_name),
                                     maintenance);
     }
@@ -1438,8 +1450,8 @@ static int DB_Search(const char *f_name, const char *c_sum, Eventinfo *lf)
             strncpy(sdb.buf, db_entry->prefix_sum, OS_MAXSTR);
             sdb.buf[OS_MAXSTR] = '\0';
             sdb.init_pos = db_entry->pos;
-            result = DB_ProcessFoundEntry(f_name, c_sum, lf, fp, db_entry,
-                                          maintenance);
+            result = DB_ProcessFoundEntry(agent_id, f_name, c_sum, lf, fp,
+                                          db_entry, maintenance);
             goto out;
         }
 
@@ -1486,6 +1498,7 @@ static int DB_Search(const char *f_name, const char *c_sum, Eventinfo *lf)
 
         fprintf(fp, row_fmt, c_sum, (long int)lf->time, f_name);
         fflush(fp);
+        DB_RecordStat(agent_id, fp);
     }
 
     if (maintenance) {
@@ -1610,9 +1623,6 @@ static int DB_Search(const char *f_name, const char *c_sum, Eventinfo *lf)
     result = 0;
 
 out:
-    /* Remember current db size/mtime so external in-place edits
-     * (syscheck_control -z / -Z) trigger a reload (see DB_CheckReplaced). */
-    DB_RecordStat(agent_id, fp);
 #ifndef WIN32
     os_mutex_unlock(&sk_agent_mutex[agent_id]);
 #endif
