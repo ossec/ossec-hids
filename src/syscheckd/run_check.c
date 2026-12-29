@@ -605,7 +605,7 @@ static void fim_i64_to_str(int64_t v, char *buf, size_t sz)
 }
 
 #ifdef WIN32
-void fim_format_ext_fields(const struct stat *st, HANDLE hFile, PSID pSidOwner,
+void fim_format_ext_fields(const struct stat *st, HANDLE hFile, void *pSidOwner,
                            int check_owner, int check_group,
                            int check_mtime, int check_inode,
                            int prefix_slots,

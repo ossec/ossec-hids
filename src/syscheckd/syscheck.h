@@ -54,7 +54,7 @@ const char *fim_msg_name(const char *path);
 
 /* Format optional extended FIM sum fields (:mtime:inode:uname:gname). */
 #ifdef WIN32
-void fim_format_ext_fields(const struct stat *st, HANDLE hFile, PSID pSidOwner,
+void fim_format_ext_fields(const struct stat *st, HANDLE hFile, void *pSidOwner,
                            int check_owner, int check_group,
                            int check_mtime, int check_inode,
                            int prefix_slots,
