@@ -69,45 +69,21 @@ int Read_Localfile(XML_NODE node, void *d1, __attribute__((unused)) void *d2)
     if (!log_config->config) {
         os_calloc(2, sizeof(logreader), log_config->config);
         logf = log_config->config;
-        logf[0].file = NULL;
-        logf[0].command = NULL;
-        logf[0].alias = NULL;
-        logf[0].logformat = NULL;
-        logf[0].future = 0;
-        logf[0].query = NULL;
-        logf[1].file = NULL;
-        logf[1].command = NULL;
-        logf[1].alias = NULL;
-        logf[1].logformat = NULL;
-        logf[1].future = 0;
-        logf[1].query = NULL;
+        init_empty_logreader(&logf[0]);
+        init_empty_logreader(&logf[1]);
     } else {
         logf = log_config->config;
         while (logf[pl].file != NULL) {
             pl++;
         }
 
-        /* Allocate more memory */
+        /* Allocate more memory and zero both the slot we are about to fill
+         * and the new sentinel slot (os_realloc does not clear memory). */
         os_realloc(logf, (pl + 2)*sizeof(logreader), log_config->config);
         logf = log_config->config;
-        logf[pl + 1].file = NULL;
-        logf[pl + 1].command = NULL;
-        logf[pl + 1].alias = NULL;
-        logf[pl + 1].logformat = NULL;
-        logf[pl + 1].future = 0;
-        logf[pl + 1].query = NULL;
+        init_empty_logreader(&logf[pl]);
+        init_empty_logreader(&logf[pl + 1]);
     }
-
-    logf[pl].file = NULL;
-    logf[pl].command = NULL;
-    logf[pl].alias = NULL;
-    logf[pl].logformat = NULL;
-    logf[pl].future = 0;
-    logf[pl].query = NULL;
-    logf[pl].fp = NULL;
-    logf[pl].ffile = NULL;
-    logf[pl].djb_program_name = NULL;
-    logf[pl].ign = 360;
 
 
     /* Search for entries related to files */

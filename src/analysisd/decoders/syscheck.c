@@ -63,6 +63,9 @@ static OSHash *sk_agent_index[MAX_AGENTS + 1];
 /* Set when an entry could not be indexed, so an index miss proves nothing. */
 static int sk_agent_index_incomplete[MAX_AGENTS + 1];
 static off_t sk_agent_size[MAX_AGENTS + 1];
+static time_t sk_agent_mtime[MAX_AGENTS + 1];
+static long sk_agent_mtime_nsec[MAX_AGENTS + 1];
+static char sk_agent_stat_valid[MAX_AGENTS + 1];
 
 /*
  * One decoder per syscheck event type. An event keeps pointing at its decoder
@@ -173,6 +176,9 @@ void SyscheckInit()
             sk_agent_index[i] = NULL;
             sk_agent_index_incomplete[i] = 0;
             sk_agent_size[i] = 0;
+            sk_agent_mtime[i] = 0;
+            sk_agent_mtime_nsec[i] = 0;
+            sk_agent_stat_valid[i] = 0;
             sk_agent_cp[i][0] = '0';
             sk_agent_maint[i][0] = '?';
             sk_agent_has_db_start[i] = 0;
@@ -191,6 +197,9 @@ void SyscheckInit()
         sk_agent_index[i] = NULL;
         sk_agent_index_incomplete[i] = 0;
         sk_agent_size[i] = 0;
+        sk_agent_mtime[i] = 0;
+        sk_agent_mtime_nsec[i] = 0;
+        sk_agent_stat_valid[i] = 0;
         sk_agent_cp[i][0] = '0';
         sk_agent_maint[i][0] = '?';
         sk_agent_has_db_start[i] = 0;
@@ -464,26 +473,77 @@ static void DB_FreeIndex(int agent_id)
  * re-read the completed marker and reopen the path if it was unlinked.
  * Called with sk_agent_mutex[agent_id] held.
  */
+static long DB_StatMtimeNsec(const struct stat *st)
+{
+#if defined(__linux__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+    return (long)st->st_mtim.tv_nsec;
+#elif defined(__APPLE__)
+    return (long)st->st_mtimespec.tv_nsec;
+#else
+    (void)st;
+    return (0);
+#endif
+}
+
+static void DB_RecordStat(int agent_id, FILE *fp)
+{
+    struct stat st;
+
+    if (!fp || fstat(fileno(fp), &st) != 0) {
+        return;
+    }
+    sk_agent_size[agent_id] = st.st_size;
+    sk_agent_mtime[agent_id] = st.st_mtime;
+    sk_agent_mtime_nsec[agent_id] = DB_StatMtimeNsec(&st);
+    sk_agent_stat_valid[agent_id] = 1;
+}
+
+/*
+ * Check whether the open db file was unlinked, truncated (syscheck_control -u),
+ * or modified in place (syscheck_control -z / -Z). Drop the cached index so
+ * analysisd reloads the updated rows on the next event.
+ * Called with sk_agent_mutex[agent_id] held.
+ */
 static void DB_CheckReplaced(int agent_id, const char *agent)
 {
     struct stat st;
     FILE *fp;
+    int replaced = 0;
+    int modified = 0;
+    long cur_nsec;
 
     if (!sk_agent_fps[agent_id]) {
         sk_agent_fps[agent_id] = DB_Open(agent);
         return;
     }
 
-    if (fstat(fileno(sk_agent_fps[agent_id]), &st) != 0 ||
-            (st.st_nlink > 0 && st.st_size >= sk_agent_size[agent_id])) {
+    if (fstat(fileno(sk_agent_fps[agent_id]), &st) != 0) {
+        return;
+    }
+
+    cur_nsec = DB_StatMtimeNsec(&st);
+    if (st.st_nlink == 0 || st.st_size < sk_agent_size[agent_id]) {
+        replaced = 1;
+    } else if (sk_agent_stat_valid[agent_id] &&
+               (st.st_size != sk_agent_size[agent_id] ||
+                st.st_mtime != sk_agent_mtime[agent_id] ||
+                cur_nsec != sk_agent_mtime_nsec[agent_id])) {
+        modified = 1;
+    }
+
+    if (!replaced && !modified) {
         return;
     }
 
     merror("%s: INFO: Integrity database of '%s' was %s, reloading it.",
-           ARGV0, agent, st.st_nlink > 0 ? "cleared" : "removed");
+           ARGV0, agent,
+           st.st_nlink == 0 ? "removed" : (replaced ? "cleared" : "modified"));
 
     DB_FreeIndex(agent_id);
     sk_agent_size[agent_id] = 0;
+    sk_agent_mtime[agent_id] = 0;
+    sk_agent_mtime_nsec[agent_id] = 0;
+    sk_agent_stat_valid[agent_id] = 0;
     sk_agent_cp[agent_id][0] = __iscompleted(agent) ? '1' : '0';
 
     if (st.st_nlink == 0) {
@@ -831,6 +891,7 @@ static void DB_BuildIndex(int agent_id, FILE *fp)
     }
 
     fseek(fp, 0, SEEK_SET);
+    DB_RecordStat(agent_id, fp);
 }
 
 
@@ -1549,14 +1610,9 @@ static int DB_Search(const char *f_name, const char *c_sum, Eventinfo *lf)
     result = 0;
 
 out:
-    {
-        struct stat st;
-
-        /* Remember how far the db has grown (see DB_CheckReplaced) */
-        if (fstat(fileno(fp), &st) == 0 && st.st_size > sk_agent_size[agent_id]) {
-            sk_agent_size[agent_id] = st.st_size;
-        }
-    }
+    /* Remember current db size/mtime so external in-place edits
+     * (syscheck_control -z / -Z) trigger a reload (see DB_CheckReplaced). */
+    DB_RecordStat(agent_id, fp);
 #ifndef WIN32
     os_mutex_unlock(&sk_agent_mutex[agent_id]);
 #endif

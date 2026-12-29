@@ -198,7 +198,8 @@ REGRESSION_BINS = \
 	issue_analysisd_bugs \
 	issue_win_rootcheck_bugs \
 	issue_remaining_ordinary_bugs \
-	issue_win_file_diff
+	issue_win_file_diff \
+	issue_460_qa_fixes
 
 .PHONY: all check clean
 
@@ -2168,6 +2169,21 @@ issue_win_file_diff: tests/regressions/issue_win_file_diff.c syscheckd/seechange
 		-Wl,--start-group shared.a os_crypto.a os_regex.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
+issue_460_qa_fixes: tests/regressions/issue_460_qa_fixes.c \
+		analysisd/decoders/syscheck.c shared/read-agents.c \
+		config/localfile-config.c config.a shared.a
+	$(CC) $(CFLAGS) -DOSSEC_SYSCHECK_TEST -DSYSCHECK_DIR=\"queue/syscheck\" \
+		-I./analysisd -c analysisd/decoders/syscheck.c \
+		-o analysisd/decoders/syscheck-460qa.o
+	$(CC) $(CFLAGS) -DSYSCHECK_DIR=\"queue/syscheck\" \
+		-c shared/read-agents.c -o shared/read-agents-460qa.o
+	$(CC) $(CFLAGS) -I./analysisd -o $@ \
+		tests/regressions/issue_460_qa_fixes.c \
+		analysisd/decoders/syscheck-460qa.o \
+		shared/read-agents-460qa.o \
+		-Wl,--start-group config.a shared.a os_regex.a os_xml.a os_net.a os_crypto.a os_zlib.a libcJSON.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto -lz
+
 clean:
 	rm -f $(REGRESSION_BINS) config-pund.a \
 		os_execd/timeout_dup-snx.o \
@@ -2266,6 +2282,7 @@ clean:
 		syscheckd/fim_reconcile-wfu.o syscheckd/run_check-wfu.o \
 		syscheckd/syscheck_path-wfu.o shared/win_path-wfu.o \
 		analysisd/decoders/syscheck-2508.o shared/read-agents-2508.o \
+		analysisd/decoders/syscheck-460qa.o shared/read-agents-460qa.o \
 		analysisd/fts-adlow.o analysisd/decoders/hostinfo-adlow.o analysisd/dodiff-adlow.o \
 		os_csyslogd/csyslog_tls-cslow.o os_csyslogd/csyslog_send-cslow.o \
 		os_dbd/alert-mdlow.o rootcheck/common-mdlow.o monitord/compress_log-mdlow.o \

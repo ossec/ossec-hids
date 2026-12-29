@@ -289,6 +289,8 @@ static int _do_print_file_syscheck(FILE *fp, const char *fname, int update_count
             if (update_counter) {
                 const char *prefix = (update_counter == 2) ? "!!?" : "!++";
                 int write_ok = 0;
+                struct stat before_st;
+                int have_before_st = (fstat(fileno(fp), &before_st) == 0);
 
                 /* A 3-byte overwrite of "!+++" would leave the extra '+'
                  * in the checksum ("!!?+..."). Rewrite the prefix and keep
@@ -313,6 +315,36 @@ static int _do_print_file_syscheck(FILE *fp, const char *fname, int update_count
                            fprintf(fp, "%s", prefix) > 0) {
                     write_ok = 1;
                 }
+
+                if (write_ok && fflush(fp) != 0) {
+                    write_ok = 0;
+                }
+
+                /* Ensure mtime advances even when -z/-Z runs inside the same
+                 * coarse kernel timestamp tick as analysisd's write, so
+                 * DB_CheckReplaced() reloads the in-memory index immediately. */
+#if defined(__linux__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+                if (write_ok && have_before_st) {
+                    struct stat after_st;
+                    if (fstat(fileno(fp), &after_st) == 0 &&
+                            after_st.st_mtim.tv_sec == before_st.st_mtim.tv_sec &&
+                            after_st.st_mtim.tv_nsec == before_st.st_mtim.tv_nsec) {
+                        struct timespec ts[2];
+                        ts[0].tv_sec = 0;
+                        ts[0].tv_nsec = UTIME_OMIT;
+                        ts[1] = after_st.st_mtim;
+                        if (ts[1].tv_nsec < 999999999L) {
+                            ts[1].tv_nsec++;
+                        } else {
+                            ts[1].tv_sec++;
+                            ts[1].tv_nsec = 0;
+                        }
+                        (void)futimens(fileno(fp), ts);
+                    }
+                }
+#else
+                (void)have_before_st;
+#endif
 
                 if (!write_ok) {
                     if (!(csv_output || json_output))
