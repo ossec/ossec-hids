@@ -182,9 +182,13 @@ void remove_control_characters(char *str);
  * string length intact so preceding escape backslashes remain paired). */
 void replace_control_characters(char *str, char replacement);
 
-/* When preserve_nl is non-zero, '\\n' and '\\t' are kept (syscheck
- * report_changes / ACL framing). Other C0 and DEL are still removed. */
-void remove_control_characters_ex(char *str, int preserve_nl);
+/* Flags for remove_control_characters_ex(). */
+#define RCC_KEEP_TAB 0x1 /* keep '\\t' (log bodies: tab-separated formats) */
+#define RCC_KEEP_NL  0x2 /* keep '\\n' (syscheck report_changes / ACL framing) */
+
+/* Remove C0 control characters and DEL in place, except those selected by
+ * keep (RCC_KEEP_* flags; 0 removes all). */
+void remove_control_characters_ex(char *str, int keep);
 
 /* True for local "syscheck" / "syscheck-registry", or the module after the
  * last "->" in an agent location ("(name) ip->syscheck"). */

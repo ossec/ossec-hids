@@ -2011,7 +2011,7 @@ int OS_IsSyscheckLocation(const char *location)
     return (0);
 }
 
-void remove_control_characters_ex(char *str, int preserve_nl) {
+void remove_control_characters_ex(char *str, int keep) {
     int len;
     int i, j;
 
@@ -2024,9 +2024,12 @@ void remove_control_characters_ex(char *str, int preserve_nl) {
     for (i = 0, j = 0; i < len; i++) {
         char c = str[i];
 
-        /* Syscheck report_changes / Windows ACL text use '\n' as the
-         * path/diff separator (#2359). Keep tab too for diff bodies. */
-        if (preserve_nl && (c == '\n' || c == '\t')) {
+        /* A tab cannot split a line of alerts.log, archives.log or the FTS
+         * queue, and tab-separated formats (Snare MSWinEventLog, MySQL,
+         * TSV) need it to decode. '\n' is kept only for syscheck
+         * report_changes / Windows ACL framing (#2359). */
+        if ((c == '\t' && (keep & RCC_KEEP_TAB)) ||
+                (c == '\n' && (keep & RCC_KEEP_NL))) {
             str[j++] = c;
             continue;
         }

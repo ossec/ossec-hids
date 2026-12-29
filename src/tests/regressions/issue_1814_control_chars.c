@@ -50,11 +50,14 @@ int main(void) {
     // - \x07 (bell, 7): Should be removed
     // - \x1B (ESC, 27): Should be removed (start of ANSI codes)
     // - \xC3\xA4 (ä, UTF-8): Should be PRESERVED
+    // - \t (tab, 9): Should be PRESERVED in the log (it cannot split a line,
+    //   and tab-separated formats such as windows-snare decode on it), but
+    //   removed from the location
     // The location is chosen by the sender as well (ANT-2026-J9QHSFRD), so
     // the same control-character rules apply to lf->location.
     snprintf(msg, sizeof(msg),
-             "1:agent1\n\x07\x1B\xC3\xA4:Test message with \n, \x07 (bell), "
-             "\x1B (ESC) and UTF-8 \xC3\xA4");
+             "1:agent1\n\t\x07\x1B\xC3\xA4:Test message with \n, \x07 (bell), "
+             "\x1B (ESC), UTF-8 \xC3\xA4 and a\ttab");
 
     Eventinfo lf;
     memset(&lf, 0, sizeof(Eventinfo));
@@ -92,6 +95,12 @@ int main(void) {
     /* Check for UTF-8 preservation (ä should remain) */
     if (!strstr(lf.full_log, "\xC3\xA4")) {
         printf("BROKEN: Valid UTF-8 characters were incorrectly removed!\n");
+        return 1;
+    }
+
+    /* Tab must survive in the log body (windows-snare, MySQL, TSV) */
+    if (!strstr(lf.full_log, "a\ttab")) {
+        printf("BROKEN: Tab was removed from the processed log!\n");
         return 1;
     }
 
