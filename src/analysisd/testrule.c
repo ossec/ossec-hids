@@ -239,18 +239,22 @@ int main(int argc, char **argv)
             if (!Config.decoders) {
                 /* Legacy loading */
                 /* Read decoders */
-                if (!ReadDecodeXML("etc/decoder.xml")) {
-                    ErrorExit(CONFIG_ERROR, ARGV0,  XML_DECODER);
+                if (!os_file_excluded("etc/decoder.xml", Config.decoder_excludes)) {
+                    if (!ReadDecodeXML("etc/decoder.xml")) {
+                        ErrorExit(CONFIG_ERROR, ARGV0,  XML_DECODER);
+                    }
                 }
 
                 /* Read local ones */
-                c = ReadDecodeXML("etc/local_decoder.xml");
-                if (!c) {
-                    if ((c != -2)) {
-                        ErrorExit(CONFIG_ERROR, ARGV0,  XML_LDECODER);
+                if (!os_file_excluded("etc/local_decoder.xml", Config.decoder_excludes)) {
+                    c = ReadDecodeXML("etc/local_decoder.xml");
+                    if (!c) {
+                        if ((c != -2)) {
+                            ErrorExit(CONFIG_ERROR, ARGV0,  XML_LDECODER);
+                        }
+                    } else {
+                        verbose("%s: INFO: Reading local decoder file.", ARGV0);
                     }
-                } else {
-                    verbose("%s: INFO: Reading local decoder file.", ARGV0);
                 }
             } else {
                 /* New loaded based on file specified in ossec.conf */

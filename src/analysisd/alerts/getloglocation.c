@@ -184,40 +184,42 @@ int OS_GetLogLocation(const Eventinfo *lf)
         _aflog = NULL;
     }
 
-    snprintf(__alogfile, OS_FLSIZE, "%s/%d/", ALERTS, lf->year);
-    if (IsDir(__alogfile) == -1)
-        if (mkdir(__alogfile, 0770) == -1) {
-            ErrorExit(MKDIR_ERROR, ARGV0, __alogfile, errno, strerror(errno));
+    if (Config.alerts_log) {
+        snprintf(__alogfile, OS_FLSIZE, "%s/%d/", ALERTS, lf->year);
+        if (IsDir(__alogfile) == -1)
+            if (mkdir(__alogfile, 0770) == -1) {
+                ErrorExit(MKDIR_ERROR, ARGV0, __alogfile, errno, strerror(errno));
+            }
+
+        snprintf(__alogfile, OS_FLSIZE, "%s/%d/%s", ALERTS, lf->year, lf->mon);
+
+        if (IsDir(__alogfile) == -1)
+            if (mkdir(__alogfile, 0770) == -1) {
+                ErrorExit(MKDIR_ERROR, ARGV0, __alogfile, errno, strerror(errno));
+            }
+
+        /* Create the logfile name */
+        snprintf(__alogfile, OS_FLSIZE, "%s/%d/%s/ossec-%s-%02d.log",
+                 ALERTS,
+                 lf->year,
+                 lf->mon,
+                 "alerts",
+                 lf->day);
+
+        _aflog = fopen(__alogfile, "a");
+
+        if (!_aflog) {
+            ErrorExit("%s: Error opening logfile: '%s'", ARGV0, __alogfile);
         }
 
-    snprintf(__alogfile, OS_FLSIZE, "%s/%d/%s", ALERTS, lf->year, lf->mon);
-
-    if (IsDir(__alogfile) == -1)
-        if (mkdir(__alogfile, 0770) == -1) {
-            ErrorExit(MKDIR_ERROR, ARGV0, __alogfile, errno, strerror(errno));
+        /* Create a symlink */
+        if ((unlink(ALERTS_DAILY)) < 0) {
+            merror("%s: ERROR: Cannot unlink file %s: %s", ARGV0, ALERTS_DAILY, strerror(errno));
         }
 
-    /* Create the logfile name */
-    snprintf(__alogfile, OS_FLSIZE, "%s/%d/%s/ossec-%s-%02d.log",
-             ALERTS,
-             lf->year,
-             lf->mon,
-             "alerts",
-             lf->day);
-
-    _aflog = fopen(__alogfile, "a");
-
-    if (!_aflog) {
-        ErrorExit("%s: Error opening logfile: '%s'", ARGV0, __alogfile);
-    }
-
-    /* Create a symlink */
-    if ((unlink(ALERTS_DAILY)) < 0) {
-        merror("%s: ERROR: Cannot unlink file %s: %s", ARGV0, ALERTS_DAILY, strerror(errno));
-    }
-
-    if (link(__alogfile, ALERTS_DAILY) == -1) {
-        ErrorExit(LINK_ERROR, ARGV0, __alogfile, ALERTS_DAILY, errno, strerror(errno));
+        if (link(__alogfile, ALERTS_DAILY) == -1) {
+            ErrorExit(LINK_ERROR, ARGV0, __alogfile, ALERTS_DAILY, errno, strerror(errno));
+        }
     }
 
     if (Config.jsonout_output) {

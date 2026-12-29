@@ -52,6 +52,9 @@ typedef struct __Config {
     /* JSONOUT Export */
     u_int8_t jsonout_output;
 
+    /* Plain-text alerts.log output (default enabled) */
+    u_int8_t alerts_log;
+
     /* Not currently used */
     u_int8_t keeplogdate;
 
@@ -89,6 +92,10 @@ typedef struct __Config {
 
     /* List of decoders */
     char **decoders;
+
+    /* Excluded rule and decoder filenames/paths */
+    char **rule_excludes;
+    char **decoder_excludes;
 
     /* Global rule hash */
     OSHash *g_rules_hash;

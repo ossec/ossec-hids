@@ -314,10 +314,12 @@ int analysisd_analyze_event(Eventinfo *lf)
                     lf->alert_id = __crt_ftell;
                     analysisd_log_io_unlock();
 #endif
-                    if (Config.custom_alert_output) {
-                        OS_CustomLog(lf, Config.custom_alert_output_format);
-                    } else {
-                        OS_Log(lf);
+                    if (Config.alerts_log) {
+                        if (Config.custom_alert_output) {
+                            OS_CustomLog(lf, Config.custom_alert_output_format);
+                        } else {
+                            OS_Log(lf);
+                        }
                     }
                     if (Config.jsonout_output) {
                         jsonout_output_event(lf);
@@ -420,10 +422,12 @@ int analysisd_analyze_event(Eventinfo *lf)
                 lf->alert_id = __crt_ftell;
                 analysisd_log_io_unlock();
 #endif
-                if (Config.custom_alert_output) {
-                    OS_CustomLog(lf, Config.custom_alert_output_format);
-                } else {
-                    OS_Log(lf);
+                if (Config.alerts_log) {
+                    if (Config.custom_alert_output) {
+                        OS_CustomLog(lf, Config.custom_alert_output_format);
+                    } else {
+                        OS_Log(lf);
+                    }
                 }
                 if (Config.jsonout_output) {
                     jsonout_output_event(lf);

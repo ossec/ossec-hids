@@ -227,6 +227,10 @@ void OS_Log(Eventinfo *lf)
         char **lasts = lf->alert_last_events;
 
         analysisd_log_io_lock();
+        if (!_aflog) {
+            analysisd_log_io_unlock();
+            return;
+        }
         fprintf(_aflog,
                 "** Alert %ld.%ld:%s - %s\n"
                 "%d %s %02d %s %s%s%s\nRule: %d (level %d) -> '%s'"
@@ -340,6 +344,13 @@ void OS_CustomLog(const Eventinfo *lf, const char *format)
      * inside a value must not be expanded again.
      */
     analysisd_log_io_lock();
+    if (!_aflog) {
+        analysisd_log_io_unlock();
+        if (escaped_log) {
+            free(escaped_log);
+        }
+        return;
+    }
     p = format;
     while (*p != '\0') {
         if (*p == '$') {
