@@ -44,6 +44,12 @@ typedef struct _logreader {
     char *command;
     char *alias;
     char future;
+    char future_set;
+    char bookmark_enabled;
+    char bookmark_dirty;
+    char bookmark_resumed;
+    uint64_t bookmark_saved_inode;
+    int64_t bookmark_saved_offset;
     /* Discard through the next newline after an over-long syslog read that
      * hit EOF mid-line (ANT-2026-RNCE3SO7). */
     char skip_to_nl;

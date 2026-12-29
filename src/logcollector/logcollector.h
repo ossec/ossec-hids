@@ -62,6 +62,22 @@ int logr_budget_exhausted(void);
 char *logr_fgets(char *str, int size, int pos, int drop_it);
 int logr_fdrain_to_newline(int pos, int drop_it);
 
+/* Persistent file bookmarks (only-future-events="no"). */
+void logcollector_bookmark_set_dir(const char *dir);
+int logcollector_bookmark_is_eligible(const logreader *lr);
+int logcollector_bookmark_load(const char *path, uint64_t *inode_out,
+                               int64_t *offset_out);
+int logcollector_bookmark_save(const char *path, uint64_t inode,
+                               int64_t offset);
+int logcollector_bookmark_apply_on_open(int i, int64_t file_size,
+                                        uint64_t file_inode);
+void logcollector_bookmark_mark(int i);
+void logcollector_bookmark_flush_all(int max_file);
+#ifndef WIN32
+void logcollector_request_shutdown(int sig);
+int logcollector_shutdown_requested(void);
+#endif
+
 /* Read syslog file */
 void *read_syslog(int pos, int *rc, int drop_it);
 

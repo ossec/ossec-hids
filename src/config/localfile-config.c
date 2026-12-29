@@ -98,6 +98,13 @@ int Read_Localfile(XML_NODE node, void *d1, __attribute__((unused)) void *d2)
         } else if (strcmp(node[i]->element, xml_localfile_future) == 0) {
             if (strcmp(node[i]->content, "yes") == 0) {
                 logf[pl].future = 1;
+                logf[pl].future_set = 1;
+            } else if (strcmp(node[i]->content, "no") == 0) {
+                logf[pl].future = 0;
+                logf[pl].future_set = 1;
+            } else {
+                merror(XML_VALUEERR, __local_name, node[i]->element, node[i]->content);
+                return (OS_INVALID);
             }
         } else if (strcmp(node[i]->element, xml_localfile_query) == 0) {
             os_strdup(node[i]->content, logf[pl].query);
@@ -399,6 +406,8 @@ int Read_Localfile(XML_NODE node, void *d1, __attribute__((unused)) void *d2)
     /* Validate glob entries */
     if (glob_set) {
         char *format;
+        char future = 0;
+        char future_set = 0;
 
         /* Get log format */
         if (logf[pl].logformat) {
@@ -408,6 +417,14 @@ int Read_Localfile(XML_NODE node, void *d1, __attribute__((unused)) void *d2)
         } else {
             merror(MISS_LOG_FORMAT, __local_name);
             return (OS_INVALID);
+        }
+
+        if (logf[pl].future_set) {
+            future = logf[pl].future;
+            future_set = 1;
+        } else if (logf[glob_set - 1].future_set) {
+            future = logf[glob_set - 1].future;
+            future_set = 1;
         }
 
         /* The last entry is always null on glob */
@@ -428,14 +445,22 @@ int Read_Localfile(XML_NODE node, void *d1, __attribute__((unused)) void *d2)
                 os_strdup(format, logf[i].logformat);
             }
 
+            if (future_set) {
+                logf[i].future = future;
+                logf[i].future_set = 1;
+            }
         }
 
-        /* A format given after the location sits on the empty slot that
-         * ends the list; it was copied to the entries above.
+        /* A format or option given after the location sits on the empty slot
+         * that ends the list; it was copied to the entries above.
          */
         if (!logf[pl + 1].file && logf[pl + 1].logformat) {
             free(logf[pl + 1].logformat);
             logf[pl + 1].logformat = NULL;
+        }
+        if (!logf[pl + 1].file && logf[pl + 1].future_set) {
+            logf[pl + 1].future = 0;
+            logf[pl + 1].future_set = 0;
         }
     }
 

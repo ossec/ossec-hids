@@ -199,7 +199,8 @@ REGRESSION_BINS = \
 	issue_win_rootcheck_bugs \
 	issue_remaining_ordinary_bugs \
 	issue_win_file_diff \
-	issue_460_qa_fixes
+	issue_460_qa_fixes \
+	issue_logcollector_bookmarks
 
 .PHONY: all check clean
 
@@ -673,22 +674,25 @@ rule_comment_fields: \
 		$(BASIC_LIBS)
 
 # ANT-2026-YGX1KKKT: read a date-based log before its name changes.
-# logcollector.c calls the rotate helpers, so this target links rotate.c too.
-# No other regression target compiles logcollector.c.
+# logcollector.c calls the rotate and bookmark helpers.
 issue_ygx1kkkt_dated_log_tail: \
 		tests/regressions/issue_ygx1kkkt_dated_log_tail.c \
-		logcollector/logcollector.c logcollector/rotate.c logcollector/logr_fgets.c shared.a
+		logcollector/logcollector.c logcollector/rotate.c logcollector/logr_fgets.c \
+		logcollector/bookmark.c shared.a os_crypto.a
 	$(CC) $(CFLAGS) -ffunction-sections -fdata-sections -I./logcollector \
 		-c logcollector/logcollector.c -o logcollector/logcollector-ygx.o
 	$(CC) $(CFLAGS) -I./logcollector \
 		-c logcollector/rotate.c -o logcollector/rotate-ygx.o
 	$(CC) $(CFLAGS) -I./logcollector \
 		-c logcollector/logr_fgets.c -o logcollector/logr_fgets-ygx.o
+	$(CC) $(CFLAGS) -I./logcollector \
+		-c logcollector/bookmark.c -o logcollector/bookmark-ygx.o
 	$(CC) $(CFLAGS) -I./logcollector -o $@ \
 		tests/regressions/issue_ygx1kkkt_dated_log_tail.c \
-		logcollector/logcollector-ygx.o logcollector/rotate-ygx.o logcollector/logr_fgets-ygx.o \
+		logcollector/logcollector-ygx.o logcollector/rotate-ygx.o \
+		logcollector/logr_fgets-ygx.o logcollector/bookmark-ygx.o \
 		-Wl,--gc-sections \
-		-Wl,--start-group shared.a os_regex.a os_net.a -Wl,--end-group \
+		-Wl,--start-group shared.a os_crypto.a os_regex.a os_net.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
 
 # ANT-2026-NCEH7RB6: do not drop the first JSON alert after rotation.
@@ -2184,6 +2188,26 @@ issue_460_qa_fixes: tests/regressions/issue_460_qa_fixes.c \
 		-Wl,--start-group config.a shared.a os_regex.a os_xml.a os_net.a os_crypto.a os_zlib.a libcJSON.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto -lz
 
+issue_logcollector_bookmarks: tests/regressions/issue_logcollector_bookmarks.c \
+		logcollector/logcollector.c logcollector/rotate.c \
+		logcollector/logr_fgets.c logcollector/bookmark.c \
+		config/localfile-config.c config.a shared.a os_crypto.a
+	$(CC) $(CFLAGS) -ffunction-sections -fdata-sections -I./logcollector \
+		-c logcollector/logcollector.c -o logcollector/logcollector-bmk.o
+	$(CC) $(CFLAGS) -I./logcollector \
+		-c logcollector/rotate.c -o logcollector/rotate-bmk.o
+	$(CC) $(CFLAGS) -I./logcollector \
+		-c logcollector/logr_fgets.c -o logcollector/logr_fgets-bmk.o
+	$(CC) $(CFLAGS) -I./logcollector \
+		-c logcollector/bookmark.c -o logcollector/bookmark-bmk.o
+	$(CC) $(CFLAGS) -I./logcollector -o $@ \
+		tests/regressions/issue_logcollector_bookmarks.c \
+		logcollector/logcollector-bmk.o logcollector/rotate-bmk.o \
+		logcollector/logr_fgets-bmk.o logcollector/bookmark-bmk.o \
+		-Wl,--gc-sections \
+		-Wl,--start-group config.a shared.a os_crypto.a os_regex.a os_xml.a os_net.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
+
 clean:
 	rm -f $(REGRESSION_BINS) config-pund.a \
 		os_execd/timeout_dup-snx.o \
@@ -2257,6 +2281,11 @@ clean:
 		logcollector/logcollector-ygx.o \
 		logcollector/rotate-ygx.o \
 		logcollector/logr_fgets-ygx.o \
+		logcollector/bookmark-ygx.o \
+		logcollector/logcollector-bmk.o \
+		logcollector/rotate-bmk.o \
+		logcollector/logr_fgets-bmk.o \
+		logcollector/bookmark-bmk.o \
 		addagent/validate-m5jt0jcl.o \
 		addagent/validate-bkswap.o \
 		os_execd/exec-mon246f3.o \
