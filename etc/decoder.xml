@@ -2214,9 +2214,9 @@ Jan  8 19:32:41 tp.lan dropbear[15165]: Pubkey auth succeeded for 'root' with ke
   -->
 <decoder name="windows-snare">
   <type>windows</type>
-  <prematch_pcre2>^MSWinEventLog\t\d\t.+\t\d+?\t[A-Za-z0-9@_-]{3}\S+ [A-Za-z0-9@_-]{3} \d{2} \d{2}</prematch_pcre2>
-  <pcre2 offset="after_prematch">^:\d{2}:\d{2} \d{4}\t(\d+?)\t(.+)</pcre2>
-  <pcre2>\t(.+)\t.+\t(.+)\t(.+)\t</pcre2>
+  <prematch_pcre2>^MSWinEventLog\t\d\t[^\t]+\t\d+\t[A-Za-z0-9@_-]{3} [A-Za-z0-9@_-]{3} \d{2} \d{2}</prematch_pcre2>
+  <pcre2 offset="after_prematch">^:\d{2}:\d{2} \d{4}\t(\d+)\t([^\t]+)</pcre2>
+  <pcre2>\t([^\t]+)\t[^\t]*\t([^\t]+)\t([^\t]+)\t</pcre2>
   <order>id, extra_data, user, status, system_name</order>
   <fts>name, id, location, user, system_name</fts>
 </decoder>

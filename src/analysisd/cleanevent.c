@@ -107,12 +107,15 @@ int OS_CleanMSG_ex(char *msg, Eventinfo *lf, time_t recv_time, int update_time_g
 
     os_strdup(msg, lf->location);
 
-    /* CVE-2020-8445: strip C0/DEL from the log body. Syscheck locations keep
-     * '\n'/'\\t' so report_changes (and ACL) framing survives DecodeSyscheck
-     * (#2359). Only DecodeSyscheck needs them: the sender chooses the
-     * location, so a "syscheck" one on any other queue keeps nothing. */
-    remove_control_characters_ex(pieces, mq_prefix == SYSCHECK_MQ &&
-                                 OS_IsSyscheckLocation(lf->location));
+    /* CVE-2020-8445: strip C0/DEL from the log body, except tab: it cannot
+     * split an alerts/archives/FTS line, and decoders such as windows-snare
+     * match on it (stripping it broke them from 3.8.0 on). Syscheck locations
+     * also keep '\n' so report_changes (and ACL) framing survives
+     * DecodeSyscheck (#2359). Only DecodeSyscheck needs it: the sender chooses
+     * the location, so a "syscheck" one on any other queue does not get it. */
+    remove_control_characters_ex(pieces, RCC_KEEP_TAB |
+                                 ((mq_prefix == SYSCHECK_MQ &&
+                                   OS_IsSyscheckLocation(lf->location)) ? RCC_KEEP_NL : 0));
 
     /* Get the log length */
     loglen = strlen(pieces) + 1;
