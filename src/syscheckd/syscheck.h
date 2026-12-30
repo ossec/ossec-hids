@@ -165,7 +165,8 @@ int c_hash_file_follow(const char *file_name, const struct stat *st,
 int c_hash_entry(DIR *parent, const char *name, const char *file_name,
                  const struct stat *st,
                  os_md5 mf_sum, os_sha1 sf_sum, os_sha256 sha256_sum);
-/* Follow a symlink entry of parent. Does not re-walk `file_name`. */
+/* Follow a symlink entry of parent. Does not re-walk `file_name`.
+ * Leaves the caller's sums unchanged when the target is not a regular file. */
 int c_hash_entry_follow(DIR *parent, const char *name, const char *file_name,
                         const struct stat *st,
                         os_md5 mf_sum, os_sha1 sf_sum, os_sha256 sha256_sum);
