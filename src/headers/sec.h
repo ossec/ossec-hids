@@ -31,6 +31,7 @@ typedef struct _keyentry {
 
     os_ip *ip;
     struct sockaddr_storage peer_info;
+    int sock; /* >= 0 when agent is connected via TCP; -1 for UDP */
     FILE *fp;
     
     ino_t inode;

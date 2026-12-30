@@ -112,6 +112,15 @@ int OS_RecvTCPBuffer(int socket, char *buffer, int sizet) __attribute__((nonnull
 int OS_SendTCP(int socket, const char *msg) __attribute__((nonnull));
 int OS_SendTCPbySize(int socket, int size, const char *msg) __attribute__((nonnull));
 
+/* Length-prefixed (4-byte LE) secure TCP framing for agent/manager messages.
+ * OS_SendSecureTCP returns 0 on success, OS_SOCKTERR on failure.
+ * OS_RecvSecureTCP returns payload length (>0), 0 on clean EOF,
+ * -2 when no data is currently available (EAGAIN/WSAEWOULDBLOCK),
+ * or -1 on error / invalid frame length.
+ */
+int OS_SendSecureTCP(int socket, uint32_t size, const char *msg);
+ssize_t OS_RecvSecureTCP(int socket, char *ret, uint32_t size);
+
 int OS_SendUnix(int socket, const char *msg, int size) __attribute__((nonnull));
 
 int OS_SendUDPbySize(int socket, int size, const char *msg) __attribute__((nonnull));

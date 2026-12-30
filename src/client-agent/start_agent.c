@@ -10,6 +10,9 @@
 #include "shared.h"
 #include "agentd.h"
 #include "os_net/os_net.h"
+#ifndef WIN32
+#include <netinet/tcp.h>
+#endif
 
 
 /* A datagram the agent rejects needs no key to send, only the server's
@@ -80,11 +83,16 @@ int connect_server(int initial_id)
     while (agt->rip[rc]) {
 
         /* Connect to any useable address of the server */
-        verbose("%s: INFO: Trying to connect to server %s, port %s.", ARGV0,
+        verbose("%s: INFO: Trying to connect to server %s, port %s (%s).", ARGV0,
                 agt->rip[rc],
-                agt->port);
+                agt->port,
+                (agt->protocol == IPPROTO_TCP) ? "TCP" : "UDP");
 
-        agt->sock = OS_ConnectUDP(agt->port, agt->rip[rc]);
+        if (agt->protocol == IPPROTO_TCP) {
+            agt->sock = OS_ConnectTCP(agt->port, agt->rip[rc]);
+        } else {
+            agt->sock = OS_ConnectUDP(agt->port, agt->rip[rc]);
+        }
 
         if (agt->sock < 0) {
             agt->sock = -1;
@@ -103,6 +111,13 @@ int connect_server(int initial_id)
                 rc = 0;
             }
         } else {
+            if (agt->protocol == IPPROTO_TCP) {
+                int one = 1;
+                (void)setsockopt(agt->sock, IPPROTO_TCP, TCP_NODELAY,
+                                 (const char *)&one, sizeof(one));
+                (void)setsockopt(agt->sock, SOL_SOCKET, SO_KEEPALIVE,
+                                 (const char *)&one, sizeof(one));
+            }
 #ifdef HPUX
             /* Set socket non-blocking on HPUX */
             // fcntl(agt->sock, O_NONBLOCK);
@@ -160,8 +175,20 @@ void start_agent(int is_startup)
         rejected = 0;
 
         /* Read until our reply comes back */
-        while (((recv_b = recv(agt->sock, buffer, OS_MAXSTR,
-                               MSG_DONTWAIT)) >= 0) || (attempts <= 5)) {
+        while (1) {
+            if (agt->protocol == IPPROTO_TCP) {
+                recv_b = OS_RecvSecureTCP(agt->sock, buffer, OS_MAXSTR);
+                if (recv_b == 0 || recv_b == -1) {
+                    /* Server closed TCP connection or invalid frame: reconnect */
+                    break;
+                }
+                if (recv_b == -2) {
+                    recv_b = -1;
+                }
+            } else {
+                recv_b = recv(agt->sock, buffer, OS_MAXSTR, MSG_DONTWAIT);
+            }
+
             if (recv_b < 0) {
                 /* No reply yet. Bound the wait so we still reach server
                  * failover (#1944).
@@ -179,6 +206,8 @@ void start_agent(int is_startup)
 
                 continue;
             }
+
+            buffer[recv_b] = '\0';
 
             /* Id of zero -- only one key allowed */
             size_t final_size = 0;

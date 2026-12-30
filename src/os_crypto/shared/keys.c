@@ -72,6 +72,7 @@ static void __chash(keystore *keys, const char *id, const char *name, char *ip, 
     keys->keyentries[keys->keysize]->local = 0;
     keys->keyentries[keys->keysize]->keyid = keys->keysize;
     keys->keyentries[keys->keysize]->global = 0;
+    keys->keyentries[keys->keysize]->sock = -1;
     keys->keyentries[keys->keysize]->fp = NULL;
     keys->keyentries[keys->keysize]->inode = 0;
     keys->keyentries[keys->keysize]->crypto_method = W_METH_AES;
@@ -376,6 +377,7 @@ int OS_UpdateKeys(keystore *keys)
         char *ip;
         time_t rcvd;
         struct sockaddr_storage peer_info;
+        int sock;
         crypt_method crypto_method;
     } *saved = NULL;
 
@@ -399,6 +401,7 @@ int OS_UpdateKeys(keystore *keys)
             }
             saved[i].rcvd = keys->keyentries[i]->rcvd;
             saved[i].peer_info = keys->keyentries[i]->peer_info;
+            saved[i].sock = keys->keyentries[i]->sock;
             saved[i].crypto_method = keys->keyentries[i]->crypto_method;
         }
     }
@@ -427,6 +430,7 @@ int OS_UpdateKeys(keystore *keys)
                     strcmp(keys->keyentries[id]->ip->ip, saved[i].ip) == 0) {
                 keys->keyentries[id]->rcvd = saved[i].rcvd;
                 keys->keyentries[id]->peer_info = saved[i].peer_info;
+                keys->keyentries[id]->sock = saved[i].sock;
                 keys->keyentries[id]->crypto_method = saved[i].crypto_method;
             }
             free(saved[i].id);

@@ -200,7 +200,8 @@ REGRESSION_BINS = \
 	issue_win_rootcheck_bugs \
 	issue_remaining_ordinary_bugs \
 	issue_win_file_diff \
-	issue_460_qa_fixes
+	issue_460_qa_fixes \
+	issue_remoted_tcp_udp
 
 .PHONY: all check clean
 
@@ -2203,6 +2204,16 @@ issue_460_qa_fixes: tests/regressions/issue_460_qa_fixes.c \
 		-Wl,--start-group config.a shared.a os_regex.a os_xml.a os_net.a os_crypto.a os_zlib.a libcJSON.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto -lz
 
+issue_remoted_tcp_udp: tests/regressions/issue_remoted_tcp_udp.c \
+		remoted/nofile.c config/remote-config.c config/client-config.c \
+		os_net/os_net.c config.a os_net.a shared.a
+	$(CC) $(CFLAGS) -I./remoted -c remoted/nofile.c -o remoted/nofile-tcpudp.o
+	$(CC) $(CFLAGS) -I./remoted -o $@ \
+		tests/regressions/issue_remoted_tcp_udp.c \
+		remoted/nofile-tcpudp.o \
+		-Wl,--start-group config.a os_net.a shared.a os_regex.a os_xml.a os_crypto.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
+
 clean:
 	rm -f $(REGRESSION_BINS) config-pund.a \
 		os_execd/timeout_dup-snx.o \
@@ -2310,4 +2321,5 @@ clean:
 		analysisd/fts-adbugs.o analysisd/cleanevent-adbugs.o analysisd/stats-adbugs.o \
 		rootcheck/rk_policy_open-winrk.o \
 		os_csyslogd/csyslog_send-rembugs.o monitord/monitor_agents-rembugs.o \
-		syscheckd/seechanges-rembugs.o
+		syscheckd/seechanges-rembugs.o \
+		remoted/nofile-tcpudp.o

@@ -122,6 +122,17 @@ void AgentdStart(const char *dir, int uid, int gid, const char *user, const char
 
     /* Monitor loop */
     while (1) {
+        if (agt->sock < 0) {
+            connect_server(agt->rip_id);
+            os_setwait();
+            start_agent(0);
+            os_delwait();
+            continue;
+        }
+
+        /* Recompute maxfd in case a reconnect assigned a higher descriptor */
+        maxfd = ((agt->sock > agt->m_queue) ? agt->sock : agt->m_queue) + 1;
+
         /* Monitor all available sockets from here */
         FD_ZERO(&fdset);
         FD_SET(agt->sock, &fdset);

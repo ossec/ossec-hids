@@ -48,13 +48,18 @@ void remoted_close_listeners(void)
     for (i = 0; i < REMOTE_LISTENERS_MAX; i++) {
         remoted_listener *listener = &remoted_listeners[i];
 
-        if (listener->netinfo == NULL) {
-            continue;
+        if (listener->netinfo != NULL) {
+            for (j = 0; j < listener->netinfo->fdcnt; j++) {
+                if (listener->netinfo->fds[j] >= 0) {
+                    close(listener->netinfo->fds[j]);
+                }
+            }
         }
-
-        for (j = 0; j < listener->netinfo->fdcnt; j++) {
-            if (listener->netinfo->fds[j] >= 0) {
-                close(listener->netinfo->fds[j]);
+        if (listener->tcp_netinfo != NULL) {
+            for (j = 0; j < listener->tcp_netinfo->fdcnt; j++) {
+                if (listener->tcp_netinfo->fds[j] >= 0) {
+                    close(listener->tcp_netinfo->fds[j]);
+                }
             }
         }
     }
@@ -148,6 +153,7 @@ int remoted_bind_listener(int position)
     listener = &remoted_listeners[position];
     listener->sock = 0;
     listener->netinfo = NULL;
+    listener->tcp_netinfo = NULL;
     listener->m_queue = -1;
     listener->peer_size = 0;
     listener->syslog_tcp_pool = NULL;
@@ -173,9 +179,26 @@ int remoted_bind_listener(int position)
 
     int ipv6_flag;
 
-    /* Bind TCP */
+    /* Bind UDP and/or TCP sockets */
     ipv6_flag = (logr.ipv6) ? logr.ipv6[position] : OS_BIND_IPV6_DEFAULT;
-    if (logr.proto[position] == IPPROTO_TCP) {
+    if (logr.conn[position] == SECURE_CONN) {
+        if (logr.proto[position] == IPPROTO_UDP ||
+                logr.proto[position] == REMOTED_PROTO_BOTH) {
+            listener->netinfo = OS_Bindportudp(logr.port[position],
+                                               logr.lip[position], ipv6_flag);
+            if (listener->netinfo->status < 0) {
+                ErrorExit(BIND_ERROR, ARGV0, logr.port[position]);
+            }
+        }
+        if (logr.proto[position] == IPPROTO_TCP ||
+                logr.proto[position] == REMOTED_PROTO_BOTH) {
+            listener->tcp_netinfo = OS_Bindporttcp(logr.port[position],
+                                                   logr.lip[position], ipv6_flag);
+            if (listener->tcp_netinfo->status < 0) {
+                ErrorExit(BIND_ERROR, ARGV0, logr.port[position]);
+            }
+        }
+    } else if (logr.proto[position] == IPPROTO_TCP) {
         listener->netinfo = OS_Bindporttcp(logr.port[position], logr.lip[position],
                                            ipv6_flag);
         if (listener->netinfo->status < 0) {
@@ -191,23 +214,31 @@ int remoted_bind_listener(int position)
 
     /* Put secure sockets in nonblocking mode so send_msg() cannot block
      * under sendmsg_mutex even on platforms where MSG_DONTWAIT is 0 (HP-UX),
-     * and so a spurious select() wakeup in HandleSecure() cannot park
-     * recvfrom().
+     * and so a spurious poll() wakeup in HandleSecure() cannot park
+     * recvfrom() or accept().
      */
     if (logr.conn[position] == SECURE_CONN) {
-        int j;
+        OSNetInfo *sets[2];
+        int s, j;
 
-        for (j = 0; j < listener->netinfo->fdcnt; j++) {
-            int fd = listener->netinfo->fds[j];
-            int flags;
-
-            if (fd < 0) {
+        sets[0] = listener->netinfo;
+        sets[1] = listener->tcp_netinfo;
+        for (s = 0; s < 2; s++) {
+            if (!sets[s]) {
                 continue;
             }
-            flags = fcntl(fd, F_GETFL, 0);
-            if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
-                ErrorExit("%s: ERROR: Unable to set secure socket nonblocking: %s",
-                          ARGV0, strerror(errno));
+            for (j = 0; j < sets[s]->fdcnt; j++) {
+                int fd = sets[s]->fds[j];
+                int flags;
+
+                if (fd < 0) {
+                    continue;
+                }
+                flags = fcntl(fd, F_GETFL, 0);
+                if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+                    ErrorExit("%s: ERROR: Unable to set secure socket nonblocking: %s",
+                              ARGV0, strerror(errno));
+                }
             }
         }
     }
@@ -223,7 +254,7 @@ void HandleRemote(int position)
     }
 
     remoted_self = &remoted_listeners[position];
-    if (remoted_self->netinfo == NULL) {
+    if (remoted_self->netinfo == NULL && remoted_self->tcp_netinfo == NULL) {
         ErrorExit("%s: Listener %d is not bound.", ARGV0, position);
     }
 

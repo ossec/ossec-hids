@@ -12,6 +12,64 @@
 #include "config.h"
 
 
+/* Parse comma-separated protocol list: "udp", "tcp", "tcp,udp", "udp,tcp".
+ * Returns IPPROTO_UDP, IPPROTO_TCP, REMOTED_PROTO_BOTH, or -1 on invalid input.
+ */
+static int parse_remote_protocol(const char *val)
+{
+    int has_udp = 0;
+    int has_tcp = 0;
+    const char *p = val;
+
+    if (!p || *p == '\0') {
+        return (-1);
+    }
+
+    while (*p != '\0') {
+        const char *start;
+        const char *end;
+        size_t len;
+
+        while (*p == ' ' || *p == '\t') {
+            p++;
+        }
+        start = p;
+        while (*p != '\0' && *p != ',') {
+            p++;
+        }
+        end = p;
+        while (end > start && (end[-1] == ' ' || end[-1] == '\t')) {
+            end--;
+        }
+        len = (size_t)(end - start);
+        if (len == 3 && strncasecmp(start, "tcp", 3) == 0) {
+            has_tcp = 1;
+        } else if (len == 3 && strncasecmp(start, "udp", 3) == 0) {
+            has_udp = 1;
+        } else {
+            return (-1);
+        }
+
+        if (*p == ',') {
+            p++;
+            if (*p == '\0') {
+                return (-1);
+            }
+        }
+    }
+
+    if (has_tcp && has_udp) {
+        return (REMOTED_PROTO_BOTH);
+    }
+    if (has_tcp) {
+        return (IPPROTO_TCP);
+    }
+    if (has_udp) {
+        return (IPPROTO_UDP);
+    }
+    return (-1);
+}
+
 /* Reads remote config */
 int Read_Remote(XML_NODE node, void *d1, __attribute__((unused)) void *d2)
 {
@@ -146,15 +204,13 @@ int Read_Remote(XML_NODE node, void *d1, __attribute__((unused)) void *d2)
                 return (OS_INVALID);
             }
         } else if (strcasecmp(node[i]->element, xml_remote_proto) == 0) {
-            if (strcasecmp(node[i]->content, "tcp") == 0) {
-                logr->proto[pl] = IPPROTO_TCP;
-            } else if (strcasecmp(node[i]->content, "udp") == 0) {
-                logr->proto[pl] = IPPROTO_UDP;
-            } else {
+            int parsed = parse_remote_protocol(node[i]->content);
+            if (parsed < 0) {
                 merror(XML_VALUEERR, __local_name, node[i]->element,
                        node[i]->content);
                 return (OS_INVALID);
             }
+            logr->proto[pl] = parsed;
         } else if (strcasecmp(node[i]->element, xml_remote_ipv6) == 0) {
             if (strcasecmp(node[i]->content, "yes") == 0) {
                 logr->ipv6[pl] = OS_BIND_IPV6_YES;
@@ -239,9 +295,43 @@ int Read_Remote(XML_NODE node, void *d1, __attribute__((unused)) void *d2)
         logr->proto[pl] = IPPROTO_UDP;
     }
 
-    /* Secure connections only run on UDP */
-    if ((logr->conn[pl] == SECURE_CONN) && (logr->proto[pl] == IPPROTO_TCP)) {
+    /* For syslog with tcp,udp, expand into two listener slots (UDP + TCP)
+     * so HandleSyslog() and HandleSyslogTCP() each run in their own thread.
+     * Secure connections handle TCP+UDP simultaneously in one listener.
+     */
+    if ((logr->conn[pl] == SYSLOG_CONN) && (logr->proto[pl] == REMOTED_PROTO_BOTH)) {
+        if (pl + 1 >= REMOTE_LISTENERS_MAX) {
+            merror("%s: Too many remoted connections (max %d).",
+                   __local_name, REMOTE_LISTENERS_MAX);
+            return (OS_INVALID);
+        }
+
+        logr->port = (char **) realloc(logr->port, sizeof(char *) * (pl + 3));
+        logr->conn = (int *) realloc(logr->conn, sizeof(int) * (pl + 3));
+        logr->proto = (int *) realloc(logr->proto, sizeof(int) * (pl + 3));
+        logr->ipv6 = (int *) realloc(logr->ipv6, sizeof(int) * (pl + 3));
+        logr->lip = (char **) realloc(logr->lip, sizeof(char *) * (pl + 3));
+        if (!logr->port || !logr->conn || !logr->proto || !logr->ipv6 || !logr->lip) {
+            ErrorExit(MEM_ERROR, __local_name, errno, strerror(errno));
+        }
+
         logr->proto[pl] = IPPROTO_UDP;
+
+        os_strdup(logr->port[pl], logr->port[pl + 1]);
+        logr->conn[pl + 1] = SYSLOG_CONN;
+        logr->proto[pl + 1] = IPPROTO_TCP;
+        logr->ipv6[pl + 1] = logr->ipv6[pl];
+        if (logr->lip[pl]) {
+            os_strdup(logr->lip[pl], logr->lip[pl + 1]);
+        } else {
+            logr->lip[pl + 1] = NULL;
+        }
+
+        logr->port[pl + 2] = NULL;
+        logr->conn[pl + 2] = 0;
+        logr->proto[pl + 2] = 0;
+        logr->ipv6[pl + 2] = 0;
+        logr->lip[pl + 2] = NULL;
     }
 
     return (0);

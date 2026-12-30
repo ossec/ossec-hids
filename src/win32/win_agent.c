@@ -439,7 +439,15 @@ int SendMSG(__attribute__((unused)) int queue, const char *message, const char *
     }
 
     /* Send _ssize of crypt_msg */
-    if (OS_SendUDPbySize(agt->sock, _ssize, crypt_msg) < 0) {
+    if (agt->protocol == IPPROTO_TCP) {
+        if (OS_SendSecureTCP(agt->sock, (uint32_t)_ssize, crypt_msg) < 0) {
+            merror(SEND_ERROR, ARGV0, "server");
+            CloseSocket(agt->sock);
+            agt->sock = -1;
+            available_server = 0;
+            sleep(1);
+        }
+    } else if (OS_SendUDPbySize(agt->sock, _ssize, crypt_msg) < 0) {
         merror(SEND_ERROR, ARGV0, "server");
         sleep(1);
     }
@@ -533,8 +541,16 @@ void send_win32_info(time_t curr_time)
         return;
     }
 
-    /* Send UDP message */
-    if (OS_SendUDPbySize(agt->sock, msg_size, crypt_msg) < 0) {
+    /* Send keepalive message */
+    if (agt->protocol == IPPROTO_TCP) {
+        if (OS_SendSecureTCP(agt->sock, (uint32_t)msg_size, crypt_msg) < 0) {
+            merror(SEND_ERROR, ARGV0, "server");
+            CloseSocket(agt->sock);
+            agt->sock = -1;
+            available_server = 0;
+            sleep(1);
+        }
+    } else if (OS_SendUDPbySize(agt->sock, msg_size, crypt_msg) < 0) {
         merror(SEND_ERROR, ARGV0, "server");
         sleep(1);
     }
