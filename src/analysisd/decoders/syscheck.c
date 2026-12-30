@@ -91,23 +91,47 @@ static int sk_shared_ready = 0;
 static int sk_decoders_ready = 0;
 #endif
 
-/* Extract a token from a string */
-char *extract_token(const char *s, char *delim, int position) {
-    int count = 0;
+#if defined(SQLITE_ENABLED) || defined(OSSEC_SYSCHECK_TEST)
+/* Copy colon-separated field `position` into caller-owned storage.
+ * `position` matches the historical extract_token() index: 4 is the MD5.
+ * Returns 0 on success, -1 if the field is missing or arguments are invalid. */
+static int extract_token(const char *s, const char *delim, int position,
+                         char *out, size_t out_size)
+{
     char tmp[OS_MAXSTR + 1];
     char *token;
     char *saveptr = NULL;
-    strncpy(tmp,s, OS_MAXSTR);
-    token = strtok_r(tmp, delim, &saveptr);
-    while (token != NULL) {
-        count++;
-        token = strtok_r(NULL, delim, &saveptr);
-        if (count == position) {
-            return(token);
-        }
+    int count = 0;
+    size_t n;
+
+    if (out == NULL || out_size == 0) {
+        return (-1);
     }
-    return(NULL);
+    out[0] = '\0';
+    if (s == NULL || delim == NULL || position < 0) {
+        return (-1);
+    }
+
+    strncpy(tmp, s, OS_MAXSTR);
+    tmp[OS_MAXSTR] = '\0';
+
+    for (token = strtok_r(tmp, delim, &saveptr);
+            token != NULL;
+            token = strtok_r(NULL, delim, &saveptr)) {
+        if (count == position) {
+            n = strlen(token);
+            if (n >= out_size) {
+                n = out_size - 1;
+            }
+            memcpy(out, token, n);
+            out[n] = '\0';
+            return (0);
+        }
+        count++;
+    }
+    return (-1);
 }
+#endif
 
 
 /* Validate a MD5 string format */
@@ -1639,12 +1663,10 @@ int DecodeSyscheck(Eventinfo *lf)
     char *f_name;
 
 #ifdef SQLITE_ENABLED
-    char *p;
-    char stmt[OS_MAXSTR + 1];
-    sqlite3_stmt *res;
-    int error = 0;
+    char md5[OS_FLSIZE + 1];
+    sqlite3_stmt *res = NULL;
     int rec_count = 0;
-    const char *tail;
+    extern sqlite3 *conn;
 #endif // SQLITE_ENABLED
 
     /* Every syscheck message must be in the following format:
@@ -1721,28 +1743,27 @@ int DecodeSyscheck(Eventinfo *lf)
      * 0:0:0:0:78f5c869675b1d09ddad870adad073f9:bd6c8d7a58b462aac86475e59af0e22954039c50
      */
 #ifdef SQLITE_ENABLED
-    if (Config.md5_allowlist)  {
-        extern sqlite3 *conn;
-        if ((p = extract_token(c_sum, ":", 4)) && strcmp(p, FIM_HASH_NONE) != 0) {
-            if (!validate_md5(p)) { /* Never trust input from other origin */
-                merror("%s: Not a valid MD5 hash: '%s'", ARGV0, p);
-                return(0);
+    if (Config.md5_allowlist && conn != NULL) {
+        if (extract_token(c_sum, ":", 4, md5, sizeof(md5)) == 0 &&
+                strcmp(md5, FIM_HASH_NONE) != 0) {
+            if (!validate_md5(md5)) { /* Never trust input from other origin */
+                merror("%s: Not a valid MD5 hash: '%s'", ARGV0, md5);
+                return (0);
             }
-            debug1("%s: Checking MD5 '%s' in %s", ARGV0, p, Config.md5_allowlist);
-            sprintf(stmt, "select md5sum from files where md5sum = \"%s\"", p);
-            error = sqlite3_prepare_v2(conn, stmt, 1000, &res, &tail);
-            if (error == SQLITE_OK) {
+            debug1("%s: Checking MD5 '%s' in %s", ARGV0, md5, Config.md5_allowlist);
+            if (sqlite3_prepare_v2(conn,
+                                   "select md5sum from files where md5sum = ?",
+                                   -1, &res, NULL) == SQLITE_OK &&
+                    sqlite3_bind_text(res, 1, md5, -1, SQLITE_TRANSIENT) == SQLITE_OK) {
                 while (sqlite3_step(res) == SQLITE_ROW) {
                     rec_count++;
                 }
-                if (rec_count) {    
-                    sqlite3_finalize(res);
-                    //sqlite3_close(conn);
-                    merror(MD5_NOT_CHECKED, ARGV0, p);
-                    return(0);
-                }
             }
             sqlite3_finalize(res);
+            if (rec_count) {
+                merror(MD5_NOT_CHECKED, ARGV0, md5);
+                return (0);
+            }
         }
     }
 #endif
@@ -1753,6 +1774,13 @@ int DecodeSyscheck(Eventinfo *lf)
 }
 
 #ifdef OSSEC_SYSCHECK_TEST
+/* Test entry: copy one checksum field into caller-owned storage. */
+int Syscheck_TestExtractToken(const char *s, const char *delim, int position,
+                              char *out, size_t out_size)
+{
+    return (extract_token(s, delim, position, out, out_size));
+}
+
 /* Test entry for ANT-2026-8STI0Q1E: call DB_Search after SyscheckInit. */
 int Syscheck_TestDBSearch(Eventinfo *lf, const char *f_name, const char *c_sum)
 {

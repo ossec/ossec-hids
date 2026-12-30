@@ -30,7 +30,7 @@ jobs:
           dnf install -y dnf-plugins-core
           dnf config-manager --set-enabled crb || true
           dnf install -y gcc make openssl-devel pcre2-devel zlib-devel \
-            systemd-devel libevent-devel diffutils
+            systemd-devel libevent-devel sqlite-devel diffutils
           dnf install -y file-devel || true
           if [ "${{ matrix.use_curl }}" = "yes" ]; then
             dnf install -y libcurl-devel
@@ -231,6 +231,8 @@ jobs:
           ./src/issue_qc8gksjf_modsec_skip
           make -C src -f tests/regressions/Makefile issue_logcollector_rotation
           ./src/issue_logcollector_rotation
+          make -C src -f tests/regressions/Makefile issue_syscheck_extract_token
+          ./src/issue_syscheck_extract_token
           bash src/tests/regressions/issue_ghsa_p82h_ip_customblock.sh
           make -C src -f tests/regressions/Makefile issue_win_fim_unicode_paths
           ./src/issue_win_fim_unicode_paths

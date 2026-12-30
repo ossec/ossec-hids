@@ -103,6 +103,7 @@ REGRESSION_BINS = \
 	issue_win_parent_folder \
 	issue_win_push_name_traversal \
 	issue_syscheck_prefix_sum_size \
+	issue_syscheck_extract_token \
 	issue_bind_unix_chmod_race \
 	issue_backup_agent_dir_swap \
 	issue_read_dir_path_overflow \
@@ -1651,6 +1652,23 @@ issue_syscheck_prefix_sum_size: tests/regressions/issue_syscheck_prefix_sum_size
 		analysisd/decoders/syscheck_db_entry.h headers/defs.h
 	$(CC) $(CFLAGS) -I./analysisd -o $@ tests/regressions/issue_syscheck_prefix_sum_size.c
 
+# extract_token must copy the MD5 field into caller-owned storage.
+issue_syscheck_extract_token: \
+		tests/regressions/issue_syscheck_extract_token.c \
+		analysisd/decoders/syscheck.c shared.a
+	$(CC) $(CFLAGS) -O0 -fno-inline -DOSSEC_SYSCHECK_TEST -DSQLITE_ENABLED \
+		-DSYSCHECK_DIR=\"queue/syscheck\" \
+		-I./analysisd -c analysisd/decoders/syscheck.c \
+		-o analysisd/decoders/syscheck-extract.o
+	$(CC) $(CFLAGS) -O0 -fno-inline -DOSSEC_SYSCHECK_TEST -DSQLITE_ENABLED \
+		-DSYSCHECK_DIR=\"queue/syscheck\" -I./analysisd -o $@ \
+		tests/regressions/issue_syscheck_extract_token.c \
+		analysisd/decoders/syscheck-extract.o \
+		shared/fim_sum_op.o \
+		-Wl,--start-group shared.a os_regex.a os_net.a os_xml.a os_zlib.a \
+		libcJSON.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lz -lssl -lcrypto -lsqlite3
+
 issue_bind_unix_chmod_race: tests/regressions/issue_bind_unix_chmod_race.c os_net.a shared.a
 	$(CC) $(CFLAGS) -o $@ tests/regressions/issue_bind_unix_chmod_race.c \
 		-Wl,--wrap=bind \
@@ -2264,6 +2282,7 @@ clean:
 		logcollector/read_audit-ud31vlyl.o \
 		logcollector/read_audit-ud31vlyl.c \
 		analysisd/decoders/syscheck-8sti.o \
+		analysisd/decoders/syscheck-extract.o \
 		rootcheck/common-6wl.o \
 		analysisd/decoders/decoder-2d3.o \
 		analysisd/decoders/syscheck-tzmh.o \
