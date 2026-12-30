@@ -36,7 +36,26 @@ void *receive_msg()
     memset(buffer, '\0', OS_MAXSTR + 1);
 
     /* Read until no more messages are available */
-    while ((recv_b = recv(agt->sock, buffer, OS_SIZE_1024, MSG_DONTWAIT)) > 0) {
+    while (1) {
+        if (agt->protocol == IPPROTO_TCP) {
+            recv_b = OS_RecvSecureTCP(agt->sock, buffer, OS_MAXSTR);
+            if (recv_b == -2) {
+                break;
+            }
+            if (recv_b <= 0) {
+                merror("%s: WARN: TCP connection to server '%s' closed; reconnecting.",
+                       ARGV0, agt->rip[agt->rip_id]);
+                CloseSocket(agt->sock);
+                agt->sock = -1;
+                available_server = 0;
+                break;
+            }
+        } else {
+            recv_b = recv(agt->sock, buffer, OS_SIZE_1024, MSG_DONTWAIT);
+            if (recv_b <= 0) {
+                break;
+            }
+        }
         buffer[recv_b] = '\0';
 
         size_t final_size = 0;

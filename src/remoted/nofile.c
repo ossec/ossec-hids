@@ -30,10 +30,34 @@ static unsigned int remoted_count_tcp_listeners(void)
     return count;
 }
 
+static int remoted_has_secure_tcp(void)
+{
+    int i;
+
+    if (!logr.conn || !logr.proto) {
+        return 0;
+    }
+
+    for (i = 0; i < REMOTE_LISTENERS_MAX && logr.conn[i] != 0; i++) {
+        if (logr.conn[i] == SECURE_CONN &&
+                (logr.proto[i] == IPPROTO_TCP ||
+                 logr.proto[i] == REMOTED_PROTO_BOTH)) {
+            return 1;
+        }
+    }
+
+    return 0;
+}
+
 rlim_t remoted_nofile_needed(void)
 {
     rlim_t need = (rlim_t)MAX_AGENTS + REMOTED_NOFILE_RESERVE;
     unsigned int tcp_listeners = remoted_count_tcp_listeners();
+
+    /* Secure TCP agents each hold one connected socket alongside their rids file. */
+    if (remoted_has_secure_tcp()) {
+        need += (rlim_t)MAX_AGENTS;
+    }
 
     /* Each syslog TCP listener creates its own worker pool and task queue,
      * which can hold client sockets concurrently across all configured TCP

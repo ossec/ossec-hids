@@ -24,6 +24,7 @@
 typedef struct remoted_listener {
     int sock;
     OSNetInfo *netinfo;
+    OSNetInfo *tcp_netinfo;
     int m_queue;
     socklen_t peer_size;
     pthread_mutex_t mq_mutex;

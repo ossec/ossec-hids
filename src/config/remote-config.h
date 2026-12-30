@@ -13,6 +13,9 @@
 #define SYSLOG_CONN 1
 #define SECURE_CONN 2
 
+/* Combined TCP + UDP protocol value (distinct from IPPROTO_TCP and IPPROTO_UDP) */
+#define REMOTED_PROTO_BOTH (IPPROTO_TCP + IPPROTO_UDP)
+
 #define W_ACCEPT_BF  0
 #define W_ACCEPT_AES 1
 #define W_ACCEPT_ANY 2

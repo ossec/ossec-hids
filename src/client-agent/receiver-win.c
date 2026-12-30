@@ -79,7 +79,27 @@ void *receiver_thread(__attribute__((unused)) void *none)
 
         /* Read until no more messages are available */
         rejected = 0;
-        while ((recv_b = recv(agt->sock, buffer, OS_SIZE_1024, 0)) > 0) {
+        while (1) {
+            if (agt->protocol == IPPROTO_TCP) {
+                recv_b = (int)OS_RecvSecureTCP(agt->sock, buffer, OS_MAXSTR);
+                if (recv_b == -2) {
+                    break;
+                }
+                if (recv_b <= 0) {
+                    merror("%s: WARN: TCP connection to server '%s' closed; reconnecting.",
+                           ARGV0, agt->rip[agt->rip_id]);
+                    CloseSocket(agt->sock);
+                    agt->sock = -1;
+                    available_server = 0;
+                    break;
+                }
+            } else {
+                recv_b = recv(agt->sock, buffer, OS_SIZE_1024, 0);
+                if (recv_b <= 0) {
+                    break;
+                }
+            }
+            buffer[recv_b] = '\0';
             /* Id of zero -- only one key allowed */
             tmp_msg = ReadSecMSG(&keys, buffer, sizeof(buffer), cleartext, 0, recv_b - 1, &final_size, agt->rip[agt->rip_id]);
             if (tmp_msg == NULL) {

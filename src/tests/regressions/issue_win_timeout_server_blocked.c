@@ -82,6 +82,18 @@ void w_clean_filename_ex(__attribute__((unused)) char *name,
 {
 }
 
+ssize_t OS_RecvSecureTCP(__attribute__((unused)) int sock,
+                         __attribute__((unused)) char *ret,
+                         __attribute__((unused)) uint32_t size)
+{
+    return -2;
+}
+
+int closesocket(__attribute__((unused)) int sock)
+{
+    return 0;
+}
+
 /* The server is blocked: nothing arrives before the timeout, or in
  * flood_mode invalid datagrams keep the socket continuously readable.
  */

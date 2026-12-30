@@ -580,6 +580,197 @@ int OS_SendTCPbySize(int socket, int size, const char *msg)
     return (0);
 }
 
+static int os_net_would_block(void)
+{
+#ifdef WIN32
+    int err = WSAGetLastError();
+    return (err == WSAEWOULDBLOCK);
+#else
+    return (errno == EAGAIN || errno == EWOULDBLOCK);
+#endif
+}
+
+#ifndef WIN32
+#include <poll.h>
+#endif
+
+static int os_net_wait_fd(int sock, int for_write, int timeout_ms)
+{
+    if (sock < 0) {
+        return (-1);
+    }
+#ifndef WIN32
+    {
+        struct pollfd pfd;
+        int rc;
+        pfd.fd = sock;
+        pfd.events = for_write ? POLLOUT : POLLIN;
+        pfd.revents = 0;
+        rc = poll(&pfd, 1, timeout_ms);
+        return (rc > 0) ? 1 : ((rc == 0) ? 0 : -1);
+    }
+#else
+    {
+        fd_set fds;
+        struct timeval tv;
+        int rc;
+        FD_ZERO(&fds);
+        FD_SET(sock, &fds);
+        tv.tv_sec = timeout_ms / 1000;
+        tv.tv_usec = (timeout_ms % 1000) * 1000;
+        rc = select(sock + 1, for_write ? NULL : &fds,
+                    for_write ? &fds : NULL, NULL, &tv);
+        return (rc > 0) ? 1 : ((rc == 0) ? 0 : -1);
+    }
+#endif
+}
+
+/* Send a 4-byte little-endian length-prefixed secure message over TCP. */
+int OS_SendSecureTCP(int socket, uint32_t size, const char *msg)
+{
+    unsigned char frame[OS_MAXSTR + 4];
+    size_t total;
+    size_t sent = 0;
+    int flags = 0;
+    int retries = 0;
+
+    if (socket < 0 || !msg || size == 0 || size > OS_MAXSTR) {
+        return (OS_SOCKTERR);
+    }
+
+#ifdef MSG_NOSIGNAL
+    flags |= MSG_NOSIGNAL;
+#endif
+#ifndef WIN32
+    flags |= MSG_DONTWAIT;
+#endif
+
+    frame[0] = (unsigned char)(size & 0xFFU);
+    frame[1] = (unsigned char)((size >> 8) & 0xFFU);
+    frame[2] = (unsigned char)((size >> 16) & 0xFFU);
+    frame[3] = (unsigned char)((size >> 24) & 0xFFU);
+    memcpy(frame + 4, msg, size);
+    total = (size_t)size + 4;
+
+    while (sent < total) {
+        ssize_t n = send(socket, (const char *)(frame + sent),
+                         (int)(total - sent), flags);
+        if (n > 0) {
+            sent += (size_t)n;
+            retries = 0;
+            continue;
+        }
+        if (n == 0) {
+            return (OS_SOCKTERR);
+        }
+#ifndef WIN32
+        if (errno == EINTR) {
+            continue;
+        }
+#endif
+        if (os_net_would_block() && retries < 10) {
+            retries++;
+            if (os_net_wait_fd(socket, 1, 100) <= 0) {
+                continue;
+            }
+            continue;
+        }
+        return (OS_SOCKTERR);
+    }
+
+    return (0);
+}
+
+/* Receive a 4-byte little-endian length-prefixed secure message over TCP.
+ * Returns payload length (>0), 0 on clean EOF, -2 on EAGAIN/WSAEWOULDBLOCK
+ * with no bytes read yet, or -1 on error / invalid frame.
+ */
+ssize_t OS_RecvSecureTCP(int socket, char *ret, uint32_t size)
+{
+    unsigned char hdr[4];
+    size_t got = 0;
+    uint32_t msg_len;
+    int retries = 0;
+    int recv_flags = 0;
+
+    if (socket < 0 || !ret || size == 0) {
+        return (-1);
+    }
+
+#ifndef WIN32
+    recv_flags = MSG_DONTWAIT;
+#endif
+
+    /* Read 4-byte little-endian length header */
+    while (got < 4) {
+        ssize_t n = recv(socket, (char *)(hdr + got), (int)(4 - got), recv_flags);
+        if (n > 0) {
+            got += (size_t)n;
+            retries = 0;
+            continue;
+        }
+        if (n == 0) {
+            return (got == 0) ? 0 : -1;
+        }
+#ifndef WIN32
+        if (errno == EINTR) {
+            continue;
+        }
+#endif
+        if (os_net_would_block()) {
+            if (got == 0) {
+                return (-2);
+            }
+            if (retries < 50) {
+                retries++;
+                if (os_net_wait_fd(socket, 0, 100) < 0) {
+                    return (-1);
+                }
+                continue;
+            }
+        }
+        return (-1);
+    }
+
+    msg_len = (uint32_t)hdr[0]
+              | ((uint32_t)hdr[1] << 8)
+              | ((uint32_t)hdr[2] << 16)
+              | ((uint32_t)hdr[3] << 24);
+    if (msg_len == 0 || msg_len > size) {
+        return (-1);
+    }
+
+    /* Read exact payload bytes */
+    got = 0;
+    retries = 0;
+    while (got < msg_len) {
+        ssize_t n = recv(socket, ret + got, (int)(msg_len - got), recv_flags);
+        if (n > 0) {
+            got += (size_t)n;
+            retries = 0;
+            continue;
+        }
+        if (n == 0) {
+            return (-1);
+        }
+#ifndef WIN32
+        if (errno == EINTR) {
+            continue;
+        }
+#endif
+        if (os_net_would_block() && retries < 50) {
+            retries++;
+            if (os_net_wait_fd(socket, 0, 100) < 0) {
+                return (-1);
+            }
+            continue;
+        }
+        return (-1);
+    }
+
+    return ((ssize_t)msg_len);
+}
+
 /* Send a UDP packet of a specific size (through an open socket) */
 int OS_SendUDPbySize(int socket, int size, const char *msg)
 {

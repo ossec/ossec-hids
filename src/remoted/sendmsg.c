@@ -90,7 +90,7 @@ int send_msg(remoted_listener *listener, unsigned int agentid, const char *msg)
     char crypt_msg[OS_MAXSTR + 1];
     struct sockaddr * dest_sa;
 
-    if (!listener || !listener->netinfo) {
+    if (!listener || (!listener->netinfo && !listener->tcp_netinfo)) {
         merror("%s: send_msg called without a bound listener.", ARGV0);
         return (-1);
     }
@@ -118,7 +118,28 @@ int send_msg(remoted_listener *listener, unsigned int agentid, const char *msg)
         return (-1);
     }
 
-    /* Send initial message */
+    /* If this agent is connected over TCP, send a 4-byte LE length-prefixed frame */
+    if (keys.keyentries[agentid]->sock >= 0) {
+        int agent_sock = keys.keyentries[agentid]->sock;
+        if (OS_SendSecureTCP(agent_sock, (uint32_t)msg_size, crypt_msg) < 0) {
+            merror(SEND_ERROR, ARGV0, keys.keyentries[agentid]->id);
+            /* Invalidate half-written TCP stream so HandleSecure closes it
+             * and subsequent sends cannot corrupt framing. */
+            (void)shutdown(agent_sock, SHUT_RDWR);
+            keys.keyentries[agentid]->sock = -1;
+            os_mutex_unlock(&sendmsg_mutex);
+            return (-1);
+        }
+        os_mutex_unlock(&sendmsg_mutex);
+        return (0);
+    }
+
+    if (!listener->netinfo) {
+        os_mutex_unlock(&sendmsg_mutex);
+        return (-1);
+    }
+
+    /* Send initial message over UDP */
     dest_sa = (struct sockaddr *)&keys.keyentries[agentid]->peer_info;
     sa_size = (dest_sa->sa_family == AF_INET) ?
               sizeof(struct sockaddr_in) : sizeof(struct sockaddr_in6);
