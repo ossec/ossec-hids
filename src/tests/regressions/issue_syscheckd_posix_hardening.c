@@ -194,10 +194,15 @@ int main(void)
                 close(ffd);
             }
 
+            snprintf(mf, sizeof(mf), "%s", "seeded-fifo-md5");
+            snprintf(sf, sizeof(sf), "%s", "seeded-fifo-sha1");
+            snprintf(sha256, sizeof(sha256), "%s", "seeded-fifo-sha256");
             CHECK(c_hash_entry_follow(dp, "link.fifo", fifo_link, NULL,
                                       mf, sf, sha256) == 0 &&
-                  strcmp(mf, "xxx") == 0,
-                  "c_hash_entry_follow keeps xxx for FIFO symlink");
+                  strcmp(mf, "seeded-fifo-md5") == 0 &&
+                  strcmp(sf, "seeded-fifo-sha1") == 0 &&
+                  strcmp(sha256, "seeded-fifo-sha256") == 0,
+                  "c_hash_entry_follow keeps existing sums for FIFO symlink");
             closedir(dp);
         }
 
@@ -239,14 +244,20 @@ int main(void)
             close(pfd);
         }
 
+        snprintf(mf, sizeof(mf), "%s", "seeded-proc-md5");
+        snprintf(sf, sizeof(sf), "%s", "seeded-proc-sha1");
+        snprintf(sha256, sizeof(sha256), "%s", "seeded-proc-sha256");
         CHECK(c_hash_entry_follow(dp, "proc_stat", proc_link, NULL,
                                   mf, sf, sha256) == 0 &&
-              strcmp(mf, "xxx") == 0,
-              "c_hash_entry_follow keeps xxx for /proc symlink");
+              strcmp(mf, "seeded-proc-md5") == 0 &&
+              strcmp(sf, "seeded-proc-sha1") == 0 &&
+              strcmp(sha256, "seeded-proc-sha256") == 0,
+              "c_hash_entry_follow keeps existing sums for /proc symlink");
 
         CHECK(c_hash_entry_follow(dp, "link_real.txt", reg_link, NULL,
                                   mf, sf, sha256) == 0 &&
-              strcmp(mf, "xxx") != 0,
+              strcmp(mf, "xxx") != 0 &&
+              strcmp(mf, "seeded-proc-md5") != 0,
               "c_hash_entry_follow still hashes regular symlink target");
         closedir(dp);
     }
