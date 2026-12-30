@@ -142,12 +142,14 @@ static int fim_split_sum(char *buf, char **fields, int max_fields)
     return (n);
 }
 
+#define FIM_SUM_MAX_FIELDS 14
+
 int fim_sum_has_real_change(const char *old_sum, const char *new_sum)
 {
     char old_buf[1024];
     char new_buf[1024];
-    char *of[10];
-    char *nf[10];
+    char *of[FIM_SUM_MAX_FIELDS];
+    char *nf[FIM_SUM_MAX_FIELDS];
     int oc, nc, i;
     size_t olen, nlen;
 
@@ -174,8 +176,8 @@ int fim_sum_has_real_change(const char *old_sum, const char *new_sum)
         return (0);
     }
 
-    oc = fim_split_sum(old_buf, of, 10);
-    nc = fim_split_sum(new_buf, nf, 10);
+    oc = fim_split_sum(old_buf, of, FIM_SUM_MAX_FIELDS);
+    nc = fim_split_sum(new_buf, nf, FIM_SUM_MAX_FIELDS);
     if (oc < 6 || nc < 6) {
         return (1);
     }
@@ -206,12 +208,33 @@ int fim_sum_has_real_change(const char *old_sum, const char *new_sum)
         }
     }
 
-    /* Optional ACL digest (index 8). Format-only add/remove is quiet. */
-    if (oc >= 9 && nc >= 9) {
+    /* Optional ACL digest (index 8). Empty means check_acl is off: the
+     * extended suffix keeps the slot as a placeholder. An empty digest
+     * never means "ACL unreadable": with check_acl on, c_read_file()
+     * skips the file (-2) when the DACL cannot be read, so a digest going
+     * to empty is a config toggle, the same as the format-only case. */
+    if (oc >= 9 && nc >= 9 && of[8][0] != '\0' && nf[8][0] != '\0') {
         if (strcmp(of[8], nf[8]) != 0) {
             return (1);
         }
     }
+
+    /* Optional mtime (index 9). Empty means check_mtime is off. */
+    if (oc >= 10 && nc >= 10 && of[9][0] != '\0' && nf[9][0] != '\0') {
+        if (strcmp(of[9], nf[9]) != 0) {
+            return (1);
+        }
+    }
+
+    /* Optional inode (index 10). Empty means check_inode is off. */
+    if (oc >= 11 && nc >= 11 && of[10][0] != '\0' && nf[10][0] != '\0') {
+        if (strcmp(of[10], nf[10]) != 0) {
+            return (1);
+        }
+    }
+
+    /* Indices 11..12 (uname, gname) are informational metadata and do not
+     * trigger a standalone change when uid/gid are unchanged. */
 
     return (0);
 }
@@ -221,8 +244,8 @@ const char *fim_sum_keep_hashes(const char *old_sum, const char *new_sum,
 {
     char old_buf[1024];
     char new_buf[1024];
-    char *of[10];
-    char *nf[10];
+    char *of[FIM_SUM_MAX_FIELDS];
+    char *nf[FIM_SUM_MAX_FIELDS];
     int oc, nc, i;
     int kept = 0;
     int written;
@@ -244,8 +267,8 @@ const char *fim_sum_keep_hashes(const char *old_sum, const char *new_sum,
     memcpy(new_buf, new_sum, nlen);
     new_buf[nlen] = '\0';
 
-    oc = fim_split_sum(old_buf, of, 10);
-    nc = fim_split_sum(new_buf, nf, 10);
+    oc = fim_split_sum(old_buf, of, FIM_SUM_MAX_FIELDS);
+    nc = fim_split_sum(new_buf, nf, FIM_SUM_MAX_FIELDS);
     if (oc < 6 || nc < 6) {
         return (new_sum);
     }
@@ -281,7 +304,7 @@ const char *fim_sum_keep_hashes(const char *old_sum, const char *new_sum,
 int fim_sum_get_field(const char *sum, int index, char *buf, size_t buflen)
 {
     char tmp[1024];
-    char *fields[10];
+    char *fields[FIM_SUM_MAX_FIELDS];
     size_t nlen;
     int n;
     int written;
@@ -296,7 +319,7 @@ int fim_sum_get_field(const char *sum, int index, char *buf, size_t buflen)
     }
     memcpy(tmp, sum, nlen);
     tmp[nlen] = '\0';
-    n = fim_split_sum(tmp, fields, 10);
+    n = fim_split_sum(tmp, fields, FIM_SUM_MAX_FIELDS);
     if (index >= n) {
         return (-1);
     }
@@ -306,6 +329,85 @@ int fim_sum_get_field(const char *sum, int index, char *buf, size_t buflen)
         return (-1);
     }
     return (0);
+}
+
+static int fim_hex_val(char c)
+{
+    if (c >= '0' && c <= '9') {
+        return (c - '0');
+    }
+    if (c >= 'a' && c <= 'f') {
+        return (c - 'a' + 10);
+    }
+    if (c >= 'A' && c <= 'F') {
+        return (c - 'A' + 10);
+    }
+    return (-1);
+}
+
+char *fim_sum_encode_token(const char *src, char *dst, size_t dst_size)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    size_t out = 0;
+
+    if (!dst || dst_size == 0) {
+        return (dst);
+    }
+    if (!src) {
+        dst[0] = '\0';
+        return (dst);
+    }
+
+    while (*src != '\0') {
+        unsigned char c = (unsigned char)*src++;
+
+        if (c == '%' || c == ':' || c == ' ' || c < 0x20 || c == 0x7f) {
+            if (out + 3 >= dst_size) {
+                break;
+            }
+            dst[out++] = '%';
+            dst[out++] = hex[(c >> 4) & 0x0f];
+            dst[out++] = hex[c & 0x0f];
+        } else {
+            if (out + 1 >= dst_size) {
+                break;
+            }
+            dst[out++] = (char)c;
+        }
+    }
+    dst[out] = '\0';
+    return (dst);
+}
+
+char *fim_sum_decode_token(const char *src, char *dst, size_t dst_size)
+{
+    size_t out = 0;
+
+    if (!dst || dst_size == 0) {
+        return (dst);
+    }
+    if (!src) {
+        dst[0] = '\0';
+        return (dst);
+    }
+
+    while (*src != '\0' && out + 1 < dst_size) {
+        if (src[0] == '%' && src[1] != '\0' && src[2] != '\0') {
+            int hi = fim_hex_val(src[1]);
+            int lo = fim_hex_val(src[2]);
+            if (hi >= 0 && lo >= 0) {
+                unsigned char val = (unsigned char)((hi << 4) | lo);
+                if (val != 0) {
+                    dst[out++] = (char)val;
+                    src += 3;
+                    continue;
+                }
+            }
+        }
+        dst[out++] = *src++;
+    }
+    dst[out] = '\0';
+    return (dst);
 }
 
 char *fim_win_attrs_str(unsigned int attrs, char *buf, size_t buflen)

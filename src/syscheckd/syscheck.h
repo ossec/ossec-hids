@@ -52,6 +52,20 @@ int OS_SyscheckJoinEntryPath(char *f_name, size_t f_name_sz,
 /* Escape C0 control bytes and DEL as \xHH for outgoing syscheck messages. */
 const char *fim_msg_name(const char *path);
 
+/* Format optional extended FIM sum fields (:mtime:inode:uname:gname). */
+#ifdef WIN32
+void fim_format_ext_fields(const struct stat *st, HANDLE hFile, void *pSidOwner,
+                           int check_owner, int check_group,
+                           int check_mtime, int check_inode,
+                           int prefix_slots,
+                           char *out, size_t out_size);
+#else
+void fim_format_ext_fields(const struct stat *st,
+                           int check_owner, int check_group,
+                           int check_mtime, int check_inode,
+                           char *out, size_t out_size);
+#endif
+
 /* Scan directory */
 int read_dir(const char *dir_name, int opts, OSMatch *restriction);
 

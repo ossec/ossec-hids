@@ -689,6 +689,33 @@ Eventinfo *analysisd_copy_event_for_log(const Eventinfo *lf)
     if (lf->gowner_after) {
         os_strdup(lf->gowner_after, cpy->gowner_after);
     }
+    if (lf->uname_before) {
+        os_strdup(lf->uname_before, cpy->uname_before);
+    }
+    if (lf->uname_after) {
+        os_strdup(lf->uname_after, cpy->uname_after);
+    }
+    if (lf->gname_before) {
+        os_strdup(lf->gname_before, cpy->gname_before);
+    }
+    if (lf->gname_after) {
+        os_strdup(lf->gname_after, cpy->gname_after);
+    }
+    if (lf->mtime_before) {
+        os_strdup(lf->mtime_before, cpy->mtime_before);
+    }
+    if (lf->mtime_after) {
+        os_strdup(lf->mtime_after, cpy->mtime_after);
+    }
+    if (lf->inode_before) {
+        os_strdup(lf->inode_before, cpy->inode_before);
+    }
+    if (lf->inode_after) {
+        os_strdup(lf->inode_after, cpy->inode_after);
+    }
+    if (lf->changed_content) {
+        os_strdup(lf->changed_content, cpy->changed_content);
+    }
 
     for (i = 0; i < Config.decoder_order_size; i++) {
         if (lf->fields && lf->fields[i]) {

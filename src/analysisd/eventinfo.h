@@ -132,6 +132,15 @@ typedef struct _Eventinfo {
     char *owner_after;
     char *gowner_before;
     char *gowner_after;
+    char *uname_before;
+    char *uname_after;
+    char *gname_before;
+    char *gname_after;
+    char *mtime_before;
+    char *mtime_after;
+    char *inode_before;
+    char *inode_after;
+    char *changed_content;
 } Eventinfo;
 
 /* Events List structure */

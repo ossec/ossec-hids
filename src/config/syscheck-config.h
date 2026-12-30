@@ -28,6 +28,8 @@
 #define CHECK_NORECURSE     0002000
 #define CHECK_ATTRS         0004000  /* Windows file attributes (Hidden, etc.) */
 #define CHECK_ACL           0010000  /* Windows NTFS DACL/ACE matrix */
+#define CHECK_MTIME         0020000  /* File modification time (st_mtime) */
+#define CHECK_INODE         0040000  /* File inode / Windows file index */
 
 /* Windows registry view (WoW64). Stored per windows_registry entry. */
 #define ARCH_32BIT  0

@@ -12,10 +12,14 @@
 #define _GNU_SOURCE
 #include <sched.h>
 #endif
+#include <stdint.h>
 #ifdef WIN32
 #include <winsock2.h>
 #include <aclapi.h>
 #include <sddl.h>
+#else
+#include <pwd.h>
+#include <grp.h>
 #endif
 
 #include "shared.h"
@@ -550,6 +554,204 @@ int c_read_link(const char *file_name, char *mf_sum, char *sf_sum, char *sha256_
 }
 #endif
 
+/* Portable uint64_t / int64_t decimal formatters (avoid MSVCRT %llu/%lld). */
+static void fim_u64_to_str(uint64_t v, char *buf, size_t sz)
+{
+    char tmp[32];
+    size_t n = 0;
+    size_t i;
+
+    if (!buf || sz == 0) {
+        return;
+    }
+    if (v == 0) {
+        if (sz >= 2) {
+            buf[0] = '0';
+            buf[1] = '\0';
+        } else {
+            buf[0] = '\0';
+        }
+        return;
+    }
+    while (v > 0 && n < sizeof(tmp)) {
+        tmp[n++] = (char)('0' + (v % 10));
+        v /= 10;
+    }
+    if (n + 1 > sz) {
+        buf[0] = '\0';
+        return;
+    }
+    for (i = 0; i < n; i++) {
+        buf[i] = tmp[n - 1 - i];
+    }
+    buf[n] = '\0';
+}
+
+static void fim_i64_to_str(int64_t v, char *buf, size_t sz)
+{
+    if (!buf || sz == 0) {
+        return;
+    }
+    if (v < 0) {
+        if (sz < 3) {
+            buf[0] = '\0';
+            return;
+        }
+        buf[0] = '-';
+        fim_u64_to_str((uint64_t)(-(v + 1)) + 1ULL, buf + 1, sz - 1);
+    } else {
+        fim_u64_to_str((uint64_t)v, buf, sz);
+    }
+}
+
+#ifdef WIN32
+void fim_format_ext_fields(const struct stat *st, HANDLE hFile, void *pSidOwner,
+                           int check_owner, int check_group,
+                           int check_mtime, int check_inode,
+                           int prefix_slots,
+                           char *out, size_t out_size)
+{
+    char mtime_str[32] = "";
+    char inode_str[32] = "";
+    char uname_enc[128] = "";
+
+    (void)check_group;
+    if (!out || out_size == 0) {
+        return;
+    }
+    out[0] = '\0';
+
+    /* The extended suffix changes the wire format: pre-4.6 managers read
+     * everything after attrs as the ACL token and would report bogus ACL
+     * changes. Only emit it when the admin opted in to a new field
+     * (check_mtime / check_inode are not part of check_all); owner/group
+     * names ride along only in that case. */
+    if (!check_mtime && !check_inode) {
+        return;
+    }
+
+    if (check_mtime && st) {
+        fim_i64_to_str((int64_t)st->st_mtime, mtime_str, sizeof(mtime_str));
+    }
+
+    if (check_inode && hFile != INVALID_HANDLE_VALUE) {
+        BY_HANDLE_FILE_INFORMATION bhfi;
+        if (GetFileInformationByHandle(hFile, &bhfi)) {
+            uint64_t fid = ((uint64_t)bhfi.nFileIndexHigh << 32) |
+                           (uint64_t)bhfi.nFileIndexLow;
+            fim_u64_to_str(fid, inode_str, sizeof(inode_str));
+        }
+    }
+
+    if (check_owner && pSidOwner) {
+        WCHAR name_w[256];
+        WCHAR dom_w[256];
+        DWORD name_len = 256;
+        DWORD dom_len = 256;
+        SID_NAME_USE sid_type;
+
+        if (LookupAccountSidW(NULL, pSidOwner, name_w, &name_len,
+                              dom_w, &dom_len, &sid_type)) {
+            char name_u8[256];
+            char dom_u8[256];
+            char full_u8[520];
+
+            name_u8[0] = '\0';
+            dom_u8[0] = '\0';
+            if (os_win_wide_to_utf8(name_w, -1, name_u8, sizeof(name_u8)) >= 0 &&
+                    name_u8[0] != '\0') {
+                if (dom_len > 0 && dom_w[0] != 0 &&
+                        os_win_wide_to_utf8(dom_w, -1, dom_u8, sizeof(dom_u8)) >= 0 &&
+                        dom_u8[0] != '\0') {
+                    snprintf(full_u8, sizeof(full_u8), "%s\\%s", dom_u8, name_u8);
+                } else {
+                    snprintf(full_u8, sizeof(full_u8), "%s", name_u8);
+                }
+                fim_sum_encode_token(full_u8, uname_enc, sizeof(uname_enc));
+            }
+        }
+    }
+
+    if (!mtime_str[0] && !inode_str[0] && !uname_enc[0]) {
+        return;
+    }
+
+    if (prefix_slots == 2) {
+        snprintf(out, out_size, ":0::%s:%s:%s:", mtime_str, inode_str, uname_enc);
+    } else if (prefix_slots == 1) {
+        snprintf(out, out_size, "::%s:%s:%s:", mtime_str, inode_str, uname_enc);
+    } else {
+        snprintf(out, out_size, ":%s:%s:%s:", mtime_str, inode_str, uname_enc);
+    }
+}
+#else
+void fim_format_ext_fields(const struct stat *st,
+                           int check_owner, int check_group,
+                           int check_mtime, int check_inode,
+                           char *out, size_t out_size)
+{
+    char mtime_str[32] = "";
+    char inode_str[32] = "";
+    char uname_enc[128] = "";
+    char gname_enc[128] = "";
+
+    if (!out || out_size == 0) {
+        return;
+    }
+    out[0] = '\0';
+
+    /* The extended suffix changes the wire format: pre-4.6 managers read
+     * everything after attrs as the ACL token and would report bogus ACL
+     * changes. Only emit it when the admin opted in to a new field
+     * (check_mtime / check_inode are not part of check_all); owner/group
+     * names ride along only in that case. */
+    if (!check_mtime && !check_inode) {
+        return;
+    }
+
+    if (!st) {
+        return;
+    }
+
+    if (check_mtime) {
+        fim_i64_to_str((int64_t)st->st_mtime, mtime_str, sizeof(mtime_str));
+    }
+
+    if (check_inode) {
+        fim_u64_to_str((uint64_t)st->st_ino, inode_str, sizeof(inode_str));
+    }
+
+    if (check_owner) {
+        struct passwd pwd;
+        struct passwd *pwres = NULL;
+        char pwbuf[1024];
+
+        if (getpwuid_r(st->st_uid, &pwd, pwbuf, sizeof(pwbuf), &pwres) == 0 &&
+                pwres && pwres->pw_name && pwres->pw_name[0] != '\0') {
+            fim_sum_encode_token(pwres->pw_name, uname_enc, sizeof(uname_enc));
+        }
+    }
+
+    if (check_group) {
+        struct group grp;
+        struct group *grres = NULL;
+        char grbuf[1024];
+
+        if (getgrgid_r(st->st_gid, &grp, grbuf, sizeof(grbuf), &grres) == 0 &&
+                grres && grres->gr_name && grres->gr_name[0] != '\0') {
+            fim_sum_encode_token(grres->gr_name, gname_enc, sizeof(gname_enc));
+        }
+    }
+
+    if (!mtime_str[0] && !inode_str[0] && !uname_enc[0] && !gname_enc[0]) {
+        return;
+    }
+
+    snprintf(out, out_size, ":0::%s:%s:%s:%s",
+             mtime_str, inode_str, uname_enc, gname_enc);
+}
+#endif
+
 /* Read file information and return a pointer to the checksum.
  * Returns 0 on success, -1 if the file is missing (delete alert already
  * sent), -2 if metadata/checksum read failed (e.g. EACCES, EMFILE) so
@@ -560,6 +762,9 @@ int c_read_file(const char *file_name, const char *oldsum, char *newsum)
     int size = 0, perm = 0, owner = 0, group = 0, md5sum = 0, sha1sum = 0, sha256sum = 0;
     int attrs = 0;
     int acl = 0;
+    int check_mtime = 0;
+    int check_inode = 0;
+    char ext_fields[384];
     int return_error = 0;
     int checksum_failed = 0;
     int sum_off;
@@ -586,6 +791,9 @@ int c_read_file(const char *file_name, const char *oldsum, char *newsum)
 #endif
 
     path_opts = syscheck_opts_for_path(file_name, &path_matched);
+    check_mtime = (path_opts & CHECK_MTIME) ? 1 : 0;
+    check_inode = (path_opts & CHECK_INODE) ? 1 : 0;
+    ext_fields[0] = '\0';
 
 #ifdef WIN32
     /* Refuse before stat() or the checksum read. Either one opens the path. */
@@ -800,14 +1008,17 @@ int c_read_file(const char *file_name, const char *oldsum, char *newsum)
      */
 
 #ifndef WIN32
-    snprintf(newsum, OS_MAXSTR, "%ld:%d:%d:%d:%s:%s:%s",
+    fim_format_ext_fields(&statbuf, owner, group, check_mtime, check_inode,
+                          ext_fields, sizeof(ext_fields));
+    snprintf(newsum, OS_MAXSTR, "%ld:%d:%d:%d:%s:%s:%s%s",
              size == 0 ? 0 : (long)statbuf.st_size,
              perm == 0 ? 0 : (int)statbuf.st_mode,
              owner == 0 ? 0 : (int)statbuf.st_uid,
              group == 0 ? 0 : (int)statbuf.st_gid,
              md5sum   == 0 ? "xxx" : mf_sum,
              sha1sum  == 0 ? "xxx" : sf_sum,
-             sha256sum == 0 ? "xxx" : sha256_sum);
+             sha256sum == 0 ? "xxx" : sha256_sum,
+             ext_fields);
 #else
     /* Never send CreateFile=/GetSecurityInfo= as a syscheck sum (#1581). */
     HANDLE hFile = fim_win_create_file(file_name, GENERIC_READ,
@@ -847,6 +1058,10 @@ int c_read_file(const char *file_name, const char *oldsum, char *newsum)
         memcpy(st_uid, szSID, strlen(szSID));
     }
     LocalFree(szSID);
+    fim_format_ext_fields(&statbuf, hFile, pSidOwner,
+                          owner, group, check_mtime, check_inode,
+                          acl ? 0 : (attrs ? 1 : 2),
+                          ext_fields, sizeof(ext_fields));
     if (pSD) {
         LocalFree(pSD);
     }
@@ -854,7 +1069,7 @@ int c_read_file(const char *file_name, const char *oldsum, char *newsum)
 
     if (acl) {
         /* attrs slot always present when ACL is enabled (0 if unchecked). */
-        snprintf(newsum, OS_MAXSTR, "%ld:%d:%s:%d:%s:%s:%s:%lu:%s",
+        snprintf(newsum, OS_MAXSTR, "%ld:%d:%s:%d:%s:%s:%s:%lu:%s%s",
                  size == 0 ? 0 : (long)statbuf.st_size,
                  perm == 0 ? 0 : (int)statbuf.st_mode,
                  owner == 0 ? "0" : (st_uid ? st_uid : "0"),
@@ -863,7 +1078,8 @@ int c_read_file(const char *file_name, const char *oldsum, char *newsum)
                  sha1sum  == 0 ? "xxx" : sf_sum,
                  sha256sum == 0 ? "xxx" : sha256_sum,
                  attrs ? (unsigned long)win_attrs : 0UL,
-                 acl_digest);
+                 acl_digest,
+                 ext_fields);
         /* Append SID-stable snapshot for local cache / ACE diffs. */
         if (have_facl) {
             size_t used = strlen(newsum);
@@ -879,7 +1095,7 @@ int c_read_file(const char *file_name, const char *oldsum, char *newsum)
             have_facl = 0;
         }
     } else if (attrs) {
-        snprintf(newsum, OS_MAXSTR, "%ld:%d:%s:%d:%s:%s:%s:%lu",
+        snprintf(newsum, OS_MAXSTR, "%ld:%d:%s:%d:%s:%s:%s:%lu%s",
                  size == 0 ? 0 : (long)statbuf.st_size,
                  perm == 0 ? 0 : (int)statbuf.st_mode,
                  owner == 0 ? "0" : (st_uid ? st_uid : "0"),
@@ -887,16 +1103,18 @@ int c_read_file(const char *file_name, const char *oldsum, char *newsum)
                  md5sum   == 0 ? "xxx" : mf_sum,
                  sha1sum  == 0 ? "xxx" : sf_sum,
                  sha256sum == 0 ? "xxx" : sha256_sum,
-                 (unsigned long)win_attrs);
+                 (unsigned long)win_attrs,
+                 ext_fields);
     } else {
-        snprintf(newsum, OS_MAXSTR, "%ld:%d:%s:%d:%s:%s:%s",
+        snprintf(newsum, OS_MAXSTR, "%ld:%d:%s:%d:%s:%s:%s%s",
                  size == 0 ? 0 : (long)statbuf.st_size,
                  perm == 0 ? 0 : (int)statbuf.st_mode,
                  owner == 0 ? "0" : (st_uid ? st_uid : "0"),
                  group == 0 ? 0 : (int)statbuf.st_gid,
                  md5sum   == 0 ? "xxx" : mf_sum,
                  sha1sum  == 0 ? "xxx" : sf_sum,
-                 sha256sum == 0 ? "xxx" : sha256_sum);
+                 sha256sum == 0 ? "xxx" : sha256_sum,
+                 ext_fields);
     }
 
     if (have_facl) {

@@ -53,4 +53,12 @@ size_t fim_sum_data_len(const char *sum_and_maybe_snapshot);
 /* Copy 0-based sum field into buf (stops at newline). Returns 0 on success. */
 int fim_sum_get_field(const char *sum, int index, char *buf, size_t buflen);
 
+/* Percent-encode a syscheck sum token (e.g. uname/gname) so it never contains
+ * spaces, colons, or control characters that would break wire parsing.
+ * Returns dst. */
+char *fim_sum_encode_token(const char *src, char *dst, size_t dst_size);
+
+/* Reverse fim_sum_encode_token() into dst. Returns dst. */
+char *fim_sum_decode_token(const char *src, char *dst, size_t dst_size);
+
 #endif

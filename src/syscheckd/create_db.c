@@ -309,10 +309,12 @@ stat_failed:
         {
             char alert_msg[OS_MAXSTR + 1];
             char hash_entry[916 + 1];
+            char ext_fields[384];
             char *hash_full = NULL;     /* optional ACL snapshot entry */
             alert_msg[OS_MAXSTR] = '\0';
             hash_entry[916] = '\0';
             hash_entry[0] = '\0';
+            ext_fields[0] = '\0';
             alert_msg[0] = '\0';
 
             /* Create initial report_changes snapshot on baseline */
@@ -492,15 +494,49 @@ stat_failed:
                     memcpy(st_uid, szSID, strlen(szSID));
                 }
                 LocalFree(szSID);
+                fim_format_ext_fields(&statbuf, hFile, pSidOwner,
+                                      (opts & CHECK_OWNER) ? 1 : 0,
+                                      (opts & CHECK_GROUP) ? 1 : 0,
+                                      (opts & CHECK_MTIME) ? 1 : 0,
+                                      (opts & CHECK_INODE) ? 1 : 0,
+                                      have_acl ? 0 : ((opts & CHECK_ATTRS) ? 1 : 2),
+                                      ext_fields, sizeof(ext_fields));
                 if (pSD) {
                     LocalFree(pSD);
                 }
                 CloseHandle(hFile);
 
+                /* Keep cached baseline aligned with c_read_file() extended fields. */
+                if (ext_fields[0] != '\0') {
+                    size_t he_len = strlen(hash_entry);
+                    size_t ext_len = strlen(ext_fields);
+
+                    if (he_len + ext_len < sizeof(hash_entry)) {
+                        memcpy(hash_entry + he_len, ext_fields, ext_len + 1);
+                    }
+                    if (hash_full) {
+                        char *nl = strchr(hash_full, '\n');
+                        size_t base_len = nl ? (size_t)(nl - hash_full) : strlen(hash_full);
+                        size_t tail_len = nl ? strlen(nl) : 0;
+                        char *rebuilt = NULL;
+
+                        os_calloc(base_len + ext_len + tail_len + 1, sizeof(char), rebuilt);
+                        memcpy(rebuilt, hash_full, base_len);
+                        memcpy(rebuilt + base_len, ext_fields, ext_len);
+                        if (tail_len > 0) {
+                            memcpy(rebuilt + base_len + ext_len, nl, tail_len + 1);
+                        } else {
+                            rebuilt[base_len + ext_len] = '\0';
+                        }
+                        free(hash_full);
+                        hash_full = rebuilt;
+                    }
+                }
+
                 uid_str = (opts & CHECK_OWNER) ? (st_uid ? st_uid : "0") : "0";
 
                 if (have_acl) {
-                    snprintf(alert_msg, OS_MAXSTR, "%ld:%d:%s:%d:%s:%s:%s:%lu:%s %s",
+                    snprintf(alert_msg, OS_MAXSTR, "%ld:%d:%s:%d:%s:%s:%s:%lu:%s%s %s",
                              opts & CHECK_SIZE ? (long)statbuf.st_size : 0,
                              opts & CHECK_PERM ? (int)statbuf.st_mode : 0,
                              uid_str,
@@ -510,9 +546,10 @@ stat_failed:
                              opts & CHECK_SHA256SUM ? sha256_sum : "xxx",
                              (opts & CHECK_ATTRS) ? (unsigned long)win_attrs : 0UL,
                              acl_digest,
+                             ext_fields,
                              fim_msg_name(file_name));
                 } else if (opts & CHECK_ATTRS) {
-                    snprintf(alert_msg, OS_MAXSTR, "%ld:%d:%s:%d:%s:%s:%s:%lu %s",
+                    snprintf(alert_msg, OS_MAXSTR, "%ld:%d:%s:%d:%s:%s:%s:%lu%s %s",
                              opts & CHECK_SIZE ? (long)statbuf.st_size : 0,
                              opts & CHECK_PERM ? (int)statbuf.st_mode : 0,
                              uid_str,
@@ -521,9 +558,10 @@ stat_failed:
                              opts & CHECK_SHA1SUM ? sf_sum : "xxx",
                              opts & CHECK_SHA256SUM ? sha256_sum : "xxx",
                              (unsigned long)win_attrs,
+                             ext_fields,
                              fim_msg_name(file_name));
                 } else {
-                    snprintf(alert_msg, OS_MAXSTR, "%ld:%d:%s:%d:%s:%s:%s %s",
+                    snprintf(alert_msg, OS_MAXSTR, "%ld:%d:%s:%d:%s:%s:%s%s %s",
                              opts & CHECK_SIZE ? (long)statbuf.st_size : 0,
                              opts & CHECK_PERM ? (int)statbuf.st_mode : 0,
                              uid_str,
@@ -531,6 +569,7 @@ stat_failed:
                              opts & CHECK_MD5SUM ? mf_sum : "xxx",
                              opts & CHECK_SHA1SUM ? sf_sum : "xxx",
                              opts & CHECK_SHA256SUM ? sha256_sum : "xxx",
+                             ext_fields,
                              fim_msg_name(file_name));
                 }
                 free(st_uid);
@@ -538,7 +577,14 @@ stat_failed:
                 acl_snap = NULL;
             }
 #else
-            snprintf(hash_entry, 916, "%c%c%c%c%c%c%c%ld:%d:%d:%d:%s:%s:%s",
+            fim_format_ext_fields(&statbuf,
+                                  (opts & CHECK_OWNER) ? 1 : 0,
+                                  (opts & CHECK_GROUP) ? 1 : 0,
+                                  (opts & CHECK_MTIME) ? 1 : 0,
+                                  (opts & CHECK_INODE) ? 1 : 0,
+                                  ext_fields, sizeof(ext_fields));
+
+            snprintf(hash_entry, 916, "%c%c%c%c%c%c%c%ld:%d:%d:%d:%s:%s:%s%s",
                      opts & CHECK_SIZE ? '+' : '-',
                      opts & CHECK_PERM ? '+' : '-',
                      opts & CHECK_OWNER ? '+' : '-',
@@ -552,9 +598,10 @@ stat_failed:
                      opts & CHECK_GROUP ? (int)statbuf.st_gid : 0,
                      opts & CHECK_MD5SUM ? mf_sum : "xxx",
                      opts & CHECK_SHA1SUM ? sf_sum : "xxx",
-                     opts & CHECK_SHA256SUM ? sha256_sum : "xxx");
+                     opts & CHECK_SHA256SUM ? sha256_sum : "xxx",
+                     ext_fields);
 
-            snprintf(alert_msg, OS_MAXSTR, "%ld:%d:%d:%d:%s:%s:%s %s",
+            snprintf(alert_msg, OS_MAXSTR, "%ld:%d:%d:%d:%s:%s:%s%s %s",
                      opts & CHECK_SIZE ? (long)statbuf.st_size : 0,
                      opts & CHECK_PERM ? (int)statbuf.st_mode : 0,
                      opts & CHECK_OWNER ? (int)statbuf.st_uid : 0,
@@ -562,6 +609,7 @@ stat_failed:
                      opts & CHECK_MD5SUM ? mf_sum : "xxx",
                      opts & CHECK_SHA1SUM ? sf_sum : "xxx",
                      opts & CHECK_SHA256SUM ? sha256_sum : "xxx",
+                     ext_fields,
                      fim_msg_name(file_name));
 #endif
             if (send_syscheck_msg(alert_msg) == 0) {
