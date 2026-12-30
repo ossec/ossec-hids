@@ -200,7 +200,8 @@ REGRESSION_BINS = \
 	issue_win_rootcheck_bugs \
 	issue_remaining_ordinary_bugs \
 	issue_win_file_diff \
-	issue_460_qa_fixes
+	issue_460_qa_fixes \
+	issue_logcollector_multiline_regex
 
 .PHONY: all check clean
 
@@ -678,16 +679,20 @@ rule_comment_fields: \
 # No other regression target compiles logcollector.c.
 issue_ygx1kkkt_dated_log_tail: \
 		tests/regressions/issue_ygx1kkkt_dated_log_tail.c \
-		logcollector/logcollector.c logcollector/rotate.c logcollector/logr_fgets.c shared.a
+		logcollector/logcollector.c logcollector/rotate.c logcollector/logr_fgets.c \
+		logcollector/read_multiline_regex.c shared.a
 	$(CC) $(CFLAGS) -ffunction-sections -fdata-sections -I./logcollector \
 		-c logcollector/logcollector.c -o logcollector/logcollector-ygx.o
 	$(CC) $(CFLAGS) -I./logcollector \
 		-c logcollector/rotate.c -o logcollector/rotate-ygx.o
 	$(CC) $(CFLAGS) -I./logcollector \
 		-c logcollector/logr_fgets.c -o logcollector/logr_fgets-ygx.o
+	$(CC) $(CFLAGS) -I./logcollector \
+		-c logcollector/read_multiline_regex.c -o logcollector/read_multiline_regex-ygx.o
 	$(CC) $(CFLAGS) -I./logcollector -o $@ \
 		tests/regressions/issue_ygx1kkkt_dated_log_tail.c \
-		logcollector/logcollector-ygx.o logcollector/rotate-ygx.o logcollector/logr_fgets-ygx.o \
+		logcollector/logcollector-ygx.o logcollector/rotate-ygx.o \
+		logcollector/logr_fgets-ygx.o logcollector/read_multiline_regex-ygx.o \
 		-Wl,--gc-sections \
 		-Wl,--start-group shared.a os_regex.a os_net.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto
@@ -2203,6 +2208,19 @@ issue_460_qa_fixes: tests/regressions/issue_460_qa_fixes.c \
 		-Wl,--start-group config.a shared.a os_regex.a os_xml.a os_net.a os_crypto.a os_zlib.a libcJSON.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto -lz
 
+issue_logcollector_multiline_regex: tests/regressions/issue_logcollector_multiline_regex.c \
+		logcollector/read_multiline_regex.c logcollector/logr_fgets.c \
+		config/localfile-config.c config.a shared.a
+	$(CC) $(CFLAGS) -I./logcollector \
+		-c logcollector/read_multiline_regex.c -o logcollector/read_multiline_regex-mlre.o
+	$(CC) $(CFLAGS) -I./logcollector \
+		-c logcollector/logr_fgets.c -o logcollector/logr_fgets-mlre.o
+	$(CC) $(CFLAGS) -I./logcollector -o $@ \
+		tests/regressions/issue_logcollector_multiline_regex.c \
+		logcollector/read_multiline_regex-mlre.o logcollector/logr_fgets-mlre.o \
+		-Wl,--start-group config.a shared.a os_regex.a os_xml.a os_net.a os_crypto.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
+
 clean:
 	rm -f $(REGRESSION_BINS) config-pund.a \
 		os_execd/timeout_dup-snx.o \
@@ -2276,6 +2294,9 @@ clean:
 		logcollector/logcollector-ygx.o \
 		logcollector/rotate-ygx.o \
 		logcollector/logr_fgets-ygx.o \
+		logcollector/read_multiline_regex-ygx.o \
+		logcollector/read_multiline_regex-mlre.o \
+		logcollector/logr_fgets-mlre.o \
 		addagent/validate-m5jt0jcl.o \
 		addagent/validate-bkswap.o \
 		os_execd/exec-mon246f3.o \
