@@ -200,7 +200,8 @@ REGRESSION_BINS = \
 	issue_win_rootcheck_bugs \
 	issue_remaining_ordinary_bugs \
 	issue_win_file_diff \
-	issue_460_qa_fixes
+	issue_460_qa_fixes \
+	issue_config_excludes_alerts_log
 
 .PHONY: all check clean
 
@@ -2203,6 +2204,24 @@ issue_460_qa_fixes: tests/regressions/issue_460_qa_fixes.c \
 		-Wl,--start-group config.a shared.a os_regex.a os_xml.a os_net.a os_crypto.a os_zlib.a libcJSON.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto -lz
 
+issue_config_excludes_alerts_log: tests/regressions/issue_config_excludes_alerts_log.c \
+		config/rules-config.c config/global-config.c \
+		analysisd/config.c analysisd/alerts/log.c analysisd/alerts/getloglocation.c \
+		$(EVENTINFO_OBJS) config.a shared.a
+	$(CC) $(CFLAGS) -DTESTRULE -c config/rules-config.c -o config/rules-config-cfge.o
+	$(CC) $(CFLAGS) -I./analysisd -c analysisd/config.c -o analysisd/config-cfge.o
+	$(CC) $(CFLAGS) -I./analysisd -c analysisd/alerts/log.c -o analysisd/alerts/log-cfge.o
+	$(CC) $(CFLAGS) -I./analysisd -c analysisd/alerts/getloglocation.c -o analysisd/alerts/getloglocation-cfge.o
+	$(CC) $(CFLAGS) -I./analysisd -o $@ \
+		tests/regressions/issue_config_excludes_alerts_log.c \
+		config/rules-config-cfge.o \
+		analysisd/config-cfge.o \
+		analysisd/alerts/log-cfge.o \
+		analysisd/alerts/getloglocation-cfge.o \
+		$(EVENTINFO_OBJS) \
+		-Wl,--start-group config.a shared.a os_regex.a os_xml.a os_net.a os_crypto.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto
+
 clean:
 	rm -f $(REGRESSION_BINS) config-pund.a \
 		os_execd/timeout_dup-snx.o \
@@ -2310,4 +2329,6 @@ clean:
 		analysisd/fts-adbugs.o analysisd/cleanevent-adbugs.o analysisd/stats-adbugs.o \
 		rootcheck/rk_policy_open-winrk.o \
 		os_csyslogd/csyslog_send-rembugs.o monitord/monitor_agents-rembugs.o \
-		syscheckd/seechanges-rembugs.o
+		syscheckd/seechanges-rembugs.o \
+		config/rules-config-cfge.o analysisd/config-cfge.o \
+		analysisd/alerts/log-cfge.o analysisd/alerts/getloglocation-cfge.o

@@ -250,10 +250,12 @@ static void analysisd_writer_sync_alert(Eventinfo *lf)
     } else {
         __crt_ftell = 0;
     }
-    if (Config.custom_alert_output) {
-        OS_CustomLog(lf, Config.custom_alert_output_format);
-    } else {
-        OS_Log(lf);
+    if (Config.alerts_log) {
+        if (Config.custom_alert_output) {
+            OS_CustomLog(lf, Config.custom_alert_output_format);
+        } else {
+            OS_Log(lf);
+        }
     }
     if (Config.jsonout_output) {
         jsonout_output_event(lf);

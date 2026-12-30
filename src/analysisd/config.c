@@ -35,6 +35,7 @@ int GlobalConf(const char *cfgfile)
     Config.zeromq_output_server_cert = NULL;
     Config.zeromq_output_client_cert = NULL;
     Config.jsonout_output = 1;
+    Config.alerts_log = 1;
     Config.memorysize = 8192;
     Config.mailnotify = -1;
     Config.keeplogdate = 0;
@@ -57,6 +58,8 @@ int GlobalConf(const char *cfgfile)
     Config.includes = NULL;
     Config.lists = NULL;
     Config.decoders = NULL;
+    Config.rule_excludes = NULL;
+    Config.decoder_excludes = NULL;
 
     modules |= CGLOBAL;
     modules |= CRULES;
@@ -70,6 +73,12 @@ int GlobalConf(const char *cfgfile)
     /* Minimum memory size */
     if (Config.memorysize < 2048) {
         Config.memorysize = 2048;
+    }
+
+    if (!Config.alerts_log && Config.mailnotify == 1) {
+        merror("%s: WARN: <alerts_log>no</alerts_log> disables plain-text "
+               "alerts.log, which is required by <email_notification>yes"
+               "</email_notification> (ossec-maild).", ARGV0);
     }
 
     return (0);

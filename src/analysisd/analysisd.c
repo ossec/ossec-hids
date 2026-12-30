@@ -414,19 +414,23 @@ int main_analysisd(int argc, char **argv)
             if (!Config.decoders) {
                 /* Legacy loading */
                 /* Read decoders */
-                if (!ReadDecodeXML(XML_DECODER)) {
-                    ErrorExit(CONFIG_ERROR, ARGV0,  XML_DECODER);
+                if (!os_file_excluded(XML_DECODER, Config.decoder_excludes)) {
+                    if (!ReadDecodeXML(XML_DECODER)) {
+                        ErrorExit(CONFIG_ERROR, ARGV0,  XML_DECODER);
+                    }
                 }
 
                 /* Read local ones */
-                c = ReadDecodeXML(XML_LDECODER);
-                if (!c) {
-                    if ((c != -2)) {
-                        ErrorExit(CONFIG_ERROR, ARGV0,  XML_LDECODER);
-                    }
-                } else {
-                    if (!test_config) {
-                        verbose("%s: INFO: Reading local decoder file.", ARGV0);
+                if (!os_file_excluded(XML_LDECODER, Config.decoder_excludes)) {
+                    c = ReadDecodeXML(XML_LDECODER);
+                    if (!c) {
+                        if ((c != -2)) {
+                            ErrorExit(CONFIG_ERROR, ARGV0,  XML_LDECODER);
+                        }
+                    } else {
+                        if (!test_config) {
+                            verbose("%s: INFO: Reading local decoder file.", ARGV0);
+                        }
                     }
                 }
             } else {

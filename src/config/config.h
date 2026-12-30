@@ -49,4 +49,6 @@ int ReadActiveResponses(XML_NODE node, void *d1, void *d2);
 int ReadActiveCommands(XML_NODE node, void *d1, void *d2);
 int Read_CReports(XML_NODE node, void *config1, void *config2);
 
+int os_file_excluded(const char *path, char *const *excludes);
+
 #endif /* _HCONFIG__H */
