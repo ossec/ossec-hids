@@ -257,7 +257,8 @@ int c_hash_entry(DIR *parent, const char *name, const char *file_name,
 }
 
 /* Follow a symlink that is an entry of parent. The parent directory fd
- * stays pinned, so a swapped path is not walked again. */
+ * stays pinned, so a swapped path is not walked again. Existing sums are
+ * left alone when there is no regular file to hash (#2538). */
 int c_hash_entry_follow(DIR *parent, const char *name, const char *file_name,
                         const struct stat *st,
                         os_md5 mf_sum, os_sha1 sf_sum, os_sha256 sha256_sum)
@@ -267,9 +268,6 @@ int c_hash_entry_follow(DIR *parent, const char *name, const char *file_name,
     FILE *fp;
 
     (void)st;
-    strncpy(mf_sum, "xxx", 4);
-    strncpy(sf_sum, "xxx", 4);
-    strncpy(sha256_sum, "xxx", 4);
 
     if (parent == NULL || name == NULL) {
         return (c_hash_file_follow(file_name, st, mf_sum, sf_sum, sha256_sum));
@@ -299,6 +297,9 @@ int c_hash_entry_follow(DIR *parent, const char *name, const char *file_name,
     fp = fdopen(fd, "r");
     if (fp == NULL) {
         close(fd);
+        strncpy(mf_sum, "xxx", 4);
+        strncpy(sf_sum, "xxx", 4);
+        strncpy(sha256_sum, "xxx", 4);
         return (-1);
     }
     return (c_hash_stream(file_name, fp, &opened, mf_sum, sf_sum, sha256_sum));

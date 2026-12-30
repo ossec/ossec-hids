@@ -231,6 +231,8 @@ jobs:
           ./src/issue_qc8gksjf_modsec_skip
           make -C src -f tests/regressions/Makefile issue_logcollector_rotation
           ./src/issue_logcollector_rotation
+          make -C src -f tests/regressions/Makefile issue_2538_symlink_hash
+          ./src/issue_2538_symlink_hash
           make -C src -f tests/regressions/Makefile issue_syscheck_extract_token
           ./src/issue_syscheck_extract_token
           bash src/tests/regressions/issue_ghsa_p82h_ip_customblock.sh

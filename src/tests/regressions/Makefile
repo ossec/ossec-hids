@@ -186,6 +186,7 @@ REGRESSION_BINS = \
 	issue_qc8gksjf_modsec_skip \
 	issue_logcollector_rotation \
 	issue_2508_fim_maint_race \
+	issue_2538_symlink_hash \
 	issue_syscheckd_posix_hardening \
 	issue_syscheckd_medium_related \
 	issue_analysisd_low_hardening \
@@ -1083,6 +1084,24 @@ issue_2508_fim_maint_race: \
 		shared/fim_sum_op.o \
 		-Wl,--start-group shared.a os_regex.a os_net.a os_xml.a os_zlib.a \
 		libcJSON.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lz -lssl -lcrypto
+
+# Issue 2538: non-regular symlink hashes must match on start and later scans.
+issue_2538_symlink_hash: \
+		tests/regressions/issue_2538_symlink_hash.c \
+		syscheckd/fim_dir.c syscheckd/fim_hash.c syscheckd/create_db.c \
+		syscheckd/run_check.c syscheckd/run_realtime.c \
+		syscheckd/syscheck_path.c syscheckd/fim_reconcile.c \
+		shared/fim_sum_op.c shared.a os_crypto.a
+	$(CC) $(CFLAGS) -DINOTIFY_ENABLED -I./syscheckd -o $@ \
+		-Wl,--wrap=SendMSG -Wl,--wrap=StartMQ \
+		tests/regressions/issue_2538_symlink_hash.c \
+		syscheckd/fim_dir.c syscheckd/fim_hash.c syscheckd/create_db.c \
+		syscheckd/run_check.c syscheckd/run_realtime.c \
+		syscheckd/syscheck_path.c syscheckd/fim_reconcile.c \
+		shared/fim_sum_op.c \
+		-Wl,--start-group os_crypto.a shared.a os_regex.a os_net.a os_xml.a os_zlib.a \
+		-Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lz -lssl -lcrypto
 
 # POSIX syscheckd hardening (ANT-2026-KJUYCRS8, 3NCANKLN, R2NH6SUZ, 37849G6U, 01ZBFGGU).
