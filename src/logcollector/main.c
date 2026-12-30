@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <fcntl.h>
+#include <signal.h>
 
 #include "os_regex/os_regex.h"
 #include "logcollector.h"
@@ -149,8 +150,20 @@ int main(int argc, char **argv)
         logcollector_raise_nofile(nfiles);
     }
 
-    /* Start signal handler */
-    StartSIG(ARGV0);
+    /* Start signal handler. Install SIGINT/SIGTERM/SIGQUIT without SA_RESTART
+     * so blocking syscalls (e.g. syslog-pipe FIFO open or select) return EINTR
+     * promptly on shutdown. */
+    StartSIG2(ARGV0, logcollector_request_shutdown);
+    {
+        struct sigaction sa;
+        memset(&sa, 0, sizeof(sa));
+        sa.sa_handler = logcollector_request_shutdown;
+        sigemptyset(&sa.sa_mask);
+        sa.sa_flags = 0;
+        sigaction(SIGINT, &sa, NULL);
+        sigaction(SIGTERM, &sa, NULL);
+        sigaction(SIGQUIT, &sa, NULL);
+    }
 
     if (!run_foreground) {
         /* Going on daemon mode */
@@ -166,6 +179,10 @@ int main(int argc, char **argv)
     /* Wait 6 seconds for the analysisd/agentd to settle */
     debug1("%s: DEBUG: Waiting main daemons to settle.", ARGV0);
     sleep(6);
+    if (logcollector_shutdown_requested()) {
+        DeletePID(ARGV0);
+        exit(0);
+    }
 
     /* Start the queue */
     if ((logr_queue = StartMQ(DEFAULTQPATH, WRITE)) < 0) {

@@ -124,6 +124,7 @@ void LogCollectorStart()
     int max_file = 0;
     int f_check = 0;
     time_t curr_time = 0;
+    time_t last_bmk_flush = time(NULL);
     char keepalive[1024];
 
 
@@ -148,6 +149,13 @@ void LogCollectorStart()
 
     /* Initialize each file and structure */
     for (i = 0;; i++) {
+#ifndef WIN32
+        if (logcollector_shutdown_requested()) {
+            logcollector_bookmark_flush_all(i > 0 ? i - 1 : 0);
+            DeletePID(ARGV0);
+            exit(0);
+        }
+#endif
         if (logff[i].file == NULL) {
             break;
         }
@@ -307,10 +315,11 @@ void LogCollectorStart()
              * always returns 0 (even after clearerr).
              */
 #ifdef WIN32
-            if (logff[i].fp) {
+            if (logff[i].fp && !logff[i].bookmark_resumed) {
                 logr_begin_read();
                 logff[i].read(i, &r, 1);
             }
+            logff[i].bookmark_resumed = 0;
 #endif
         }
 
@@ -338,11 +347,22 @@ void LogCollectorStart()
     /* Daemon loop */
     while (1) {
 #ifndef WIN32
+        if (logcollector_shutdown_requested()) {
+            logcollector_bookmark_flush_all(max_file);
+            DeletePID(ARGV0);
+            exit(0);
+        }
+
         fp_timeout.tv_sec = loop_timeout;
         fp_timeout.tv_usec = 0;
 
         /* Wait for the select timeout */
         if ((r = select(0, NULL, NULL, NULL, &fp_timeout)) < 0) {
+            if (logcollector_shutdown_requested()) {
+                logcollector_bookmark_flush_all(max_file);
+                DeletePID(ARGV0);
+                exit(0);
+            }
             merror(SELECT_ERROR, ARGV0, errno, strerror(errno));
             int_error++;
 
@@ -519,6 +539,7 @@ void LogCollectorStart()
                 if (pos >= 0 && (off_t)pos > logff[i].size) {
                     logff[i].size = (off_t)pos;
                 }
+                logcollector_bookmark_mark(i);
 
                 /* Parsing error */
                 if (r != 0) {
@@ -555,14 +576,24 @@ void LogCollectorStart()
                         continue;
                     }
 #ifdef WIN32
-                    logr_begin_read();
-                    logff[i].read(i, &r, 1);
+                    if (!logff[i].bookmark_resumed) {
+                        logr_begin_read();
+                        logff[i].read(i, &r, 1);
+                    }
+                    logff[i].bookmark_resumed = 0;
 #endif
                 }
                 /* Increase the error count  */
                 logff[i].ign++;
                 clearerr(logff[i].fp);
             }
+        }
+
+        /* Periodically persist dirty file bookmarks */
+        curr_time = time(NULL);
+        if (curr_time - last_bmk_flush >= 10) {
+            logcollector_bookmark_flush_all(max_file);
+            last_bmk_flush = curr_time;
         }
 
         /* Only check below if check > vcheck_files */
@@ -998,14 +1029,47 @@ int handle_file(int i, int do_fseek, int do_log)
 #endif
 
     /* Only seek the end of the file if set to (Windows and fseek causes some weird issues) */
+    logff[i].bookmark_resumed = 0;
 #ifndef WIN32
     if (do_fseek == 1 && S_ISREG(stat_fd.st_mode)) {
-        if (fseek(logff[i].fp, 0, SEEK_END) < 0) {
-            merror(FSEEK_ERROR, ARGV0, logff[i].file, errno, strerror(errno));
+        int bmk_res = logcollector_bookmark_apply_on_open(
+                          i, (int64_t)stat_fd.st_size, (uint64_t)logff[i].fd);
+        if (bmk_res < 0) {
             fclose(logff[i].fp);
             logff[i].fp = NULL;
             return (-1);
         }
+        if (bmk_res == 1) {
+            logff[i].bookmark_resumed = 1;
+        } else {
+            if (fseek(logff[i].fp, 0, SEEK_END) < 0) {
+                merror(FSEEK_ERROR, ARGV0, logff[i].file, errno, strerror(errno));
+                fclose(logff[i].fp);
+                logff[i].fp = NULL;
+                return (-1);
+            }
+        }
+    } else if (do_fseek == 0 && S_ISREG(stat_fd.st_mode)) {
+        if (logcollector_bookmark_is_eligible(&logff[i])) {
+            logff[i].bookmark_enabled = 1;
+            logff[i].bookmark_dirty = 1;
+        }
+    }
+#else
+    if (do_fseek == 1) {
+        int bmk_res = logcollector_bookmark_apply_on_open(
+                          i, (int64_t)logff[i].size, (uint64_t)logff[i].fd);
+        if (bmk_res < 0) {
+            fclose(logff[i].fp);
+            logff[i].fp = NULL;
+            return (-1);
+        }
+        if (bmk_res == 1) {
+            logff[i].bookmark_resumed = 1;
+        }
+    } else if (logcollector_bookmark_is_eligible(&logff[i])) {
+        logff[i].bookmark_enabled = 1;
+        logff[i].bookmark_dirty = 1;
     }
 #endif
 
