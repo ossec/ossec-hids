@@ -29,6 +29,7 @@ static void ReloadSenderCounter(keystore *keys) __attribute((nonnull));
 static void store_sender_counter(const keystore *keys, unsigned int global, unsigned int local) __attribute((nonnull));
 static char *CheckSum(char *msg, size_t length) __attribute((nonnull));
 static FILE *fopen_rids(const char *rids_file) __attribute((nonnull));
+static int read_rids(int fd, unsigned int *global, unsigned int *local) __attribute((nonnull));
 
 /* Sending counts */
 static unsigned int global_count = 0;
@@ -141,21 +142,26 @@ void OS_StartCounter(keystore *keys)
 
     /* Start receiving counter (agents only; sender is not keyentries[keysize]) */
     for (i = 0; i < keys->keysize; i++) {
+        /* Kept open across a reload (OS_KeepCounter) */
+        if (keys->keyentries[i]->rids_fd >= 0) {
+            continue;
+        }
+
         snprintf(rids_file, OS_FLSIZE, "%s/%s",
                  RIDS_DIR,
                  keys->keyentries[i]->id);
 
-        keys->keyentries[i]->fp = fopen_rids(rids_file);
+        keys->keyentries[i]->rids_fd = open(rids_file, O_RDWR | O_CREAT, 0666);
 
-        if (!keys->keyentries[i]->fp) {
+        if (keys->keyentries[i]->rids_fd < 0) {
             int my_error = errno;
 
             /* Just in case we run out of file descriptors */
-            if ((i > 10) && (keys->keyentries[i - 1]->fp)) {
-                fclose(keys->keyentries[i - 1]->fp);
+            if ((i > 10) && (keys->keyentries[i - 1]->rids_fd >= 0)) {
+                close(keys->keyentries[i - 1]->rids_fd);
 
-                if (keys->keyentries[i - 2]->fp) {
-                    fclose(keys->keyentries[i - 2]->fp);
+                if (keys->keyentries[i - 2]->rids_fd >= 0) {
+                    close(keys->keyentries[i - 2]->rids_fd);
                 }
             }
 
@@ -163,7 +169,7 @@ void OS_StartCounter(keystore *keys)
             ErrorExit(FOPEN_ERROR, __local_name, rids_file, my_error, strerror(my_error));
         } else {
             unsigned int g_c = 0, l_c = 0;
-            if (fscanf(keys->keyentries[i]->fp, "%u:%u", &g_c, &l_c) != 2) {
+            if (!read_rids(keys->keyentries[i]->rids_fd, &g_c, &l_c)) {
                 debug2("No previous counter available for '%s'.",
                         keys->keyentries[i]->name);
 
@@ -182,26 +188,28 @@ void OS_StartCounter(keystore *keys)
         keys->keyentries[i]->inode = File_Inode(rids_file);
     }
 
-    snprintf(rids_file, OS_FLSIZE, "%s/%s", RIDS_DIR, SENDER_COUNTER);
-    keys->sender_fp = fopen_rids(rids_file);
     if (!keys->sender_fp) {
-        int my_error = errno;
-        merror("Unable to open sender counter file. errno: %d", my_error);
-        ErrorExit(FOPEN_ERROR, __local_name, rids_file, my_error, strerror(my_error));
-    } else {
-        unsigned int g_c = 0, l_c = 0;
-        if (fscanf(keys->sender_fp, "%u:%u", &g_c, &l_c) != 2) {
-            debug2("No previous sender counter.");
-            /* Keep in-memory counters. Zeroing here rewinds the outbound
-             * counter on reload and agents reject later server messages.
-             */
+        snprintf(rids_file, OS_FLSIZE, "%s/%s", RIDS_DIR, SENDER_COUNTER);
+        keys->sender_fp = fopen_rids(rids_file);
+        if (!keys->sender_fp) {
+            int my_error = errno;
+            merror("Unable to open sender counter file. errno: %d", my_error);
+            ErrorExit(FOPEN_ERROR, __local_name, rids_file, my_error, strerror(my_error));
         } else {
-            debug2("Assigning sender counter: %u:%u", g_c, l_c);
-            global_count = g_c;
-            local_count = l_c;
+            unsigned int g_c = 0, l_c = 0;
+            if (fscanf(keys->sender_fp, "%u:%u", &g_c, &l_c) != 2) {
+                debug2("No previous sender counter.");
+                /* Keep in-memory counters. Zeroing here rewinds the outbound
+                 * counter on reload and agents reject later server messages.
+                 */
+            } else {
+                debug2("Assigning sender counter: %u:%u", g_c, l_c);
+                global_count = g_c;
+                local_count = l_c;
+            }
         }
+        keys->sender_inode = File_Inode(rids_file);
     }
-    keys->sender_inode = File_Inode(rids_file);
 
     debug2("Stored counter.");
 
@@ -221,6 +229,31 @@ void OS_StartCounter(keystore *keys)
 
 
     _s_verify_counter = getDefine_Int("remoted", "verify_msg_id" , 0, 1);
+}
+
+/* Move the open rids file and its counter from prev to entry, the same agent
+ * before and after a reload. Not if the file on disk is no longer the open
+ * one: a removed or replaced file is how a counter is reset, and
+ * OS_StartCounter() then reads what is there now.
+ */
+void OS_KeepCounter(keyentry *entry, keyentry *prev)
+{
+    char rids_file[OS_FLSIZE + 1];
+
+    if (prev->rids_fd < 0 || prev->inode == 0) {
+        return;
+    }
+
+    snprintf(rids_file, OS_FLSIZE, "%s/%s", RIDS_DIR, entry->id);
+    if (File_Inode(rids_file) != prev->inode) {
+        return;
+    }
+
+    entry->rids_fd = prev->rids_fd;
+    entry->inode = prev->inode;
+    entry->global = prev->global;
+    entry->local = prev->local;
+    prev->rids_fd = -1;
 }
 
 /* Remove the ID counter */
@@ -247,6 +280,25 @@ static FILE *fopen_rids(const char *rids_file)
         fp = fopen(rids_file, "w+");
     }
     return (fp);
+}
+
+/* Read the counter from the beginning of an agent's rids file.
+ * Returns 0 if there is none, e.g. in a new file.
+ */
+static int read_rids(int fd, unsigned int *global, unsigned int *local)
+{
+    char buf[64];
+    int size;
+
+    if (lseek(fd, 0, SEEK_SET) != 0) {
+        return (0);
+    }
+    size = (int)read(fd, buf, sizeof(buf) - 1);
+    if (size <= 0) {
+        return (0);
+    }
+    buf[size] = '\0';
+    return (sscanf(buf, "%u:%u", global, local) == 2);
 }
 
 /* Caller must hold sender_counter_mutex. */
@@ -287,10 +339,21 @@ void OS_CloseSenderCounter(keystore *keys)
 /* Store the global and local count of events */
 static void StoreCounter(const keystore *keys, int id, unsigned int global, unsigned int local)
 {
+    char buf[64];
+    int fd = keys->keyentries[id]->rids_fd;
+    int size;
+
+    /* ReloadCounter() could not open the file, and has logged it */
+    if (fd < 0) {
+        return;
+    }
+
     /* Write to the beginning of the file */
-    fseek(keys->keyentries[id]->fp, 0, SEEK_SET);
-    fprintf(keys->keyentries[id]->fp, "%u:%u:", global, local);
-    fflush(keys->keyentries[id]->fp);
+    size = snprintf(buf, sizeof(buf), "%u:%u:", global, local);
+    if (lseek(fd, 0, SEEK_SET) != 0 || write(fd, buf, size) != size) {
+        SECMSG_MERROR("%s: ERROR: Unable to store counter of agent '%s': %s (%d)",
+                      __local_name, keys->keyentries[id]->id, strerror(errno), errno);
+    }
 }
 
 /* Persist every agent's receive counter. ReadSecMSG only writes a rids
@@ -305,7 +368,7 @@ void OS_StoreAgentCounters(const keystore *keys)
     unsigned int i;
 
     for (i = 0; i < keys->keysize; i++) {
-        if (keys->keyentries[i] && keys->keyentries[i]->fp) {
+        if (keys->keyentries[i] && keys->keyentries[i]->rids_fd >= 0) {
             StoreCounter(keys, (int)i, keys->keyentries[i]->global,
                          keys->keyentries[i]->local);
         }
@@ -324,12 +387,14 @@ static void ReloadCounter(keystore *keys, unsigned int id, const char * cid)
     os_mutex_lock(&keys->keyentries[id]->mutex);
 
     if (keys->keyentries[id]->inode != new_inode) {
-        if(keys->keyentries[id]->fp) fclose(keys->keyentries[id]->fp);
-        keys->keyentries[id]->fp = fopen(rids_file, "r+");
+        if (keys->keyentries[id]->rids_fd >= 0) {
+            close(keys->keyentries[id]->rids_fd);
+        }
+        keys->keyentries[id]->rids_fd = open(rids_file, O_RDWR);
 
-        if (!keys->keyentries[id]->fp) {
-            keys->keyentries[id]->fp = fopen(rids_file, "w");
-            if (!keys->keyentries[id]->fp) {
+        if (keys->keyentries[id]->rids_fd < 0) {
+            keys->keyentries[id]->rids_fd = open(rids_file, O_RDWR | O_CREAT | O_TRUNC, 0666);
+            if (keys->keyentries[id]->rids_fd < 0) {
                 goto fail_open;
             }
         }
@@ -337,7 +402,7 @@ static void ReloadCounter(keystore *keys, unsigned int id, const char * cid)
             unsigned int g_c = 0;
             unsigned int l_c = 0;
 
-            if (fscanf(keys->keyentries[id]->fp, "%u:%u", &g_c, &l_c) != 2) {
+            if (!read_rids(keys->keyentries[id]->rids_fd, &g_c, &l_c)) {
                 debug2("No previous counter available for '%s'.", keys->keyentries[id]->id);
 
                 g_c = 0;

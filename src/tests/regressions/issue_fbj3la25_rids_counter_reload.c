@@ -78,7 +78,7 @@ static int expect_pair(const char *label, const char *path, unsigned int want_g,
 }
 
 /* One heap-allocated entry, as __chash() builds them, so OS_FreeKeys can free it. */
-static keyentry *make_entry(const char *id, FILE *fp, unsigned int g, unsigned int l)
+static keyentry *make_entry(const char *id, int rids_fd, unsigned int g, unsigned int l)
 {
     keyentry *entry;
 
@@ -89,7 +89,7 @@ static keyentry *make_entry(const char *id, FILE *fp, unsigned int g, unsigned i
     os_calloc(1, sizeof(os_ip), entry->ip);
     os_strdup("any", entry->ip->ip);
     pthread_mutex_init(&entry->mutex, NULL);
-    entry->fp = fp;
+    entry->rids_fd = rids_fd;
     entry->global = g;
     entry->local = l;
     return entry;
@@ -100,7 +100,6 @@ int main(void)
     char rids_path[] = "/tmp/ossec-rids-reload-XXXXXX";
     int fd;
     keystore keys;
-    FILE *fp;
 
     fd = mkstemp(rids_path);
     if (fd < 0) {
@@ -115,18 +114,18 @@ int main(void)
         return 1;
     }
 
-    fp = fopen(rids_path, "r+");
-    if (!fp) {
-        fprintf(stderr, "FAIL: r+ %s: %s\n", rids_path, strerror(errno));
+    fd = open(rids_path, O_RDWR);
+    if (fd < 0) {
+        fprintf(stderr, "FAIL: open %s: %s\n", rids_path, strerror(errno));
         unlink(rids_path);
         return 1;
     }
 
     memset(&keys, 0, sizeof(keys));
     os_calloc(2, sizeof(keyentry *), keys.keyentries);
-    keys.keyentries[0] = make_entry("001", fp, 0, 4);
+    keys.keyentries[0] = make_entry("001", fd, 0, 4);
     /* No counter file opened (CLI tools never call OS_StartCounter). */
-    keys.keyentries[1] = make_entry("002", NULL, 7, 7);
+    keys.keyentries[1] = make_entry("002", -1, 7, 7);
     keys.keysize = 2;
 
     /* Direct call, as the shutdown path does. */
@@ -135,8 +134,8 @@ int main(void)
 
     keys.keyentries[0]->local = 9;
 
-    /* Reload path: OS_UpdateKeys frees the keystore before OS_StartCounter
-     * reads the counters back from the rids files.
+    /* Reload path: OS_UpdateKeys frees the agents that are gone; one that
+     * returns later goes on from its rids file.
      */
     OS_FreeKeys(&keys);
     expect_pair("rids after OS_FreeKeys", rids_path, 0, 9);

@@ -141,7 +141,7 @@ static void setup_keys(keystore *keys, keyentry *entry, keyentry **entries,
     entry->global = 0;
     entry->local = 0;
     entry->inode = 0;
-    entry->fp = tmpfile();
+    entry->rids_fd = open("/dev/null", O_RDWR);
     ip->ip = (char *)"any";
     entries[0] = entry;
     keys->keyentries = entries;
@@ -150,9 +150,9 @@ static void setup_keys(keystore *keys, keyentry *entry, keyentry **entries,
 
 static void cleanup_entry(keyentry *entry)
 {
-    if (entry->fp) {
-        fclose(entry->fp);
-        entry->fp = NULL;
+    if (entry->rids_fd >= 0) {
+        close(entry->rids_fd);
+        entry->rids_fd = -1;
     }
 }
 

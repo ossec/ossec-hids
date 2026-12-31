@@ -116,15 +116,15 @@ static void manager_start(void)
     entry.crypto_method = W_METH_BLOWFISH;
     entry.global = 0;
     entry.local = 9;
-    entry.fp = tmpfile();
+    entry.rids_fd = open("/dev/null", O_RDWR);
     ip.ip = (char *)"any";
     entries[0] = &entry;
     keys.keyentries = entries;
     keys.keysize = 1;
     /* queue/rids/sender_counter; there is none at RIDS_DIR here (inode 0) */
     keys.sender_fp = tmpfile();
-    if (!entry.fp || !keys.sender_fp) {
-        perror("tmpfile");
+    if (entry.rids_fd < 0 || !keys.sender_fp) {
+        perror("open");
         exit(1);
     }
 }
@@ -211,7 +211,7 @@ int main(void)
     CHECK(sender_counter_is(MANAGER_COUNTER_BASE, 1256),
           "the manager's counter goes on from the base");
 
-    fclose(entry.fp);
+    close(entry.rids_fd);
     fclose(keys.sender_fp);
 
     if (failures) {
