@@ -770,8 +770,12 @@ void OS_ReadMSG_analysisd(int m_queue)
     int s_error = 0;
     if (Config.md5_allowlist) {
         debug2("Opening md5_allowlist: %s", Config.md5_allowlist);
-        if((s_error = sqlite3_open(Config.md5_allowlist, &conn))) {
+        if ((s_error = sqlite3_open(Config.md5_allowlist, &conn))) {
             merror(INVALID_IGNORE_MD5DB, ARGV0, Config.md5_allowlist);
+            if (conn) {
+                sqlite3_close(conn);
+            }
+            conn = NULL;
         }
 
     }
