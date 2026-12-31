@@ -6,9 +6,10 @@ Scott R. Shinn (https://www.atomicorp.com)
 
 **Contributors on this release**
 
-- @inanna-malick
-- @mari0d
-- @atomicturtle
+- Inanna Malick (@inanna-malick)
+- Mario R. De Tore (@mari0d)
+- Vítor Correia (@vitorhmcorreia)
+- Scott R. Shinn (@atomicturtle)
 
 **Release Notes**
 
@@ -16,12 +17,12 @@ Scott R. Shinn (https://www.atomicorp.com)
 
 **Security Fixes**
 
-- @atomicturtle - [PR 2540](https://github.com/ossec/ossec-hids/pull/2540) - Copy the syscheck MD5 field into caller-owned storage before the SQLite ``md5_allowlist`` lookup, bind that query, and skip the lookup when the allowlist database handle is missing. Reported by [inanna-malick](https://github.com/inanna-malick). Advisory: [GHSA-vqw5-mj98-c2m7](https://github.com/ossec/ossec-hids/security/advisories/GHSA-vqw5-mj98-c2m7) (CVE pending)
+- @atomicturtle - [PR 2540](https://github.com/ossec/ossec-hids/pull/2540) - Copy the syscheck MD5 field into caller-owned storage before the SQLite ``md5_allowlist`` lookup, bind that query, and skip the lookup when the allowlist database handle is missing. Reported by Inanna Malick ([inanna-malick](https://github.com/inanna-malick)). Advisory: [GHSA-vqw5-mj98-c2m7](https://github.com/ossec/ossec-hids/security/advisories/GHSA-vqw5-mj98-c2m7) (CVE pending)
 - @atomicturtle - [PR 2543](https://github.com/ossec/ossec-hids/pull/2543) - Harden Windows agent OpenSSL startup so bundled MinGW ``libcrypto`` does not load a user-writable ``openssl.cnf`` or provider/engine DLL from the compiled-in Unix search path. Reported by Mario R. De Tore ([mari0d](https://github.com/mari0d)). Advisory: [GHSA-m7qf-9jqr-24wm](https://github.com/ossec/ossec-hids/security/advisories/GHSA-m7qf-9jqr-24wm) (CVE pending)
 
 **General / Bug Fixes**
 
-- @atomicturtle - [PR 2539](https://github.com/ossec/ossec-hids/pull/2539) - Keep non-regular symlink hashes stable across syscheck scans so a dangling, directory, FIFO, or device target does not store ``none`` on the scan after start and the target-path hash on later scans ([#2538](https://github.com/ossec/ossec-hids/issues/2538))
+- @atomicturtle - [PR 2539](https://github.com/ossec/ossec-hids/pull/2539) - Keep non-regular symlink hashes stable across syscheck scans so a dangling, directory, FIFO, or device target does not store ``none`` on the scan after start and the target-path hash on later scans. Reported by Vítor Correia ([vitorhmcorreia](https://github.com/vitorhmcorreia)). ([#2538](https://github.com/ossec/ossec-hids/issues/2538))
 
 **Upgrade notes**
 
@@ -30,7 +31,7 @@ Scott R. Shinn (https://www.atomicorp.com)
 
 **Security Advisories**
 
-- [GHSA-vqw5-mj98-c2m7](https://github.com/ossec/ossec-hids/security/advisories/GHSA-vqw5-mj98-c2m7) (Medium) — Stack use-after-return in ``ossec-analysisd`` syscheck ``extract_token()`` with SQLite ``md5_allowlist``. Reported by [inanna-malick](https://github.com/inanna-malick). Fixed in 4.6.1 ([PR 2540](https://github.com/ossec/ossec-hids/pull/2540)). CVE pending
+- [GHSA-vqw5-mj98-c2m7](https://github.com/ossec/ossec-hids/security/advisories/GHSA-vqw5-mj98-c2m7) (Medium) — Stack use-after-return in ``ossec-analysisd`` syscheck ``extract_token()`` with SQLite ``md5_allowlist``. Reported by Inanna Malick ([inanna-malick](https://github.com/inanna-malick)). Fixed in 4.6.1 ([PR 2540](https://github.com/ossec/ossec-hids/pull/2540)). CVE pending
 - [GHSA-m7qf-9jqr-24wm](https://github.com/ossec/ossec-hids/security/advisories/GHSA-m7qf-9jqr-24wm) (High) — Windows agent local privilege escalation via bundled OpenSSL ``OPENSSLDIR`` search path. Reported by Mario R. De Tore ([mari0d](https://github.com/mari0d)). Fixed in 4.6.1 ([PR 2543](https://github.com/ossec/ossec-hids/pull/2543)). CVE pending
 
 ---
