@@ -31,8 +31,11 @@ typedef struct _keyentry {
 
     os_ip *ip;
     struct sockaddr_storage peer_info;
-    FILE *fp;
-    
+    /* Open rids file, -1 if none. Not a FILE *: there is one per agent, and
+     * fclose() may search a list of all open streams (#958).
+     */
+    int rids_fd;
+
     ino_t inode;
     pthread_mutex_t mutex;
     crypt_method crypto_method;
@@ -84,8 +87,11 @@ int OS_CheckUpdateKeys(const keystore *keys) __attribute((nonnull));
 /* Update the keys if they changed on the system */
 int OS_UpdateKeys(keystore *keys) __attribute((nonnull));
 
-/* Start counter for all agents */
+/* Start counter for all agents that have no open rids file yet */
 void OS_StartCounter(keystore *keys) __attribute((nonnull));
+
+/* Keep the open rids file of an agent across a reload */
+void OS_KeepCounter(keyentry *entry, keyentry *prev) __attribute((nonnull));
 
 /* Persist the outbound sender counter (not an agent rids file).
  * Takes the sender-counter mutex; CreateSecMSG already holds that lock

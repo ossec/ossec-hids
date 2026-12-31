@@ -14,7 +14,9 @@
 
 /* Prototypes */
 static void __memclear(char *id, char *name, char *ip, char *key, size_t size) __attribute((nonnull));
-static void __chash(keystore *keys, const char *id, const char *name, char *ip, const char *key) __attribute((nonnull));
+static void __chash(keystore *keys, const keystore *live, const char *id, const char *name, char *ip, const char *key) __attribute((nonnull(1, 3, 4, 5, 6)));
+static void __storelive(const keystore *live);
+static void __readkeys(keystore *keys, const keystore *live) __attribute((nonnull(1)));
 
 static int pass_empty_keyfile = 0;
 
@@ -27,8 +29,19 @@ static void __memclear(char *id, char *name, char *ip, char *key, size_t size)
     memset(ip, '\0', size);
 }
 
+/* To be called before exiting on a keys file that can't be used. The receive
+ * counters of the agents loaded so far must be on disk by then, or remoted
+ * accepts old messages again when it is restarted.
+ */
+static void __storelive(const keystore *live)
+{
+    if (live) {
+        OS_StoreAgentCounters(live);
+    }
+}
+
 /* Create the final key */
-static void __chash(keystore *keys, const char *id, const char *name, char *ip, const char *key)
+static void __chash(keystore *keys, const keystore *live, const char *id, const char *name, char *ip, const char *key)
 {
     os_md5 filesum1;
     os_md5 filesum2;
@@ -53,6 +66,7 @@ static void __chash(keystore *keys, const char *id, const char *name, char *ip, 
     /* Agent IP */
     os_calloc(1, sizeof(os_ip), keys->keyentries[keys->keysize]->ip);
     if (OS_IsValidIP(ip, keys->keyentries[keys->keysize]->ip) == 0) {
+        __storelive(live);
         ErrorExit(INVALID_IP, __local_name, ip);
     }
 
@@ -72,7 +86,7 @@ static void __chash(keystore *keys, const char *id, const char *name, char *ip, 
     keys->keyentries[keys->keysize]->local = 0;
     keys->keyentries[keys->keysize]->keyid = keys->keysize;
     keys->keyentries[keys->keysize]->global = 0;
-    keys->keyentries[keys->keysize]->fp = NULL;
+    keys->keyentries[keys->keysize]->rids_fd = -1;
     keys->keyentries[keys->keysize]->inode = 0;
     keys->keyentries[keys->keysize]->crypto_method = W_METH_AES;
     pthread_mutex_init(&keys->keyentries[keys->keysize]->mutex, NULL);
@@ -138,7 +152,15 @@ int OS_CheckKeys()
 /* Read the authentication keys */
 void OS_ReadKeys(keystore *keys)
 {
+    __readkeys(keys, NULL);
+}
+
+/* Read the authentication keys. On a reload, live is the keystore in use. */
+static void __readkeys(keystore *keys, const keystore *live)
+{
     FILE *fp;
+    struct stat keys_stat;
+    unsigned int rows;
 
     char buffer[OS_BUFFER_SIZE + 1];
 
@@ -150,6 +172,7 @@ void OS_ReadKeys(keystore *keys)
     /* Check if the keys file is present and we can read it */
     if ((keys->file_change = File_DateofChange(KEYS_FILE)) < 0) {
         merror(NO_AUTHFILE, __local_name, KEYS_FILE);
+        __storelive(live);
         ErrorExit(NO_CLIENT_KEYS, __local_name);
 
     }
@@ -159,6 +182,7 @@ void OS_ReadKeys(keystore *keys)
     if (!fp) {
         /* We can leave from here */
         merror(FOPEN_ERROR, __local_name, KEYS_FILE, errno, strerror(errno));
+        __storelive(live);
         ErrorExit(NO_CLIENT_KEYS, __local_name);
 
     }
@@ -167,11 +191,25 @@ void OS_ReadKeys(keystore *keys)
     keys->keyhash_id = OSHash_Create();
     keys->keyhash_ip = OSHash_Create();
     if (!keys->keyhash_id || !keys->keyhash_ip) {
+        __storelive(live);
         ErrorExit(MEM_ERROR, __local_name, errno, strerror(errno));
     }
 
-    /* Initialize structure. Callers that already have a live keystore
-     * (remoted reload) must OS_FreeKeys first so sender_fp is closed.
+    /* About one row per agent. A line is rarely shorter than the 64
+     * characters of the key, and there are never more than MAX_AGENTS.
+     */
+    if (fstat(fileno(fp), &keys_stat) == 0 && keys_stat.st_size > 0) {
+        rows = keys_stat.st_size / 64 < MAX_AGENTS ?
+               (unsigned int)(keys_stat.st_size / 64) : MAX_AGENTS;
+        if (!OSHash_setSize(keys->keyhash_id, rows) ||
+                !OSHash_setSize(keys->keyhash_ip, rows)) {
+            __storelive(live);
+            ErrorExit(MEM_ERROR, __local_name, errno, strerror(errno));
+        }
+    }
+
+    /* Initialize structure. A caller that already has a live keystore
+     * (remoted reload) must keep a copy of it, to free it afterwards.
      * Do not fclose sender_fp here: CLI tools stack-allocate an
      * uninitialized keystore and a garbage FILE* would be closed.
      */
@@ -244,7 +282,7 @@ void OS_ReadKeys(keystore *keys)
         strncpy(key, valid_str, KEYSIZE - 1);
 
         /* Generate the key hash */
-        __chash(keys, id, name, ip, key);
+        __chash(keys, live, id, name, ip, key);
 
         /* Clear the memory */
         __memclear(id, name, ip, key, KEYSIZE + 1);
@@ -252,6 +290,7 @@ void OS_ReadKeys(keystore *keys)
         /* Check for maximum agent size */
         if (keys->keysize >= (MAX_AGENTS - 2)) {
             merror(AG_MAX_ERROR, __local_name, MAX_AGENTS - 2);
+            __storelive(live);
             ErrorExit(CONFIG_ERROR, __local_name, KEYS_FILE);
         }
 
@@ -268,6 +307,7 @@ void OS_ReadKeys(keystore *keys)
     if (keys->keysize == 0) {
         merror(NO_CLIENT_KEYS, __local_name);
         if (!pass_empty_keyfile) {
+            __storelive(live);
             exit(1);
         }
     }
@@ -285,8 +325,8 @@ void OS_FreeKeys(keystore *keys)
     OSHash *hashid;
     OSHash *haship;
 
-    /* Store the receive counters before the files are closed: a reload
-     * reads them back in OS_StartCounter, and the periodic flush in
+    /* Store the receive counters before the files are closed: they are
+     * read back in OS_StartCounter, and the periodic flush in
      * ReadSecMSG may be up to recv_counter_flush messages behind.
      */
     OS_StoreAgentCounters(keys);
@@ -331,8 +371,8 @@ void OS_FreeKeys(keystore *keys)
             }
 
             /* Close counter */
-            if (keys->keyentries[i]->fp) {
-                fclose(keys->keyentries[i]->fp);
+            if (keys->keyentries[i]->rids_fd >= 0) {
+                close(keys->keyentries[i]->rids_fd);
             }
 
             pthread_mutex_destroy(&keys->keyentries[i]->mutex);
@@ -366,74 +406,67 @@ int OS_CheckUpdateKeys(const keystore *keys)
     return (0);
 }
 
-/* Update the keys if changed */
-int OS_UpdateKeys(keystore *keys)
+/* Take over what is known about the agents that were already loaded: the
+ * open rids file with its counter, and where the agent was last heard from.
+ * What is not taken stays in old, for OS_FreeKeys() to store and close.
+ */
+static void __keepagents(keystore *keys, keystore *old)
 {
     unsigned int i;
-    unsigned int saved_count;
-    struct {
-        char *id;
-        char *ip;
-        time_t rcvd;
-        struct sockaddr_storage peer_info;
-        crypt_method crypto_method;
-    } *saved = NULL;
+
+    /* CreateSecMSG() reopens the sender counter by itself if it was replaced */
+    keys->sender_fp = old->sender_fp;
+    keys->sender_inode = old->sender_inode;
+    old->sender_fp = NULL;
+
+    for (i = 0; i < keys->keysize; i++) {
+        keyentry *entry = keys->keyentries[i];
+        keyentry *prev = (keyentry *) OSHash_Get(old->keyhash_id, entry->id);
+
+        if (!prev) {
+            continue;
+        }
+
+        OS_KeepCounter(entry, prev);
+
+        if (strcmp(entry->ip->ip, prev->ip->ip) == 0) {
+            entry->rcvd = prev->rcvd;
+            entry->peer_info = prev->peer_info;
+            entry->crypto_method = prev->crypto_method;
+        }
+    }
+}
+
+/* Update the keys if changed.
+ * Remoted receives nothing meanwhile, so an agent that stays keeps its open
+ * rids file: with tens of thousands of agents, closing and opening them all
+ * took many seconds for a single added key (#958).
+ */
+int OS_UpdateKeys(keystore *keys)
+{
+    keystore old;
 
     if (!OS_CheckUpdateKeys(keys)) {
         return (0);
     }
 
     merror(ENCFILE_CHANGED, __local_name);
-    debug1("%s: DEBUG: Freekeys", __local_name);
 
-    saved_count = keys->keysize;
-    if (saved_count > 0) {
-        os_calloc(saved_count, sizeof(*saved), saved);
-        for (i = 0; i < saved_count; i++) {
-            if (!keys->keyentries[i] || !keys->keyentries[i]->id) {
-                continue;
-            }
-            os_strdup(keys->keyentries[i]->id, saved[i].id);
-            if (keys->keyentries[i]->ip && keys->keyentries[i]->ip->ip) {
-                os_strdup(keys->keyentries[i]->ip->ip, saved[i].ip);
-            }
-            saved[i].rcvd = keys->keyentries[i]->rcvd;
-            saved[i].peer_info = keys->keyentries[i]->peer_info;
-            saved[i].crypto_method = keys->keyentries[i]->crypto_method;
-        }
-    }
-
-    OS_FreeKeys(keys);
-    debug1("%s: DEBUG: OS_ReadKeys", __local_name);
-
-    /* Read keys */
+    /* Read keys. This sets every field of the keystore anew. */
     verbose(ENC_READ, __local_name);
+    old = *keys;
+    __readkeys(keys, &old);
 
-    OS_ReadKeys(keys);
+    __keepagents(keys, &old);
+
+    /* Before new files are opened: a rids file that is opened again must
+     * already have its last counter, and descriptors are limited.
+     */
+    debug1("%s: DEBUG: Freekeys", __local_name);
+    OS_FreeKeys(&old);
+
     debug1("%s: DEBUG: OS_StartCounter", __local_name);
-
     OS_StartCounter(keys);
-
-    if (saved) {
-        for (i = 0; i < saved_count; i++) {
-            int id;
-
-            if (!saved[i].id) {
-                continue;
-            }
-            id = OS_IsAllowedID(keys, saved[i].id);
-            if (id >= 0 && saved[i].ip && keys->keyentries[id]->ip &&
-                    keys->keyentries[id]->ip->ip &&
-                    strcmp(keys->keyentries[id]->ip->ip, saved[i].ip) == 0) {
-                keys->keyentries[id]->rcvd = saved[i].rcvd;
-                keys->keyentries[id]->peer_info = saved[i].peer_info;
-                keys->keyentries[id]->crypto_method = saved[i].crypto_method;
-            }
-            free(saved[i].id);
-            free(saved[i].ip);
-        }
-        free(saved);
-    }
 
     debug1("%s: DEBUG: OS_UpdateKeys completed", __local_name);
     return (1);

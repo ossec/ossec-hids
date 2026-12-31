@@ -143,7 +143,7 @@ static char *read_aes(keyentry *entry, const char *plain, char *msg,
     entry->key = (char *)"test-key-for-aes-stale-cleartext";
     entry->ip = &ip;
     entry->crypto_method = W_METH_AES;
-    entry->fp = tmpfile();
+    entry->rids_fd = open("/dev/null", O_RDWR);
     ip.ip = (char *)"any";
     entries[0] = entry;
     keys.keyentries = entries;
@@ -168,9 +168,9 @@ static char *read_aes(keyentry *entry, const char *plain, char *msg,
 
 static void cleanup_entry(keyentry *entry)
 {
-    if (entry->fp) {
-        fclose(entry->fp);
-        entry->fp = NULL;
+    if (entry->rids_fd >= 0) {
+        close(entry->rids_fd);
+        entry->rids_fd = -1;
     }
 }
 

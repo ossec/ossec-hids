@@ -132,12 +132,12 @@ static void agent_start(void)
     keys.keysize = 1;
 
     /* As OS_StartCounter() */
-    entry.fp = fopen_rids(rids_path);
-    if (!entry.fp) {
+    entry.rids_fd = open(rids_path, O_RDWR);
+    if (entry.rids_fd < 0) {
         perror(rids_path);
         exit(1);
     }
-    if (fscanf(entry.fp, "%u:%u", &g_c, &l_c) != 2) {
+    if (!read_rids(entry.rids_fd, &g_c, &l_c)) {
         g_c = 0;
         l_c = 0;
     }
@@ -153,8 +153,8 @@ static void agent_start(void)
 /* The agent has no orderly shutdown: HandleSIG() exits, nothing is stored */
 static void agent_stop(void)
 {
-    fclose(entry.fp);
-    entry.fp = NULL;
+    close(entry.rids_fd);
+    entry.rids_fd = -1;
 }
 
 /* Returns 1 if the agent accepts a manager message with this counter */

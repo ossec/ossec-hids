@@ -33,6 +33,7 @@
 #   - issue_1274_auth_ipv6_key         auth IPv6 key handling
 #   - issue_2065_sender_counter        sender_counter isolated from agent 0 rids
 #   - issue_fbj3la25_rids_counter_reload  agent rids stored before OS_FreeKeys (reload)
+#   - issue_958_reload_keeps_agents    reload only touches agents that changed
 #   - issue_ja2nxew1_reject_log        remoted pre-auth reject log burst limit
 #   - issue_739qmecr_readsecmsg_uncompress  ReadSecMSG inflate respects buffer_max
 #   - issue_1611_local_ip_bind         remoted local_ip / ipv6 bind family

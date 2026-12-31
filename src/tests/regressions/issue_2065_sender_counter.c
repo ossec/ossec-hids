@@ -127,7 +127,7 @@ int main(void)
         return 1;
     }
 
-    agent.fp = agent_fp;
+    agent.rids_fd = fileno(agent_fp);
     keys.sender_fp = sender_fp;
 
     /* Normal path: keysize is still the agent count. */

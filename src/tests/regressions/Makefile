@@ -26,6 +26,7 @@ REGRESSION_BINS = \
 	issue_authd_name_traversal \
 	issue_2065_sender_counter \
 	issue_fbj3la25_rids_counter_reload \
+	issue_958_reload_keeps_agents \
 	issue_ja2nxew1_reject_log \
 	issue_qy1shlvv_syslog_tcp_idle \
 	issue_2bepxi8w_syslog_tcp_frame \
@@ -253,6 +254,14 @@ issue_2065_sender_counter: tests/regressions/issue_2065_sender_counter.c os_cryp
 # ANT-2026-FBJ3LA25: persist agent rids before OS_FreeKeys (reload/shutdown).
 issue_fbj3la25_rids_counter_reload: tests/regressions/issue_fbj3la25_rids_counter_reload.c os_crypto.a shared.a
 	$(CC) $(CFLAGS) -o $@ tests/regressions/issue_fbj3la25_rids_counter_reload.c \
+		-Wl,--start-group shared.a os_regex.a os_crypto.a os_net.a os_xml.a os_zlib.a -Wl,--end-group \
+		-lpcre2-8 -lm -lpthread -lssl -lcrypto -lz
+
+# #958: a reload leaves the rids files of the agents that stay alone.
+# The test includes keys.c and msgs.c.
+issue_958_reload_keeps_agents: tests/regressions/issue_958_reload_keeps_agents.c \
+		os_crypto/shared/keys.c os_crypto/shared/msgs.c os_crypto.a shared.a
+	$(CC) $(CFLAGS) -o $@ tests/regressions/issue_958_reload_keeps_agents.c \
 		-Wl,--start-group shared.a os_regex.a os_crypto.a os_net.a os_xml.a os_zlib.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto -lz
 

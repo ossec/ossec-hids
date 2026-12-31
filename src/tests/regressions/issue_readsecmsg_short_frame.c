@@ -91,14 +91,14 @@ static void init_keys(keystore *keys, keyentry *entries_storage,
     entries_storage[0].key = (char *)"agent-a-key-0123456789abcdef";
     entries_storage[0].ip = ip;
     entries_storage[0].crypto_method = W_METH_AES;
-    entries_storage[0].fp = tmpfile();
+    entries_storage[0].rids_fd = open("/dev/null", O_RDWR);
 
     entries_storage[1].id = (char *)"002";
     entries_storage[1].name = (char *)"agent-b";
     entries_storage[1].key = (char *)"agent-b-key-fedcba9876543210";
     entries_storage[1].ip = ip;
     entries_storage[1].crypto_method = W_METH_AES;
-    entries_storage[1].fp = tmpfile();
+    entries_storage[1].rids_fd = open("/dev/null", O_RDWR);
 
     entry_ptrs[0] = &entries_storage[0];
     entry_ptrs[1] = &entries_storage[1];
@@ -108,13 +108,13 @@ static void init_keys(keystore *keys, keyentry *entries_storage,
 
 static void cleanup_keys(keyentry *entries_storage)
 {
-    if (entries_storage[0].fp) {
-        fclose(entries_storage[0].fp);
-        entries_storage[0].fp = NULL;
+    if (entries_storage[0].rids_fd >= 0) {
+        close(entries_storage[0].rids_fd);
+        entries_storage[0].rids_fd = -1;
     }
-    if (entries_storage[1].fp) {
-        fclose(entries_storage[1].fp);
-        entries_storage[1].fp = NULL;
+    if (entries_storage[1].rids_fd >= 0) {
+        close(entries_storage[1].rids_fd);
+        entries_storage[1].rids_fd = -1;
     }
 }
 
