@@ -108,6 +108,11 @@ int main(int argc, char **argv)
     extern int willchroot;
     willchroot = 1;
 
+#ifdef WIN32
+    /* Neutralize OpenSSL config/module search paths before any crypto call */
+    os_win_harden_openssl();
+#endif
+
     /* Set the name */
     OS_SetName(ARGV0);
 

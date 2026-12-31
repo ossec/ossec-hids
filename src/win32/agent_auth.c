@@ -404,6 +404,9 @@ int main(int argc, char **argv)
     CtxtHandle context;
     CredHandle cred;
 
+    /* Neutralize OpenSSL config/module search paths before any crypto call */
+    os_win_harden_openssl();
+
     /* Setting the name */
     OS_SetName(ARGV0);
 

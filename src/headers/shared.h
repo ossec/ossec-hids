@@ -214,6 +214,9 @@ extern const char *__local_name;
 #include "report_op.h"
 #include "string_op.h"
 #include "randombytes.h"
+#ifdef WIN32
+#include "win_openssl_init.h"
+#endif
 
 #include "os_xml/os_xml.h"
 #include "os_regex/os_regex.h"

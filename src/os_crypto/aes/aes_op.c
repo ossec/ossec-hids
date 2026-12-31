@@ -19,6 +19,9 @@
 #include <openssl/err.h>
 #include "aes_op.h"
 #include "randombytes.h"
+#ifdef WIN32
+#include "win_openssl_init.h"
+#endif
 
 typedef unsigned char uchar;
 
@@ -66,6 +69,10 @@ int encrypt_AES(const unsigned char *plaintext, int plaintext_len, unsigned char
 	int len;
 	int ciphertext_len = 0;
 
+#ifdef WIN32
+	os_win_harden_openssl();
+#endif
+
 	if (!(ctx = EVP_CIPHER_CTX_new())) {
         goto end;
     }
@@ -98,6 +105,10 @@ int decrypt_AES(const unsigned char *ciphertext, int ciphertext_len, unsigned ch
 	EVP_CIPHER_CTX *ctx;
 	int len;
 	int plaintext_len = 0;
+
+#ifdef WIN32
+	os_win_harden_openssl();
+#endif
 
 	if (!(ctx = EVP_CIPHER_CTX_new())) {
         goto end;

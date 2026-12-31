@@ -192,6 +192,12 @@ SSL_CTX *get_ssl_context(const char *ciphers)
     SSL_CTX *ctx = NULL;
     DH *dh;
 
+#ifdef WIN32
+    os_win_harden_openssl();
+#if defined(OPENSSL_INIT_NO_LOAD_CONFIG)
+    OPENSSL_init_ssl(OPENSSL_INIT_NO_LOAD_CONFIG, NULL);
+#endif
+#endif
     SSL_library_init();
     SSL_load_error_strings();
     OpenSSL_add_all_algorithms();

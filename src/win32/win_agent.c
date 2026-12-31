@@ -63,6 +63,9 @@ int main(int argc, char **argv)
     char myfinalpath[OS_MAXSTR + 1];
     char myfile[OS_MAXSTR + 1];
 
+    /* Neutralize OpenSSL config/module search paths before any crypto call */
+    os_win_harden_openssl();
+
     /* Set the name */
     OS_SetName(ARGV0);
 

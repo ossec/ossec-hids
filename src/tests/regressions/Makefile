@@ -200,7 +200,8 @@ REGRESSION_BINS = \
 	issue_win_rootcheck_bugs \
 	issue_remaining_ordinary_bugs \
 	issue_win_file_diff \
-	issue_460_qa_fixes
+	issue_460_qa_fixes \
+	issue_win_openssl_no_load_config
 
 .PHONY: all check clean
 
@@ -2202,6 +2203,10 @@ issue_460_qa_fixes: tests/regressions/issue_460_qa_fixes.c \
 		shared/read-agents-460qa.o \
 		-Wl,--start-group config.a shared.a os_regex.a os_xml.a os_net.a os_crypto.a os_zlib.a libcJSON.a -Wl,--end-group \
 		-lpcre2-8 -lm -lpthread -lssl -lcrypto -lz
+
+issue_win_openssl_no_load_config: tests/regressions/issue_win_openssl_no_load_config.c \
+		shared/win_openssl_init.c headers/win_openssl_init.h
+	$(CC) $(CFLAGS) -o $@ tests/regressions/issue_win_openssl_no_load_config.c -lcrypto
 
 clean:
 	rm -f $(REGRESSION_BINS) config-pund.a \
