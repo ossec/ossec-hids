@@ -65,6 +65,7 @@ REGRESSION_BINS = \
 	issue_5bg289fd_bmpstring_cn \
 	issue_r3zy7cwm_field_null_decoder \
 	rule_comment_fields \
+	issue_json_log_decoder \
 	issue_q0uytpgc_udp_newline \
 	issue_9q8lr4ny_syslog_placeholder \
 	issue_id0hqx1v_field_add_int \
@@ -673,6 +674,26 @@ rule_comment_fields: \
 	$(CC) $(CFLAGS) -c analysisd/eventinfo_list.c -o analysisd/eventinfo_list-comment.o
 	$(CC) $(CFLAGS) -o $@ tests/regressions/rule_comment_fields.c \
 		analysisd/eventinfo-comment.o analysisd/eventinfo_list-comment.o \
+		$(BASIC_LIBS)
+
+issue_json_log_decoder: \
+		tests/regressions/issue_json_log_decoder.c \
+		$(EVENTINFO_OBJS) \
+		analysisd/decoders/plugins/json_decoder-live.o \
+		analysisd/format/to_json.o \
+		analysisd/format/json_extended.o \
+		logcollector/read_json.o \
+		logcollector/logr_fgets.o \
+		libcJSON.a shared.a os_regex.a
+	$(CC) $(CFLAGS) -I./external/cJSON -o $@ \
+		tests/regressions/issue_json_log_decoder.c \
+		$(EVENTINFO_OBJS) \
+		analysisd/decoders/plugins/json_decoder-live.o \
+		analysisd/format/to_json.o \
+		analysisd/format/json_extended.o \
+		logcollector/read_json.o \
+		logcollector/logr_fgets.o \
+		libcJSON.a \
 		$(BASIC_LIBS)
 
 # ANT-2026-YGX1KKKT: read a date-based log before its name changes.

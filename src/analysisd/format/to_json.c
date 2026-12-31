@@ -303,11 +303,28 @@ char *Eventinfo_to_jsonstr(const Eventinfo *lf)
     // DecoderInfo
     if(lf->decoder_info){
         cJSON *decoder;
-        // Dynamic fields
-        if (lf->decoder_info->fields) {
+        // Dynamic fields (never shadow trusted top-level OSSEC metadata keys)
+        if (lf->fields && (lf->field_names || lf->decoder_info->fields)) {
+            cJSON *extra_fields = NULL;
             for (i = 0; i < Config.decoder_order_size; i++) {
-                if (lf->decoder_info->fields[i] && lf->fields[i]) {
-                    cJSON_AddStringToObject(root, lf->decoder_info->fields[i], lf->fields[i]);
+                const char *fname = Eventinfo_FieldName(lf, i);
+                if (fname && lf->fields[i]) {
+                    if (cJSON_GetObjectItemCaseSensitive(root, fname) != NULL ||
+                            strcmp(fname, "decoder_desc") == 0 ||
+                            strcmp(fname, "decoder") == 0 ||
+                            strcmp(fname, "rule") == 0 ||
+                            strcmp(fname, "location") == 0 ||
+                            strcmp(fname, "hostname") == 0 ||
+                            strcmp(fname, "full_log") == 0 ||
+                            strcmp(fname, "extra_fields") == 0) {
+                        if (!extra_fields) {
+                            extra_fields = cJSON_CreateObject();
+                            cJSON_AddItemToObject(root, "extra_fields", extra_fields);
+                        }
+                        cJSON_AddStringToObject(extra_fields, fname, lf->fields[i]);
+                    } else {
+                        cJSON_AddStringToObject(root, fname, lf->fields[i]);
+                    }
                 }
             }
         }
@@ -469,11 +486,28 @@ char *Archiveinfo_to_jsonstr(const Eventinfo *lf)
     // DecoderInfo
     if(lf->decoder_info){
         cJSON *decoder;
-        // Dynamic fields
-        if (lf->decoder_info->fields) {
+        // Dynamic fields (never shadow trusted top-level OSSEC metadata keys)
+        if (lf->fields && (lf->field_names || lf->decoder_info->fields)) {
+            cJSON *extra_fields = NULL;
             for (i = 0; i < Config.decoder_order_size; i++) {
-                if (lf->decoder_info->fields[i] && lf->fields[i]) {
-                    cJSON_AddStringToObject(root, lf->decoder_info->fields[i], lf->fields[i]);
+                const char *fname = Eventinfo_FieldName(lf, i);
+                if (fname && lf->fields[i]) {
+                    if (cJSON_GetObjectItemCaseSensitive(root, fname) != NULL ||
+                            strcmp(fname, "decoder_desc") == 0 ||
+                            strcmp(fname, "decoder") == 0 ||
+                            strcmp(fname, "rule") == 0 ||
+                            strcmp(fname, "location") == 0 ||
+                            strcmp(fname, "hostname") == 0 ||
+                            strcmp(fname, "full_log") == 0 ||
+                            strcmp(fname, "extra_fields") == 0) {
+                        if (!extra_fields) {
+                            extra_fields = cJSON_CreateObject();
+                            cJSON_AddItemToObject(root, "extra_fields", extra_fields);
+                        }
+                        cJSON_AddStringToObject(extra_fields, fname, lf->fields[i]);
+                    } else {
+                        cJSON_AddStringToObject(root, fname, lf->fields[i]);
+                    }
                 }
             }
         }

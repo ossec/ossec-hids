@@ -3575,4 +3575,10 @@ s=2 SFwdQ=0 SDupQ=0 SErr=0 RQ=2 RIQ=0 RFwdQ=0 RDupQ=0 RTCP=0 SFwdR=0 SFail=0 SFE
   <order>srcip,user</order>
 </decoder>
 
+<!-- Generic JSON log decoder -->
+<decoder name="json">
+  <prematch>^{</prematch>
+  <plugin_decoder>JSON_Decoder</plugin_decoder>
+</decoder>
+
 <!-- EOF -->

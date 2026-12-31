@@ -984,8 +984,9 @@ RuleInfo *OS_CheckIfRuleMatch(Eventinfo *lf, RuleNode *curr_node)
 
     /* Check for dynamic fields */
     if (rule->fields[0]) {
-        /* Only decoders with an <order> have a fields table. */
-        if (!lf->decoder_info->fields) {
+        /* Only decoders with an <order> or per-event field_names have dynamic fields. */
+        if (!lf->fields ||
+                (!lf->field_names && (!lf->decoder_info || !lf->decoder_info->fields))) {
             return (NULL);
         }
     }
@@ -993,14 +994,16 @@ RuleInfo *OS_CheckIfRuleMatch(Eventinfo *lf, RuleNode *curr_node)
     for (i = 0; i < Config.decoder_order_size && rule->fields[i]; i++) {
         int j;
         
-        for (j = 0; j < Config.decoder_order_size; j++)
-            if (lf->decoder_info->fields[j])
-                if (strcasecmp(lf->decoder_info->fields[j], rule->fields[i]->name) == 0)
-                    break;
+        for (j = 0; j < Config.decoder_order_size; j++) {
+            const char *fname = Eventinfo_FieldName(lf, j);
+            if (fname && strcasecmp(fname, rule->fields[i]->name) == 0) {
+                break;
+            }
+        }
 
-        if (j == Config.decoder_order_size)
-
+        if (j == Config.decoder_order_size || !lf->fields[j]) {
             return NULL;
+        }
         
         if (!OSRegex_Execute(lf->fields[j], rule->fields[i]->regex))
             return NULL;

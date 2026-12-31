@@ -639,6 +639,8 @@ static int event_static_field(const Eventinfo *lf, const char *name, const char 
         *out = lf->data;
     } else if (strcasecmp(name, "status") == 0) {
         *out = lf->status;
+    } else if (strcasecmp(name, "command") == 0) {
+        *out = lf->command;
     } else if (strcasecmp(name, "srcuser") == 0) {
         *out = lf->srcuser;
     } else if (strcasecmp(name, "dstuser") == 0 || strcasecmp(name, "user") == 0) {
@@ -657,13 +659,16 @@ static const char *event_dynamic_field(const Eventinfo *lf, const char *name)
 {
     int i;
 
-    if (!lf->decoder_info || !lf->decoder_info->fields || !lf->fields) {
+    if (!lf->fields) {
+        return NULL;
+    }
+    if (!lf->field_names && (!lf->decoder_info || !lf->decoder_info->fields)) {
         return NULL;
     }
 
     for (i = 0; i < (int)Config.decoder_order_size; i++) {
-        if (lf->decoder_info->fields[i] &&
-                strcasecmp(lf->decoder_info->fields[i], name) == 0) {
+        const char *fname = Eventinfo_FieldName(lf, i);
+        if (fname && strcasecmp(fname, name) == 0) {
             return lf->fields[i];
         }
     }
@@ -866,7 +871,16 @@ void Zero_Eventinfo(Eventinfo *lf)
         int i;
         for (i = 0; i < Config.decoder_order_size; i++) {
             free(lf->fields[i]);
+            lf->fields[i] = NULL;
         }
+    }
+    if (lf->field_names) {
+        int i;
+        for (i = 0; i < Config.decoder_order_size; i++) {
+            free(lf->field_names[i]);
+        }
+        free(lf->field_names);
+        lf->field_names = NULL;
     }
 
     lf->time = 0;
@@ -1073,6 +1087,13 @@ void Free_Eventinfo(Eventinfo *lf)
             free(lf->fields[i]);
         }
         free(lf->fields);
+    }
+    if (lf->field_names) {
+        int i;
+        for (i = 0; i < Config.decoder_order_size; i++) {
+            free(lf->field_names[i]);
+        }
+        free(lf->field_names);
     }
 
     if (lf->filename) {
