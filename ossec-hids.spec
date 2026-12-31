@@ -21,7 +21,7 @@
 Summary:     An Open Source Host-based Intrusion Detection System
 Name:        ossec-hids
 Epoch: 1
-Version:     4.6.0
+Version:     4.6.1
 Release:     1%{?dist}.art
 License:     GPL
 Group:       Applications/System
@@ -807,6 +807,9 @@ fi
 
 # Changes
 %changelog
+* Thu Dec 31 2026 Support <support@atomicorp.com> - 4.6.1-1
+- Update to 4.6.1
+
 * Mon Dec 28 2026 Support <support@atomicorp.com> - 4.6.0-1
 - Update to 4.6.0
 

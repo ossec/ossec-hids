@@ -1,3 +1,41 @@
+**OSSEC changelog (4.6.1) <support@atomicorp.com>**
+
+**Release Maintainers**
+
+Scott R. Shinn (https://www.atomicorp.com)
+
+**Contributors on this release**
+
+- Inanna Malick (@inanna-malick)
+- Mario R. De Tore (@mari0d)
+- Vítor Correia (@vitorhmcorreia)
+- Scott R. Shinn (@atomicturtle)
+
+**Release Notes**
+
+4.6.1 is a maintenance release on the 4.6.0 baseline.
+
+**Security Fixes**
+
+- @atomicturtle - [PR 2540](https://github.com/ossec/ossec-hids/pull/2540) - Copy the syscheck MD5 field into caller-owned storage before the SQLite ``md5_allowlist`` lookup, bind that query, and skip the lookup when the allowlist database handle is missing. Reported by Inanna Malick ([inanna-malick](https://github.com/inanna-malick)). Advisory: [GHSA-vqw5-mj98-c2m7](https://github.com/ossec/ossec-hids/security/advisories/GHSA-vqw5-mj98-c2m7) (CVE pending)
+- @atomicturtle - [PR 2543](https://github.com/ossec/ossec-hids/pull/2543) - Harden Windows agent OpenSSL startup so bundled MinGW ``libcrypto`` does not load a user-writable ``openssl.cnf`` or provider/engine DLL from the compiled-in Unix search path. Reported by Mario R. De Tore ([mari0d](https://github.com/mari0d)). Advisory: [GHSA-m7qf-9jqr-24wm](https://github.com/ossec/ossec-hids/security/advisories/GHSA-m7qf-9jqr-24wm) (CVE pending)
+
+**General / Bug Fixes**
+
+- @atomicturtle - [PR 2539](https://github.com/ossec/ossec-hids/pull/2539) - Keep non-regular symlink hashes stable across syscheck scans so a dangling, directory, FIFO, or device target does not store ``none`` on the scan after start and the target-path hash on later scans. Reported by Vítor Correia ([vitorhmcorreia](https://github.com/vitorhmcorreia)). ([#2538](https://github.com/ossec/ossec-hids/issues/2538))
+
+**Upgrade notes**
+
+- Managers that enable ``<md5_allowlist>`` / ``<md5_whitelist>`` should upgrade and keep the manager built with ``USE_SQLITE``.
+- Windows agents pick up the OpenSSL startup hardening on install or upgrade. Until then, pre-creating ``C:\usr`` with ACLs that deny write access to non-administrators remains a documented workaround.
+
+**Security Advisories**
+
+- [GHSA-vqw5-mj98-c2m7](https://github.com/ossec/ossec-hids/security/advisories/GHSA-vqw5-mj98-c2m7) (Medium) — Stack use-after-return in ``ossec-analysisd`` syscheck ``extract_token()`` with SQLite ``md5_allowlist``. Reported by Inanna Malick ([inanna-malick](https://github.com/inanna-malick)). Fixed in 4.6.1 ([PR 2540](https://github.com/ossec/ossec-hids/pull/2540)). CVE pending
+- [GHSA-m7qf-9jqr-24wm](https://github.com/ossec/ossec-hids/security/advisories/GHSA-m7qf-9jqr-24wm) (High) — Windows agent local privilege escalation via bundled OpenSSL ``OPENSSLDIR`` search path. Reported by Mario R. De Tore ([mari0d](https://github.com/mari0d)). Fixed in 4.6.1 ([PR 2543](https://github.com/ossec/ossec-hids/pull/2543)). CVE pending
+
+---
+
 **OSSEC changelog (4.6.0) <support@atomicorp.com>**
 
 **Release Maintainers**

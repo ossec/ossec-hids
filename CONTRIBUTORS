@@ -1,4 +1,4 @@
-OSSEC v4.6.0
+OSSEC v4.6.1
 Copyright (C) 2026 Atomicorp, Inc.
 Copyright (C) 2009 Trend Micro Inc.
 
@@ -111,6 +111,7 @@ who helped us since our first release (0.1).
   - Mario R. De Tore (@mari0d)
   - @TristanInSec
   - @carfeii
+  - Vítor Correia (@vitorhmcorreia)
 
 
 -Translations
